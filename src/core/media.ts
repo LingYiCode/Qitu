@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { differenceHash, palette } from './color.ts';
+import type { Asset } from './model.ts';
 export type Analysis = {
   width: number;
   height: number;
@@ -12,6 +13,22 @@ export type Analysis = {
 export async function fileId(file: Blob) {
   const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// Reserve at most ten million decoded pixels across both preview neighbours.
+export function previewNeighbors(items: Asset[], index: number) {
+  let pixels = 10000000,
+    bytes = 12 * 1024 * 1024;
+  const result: Asset[] = [];
+  for (const item of [items[index + 1], items[index - 1]]) {
+    if (!item || !['jpg', 'jpeg', 'png', 'webp', 'avif', 'bmp'].includes(item.ext)) continue;
+    const area = item.width * item.height;
+    if (area > pixels || item.size > bytes) continue;
+    pixels -= area;
+    bytes -= item.size;
+    result.push(item);
+  }
+  return result;
 }
 
 export async function analyzeFrame(

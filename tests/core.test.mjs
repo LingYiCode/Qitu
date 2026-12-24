@@ -228,6 +228,23 @@ test('queued reads skip discarded thumbnails and cap parallel disk requests', as
   );
 });
 
+test('preview warmup prioritizes the next image and limits total bytes and pixels', async () => {
+  const { previewNeighbors } = await import('../src/core/media.ts');
+  const prev = sample(1),
+    current = sample(2),
+    next = sample(3);
+  assert.deepEqual(previewNeighbors([prev, current, next], 1), [next, prev]);
+  assert.deepEqual(previewNeighbors([current], 0), []);
+  assert.deepEqual(previewNeighbors([current, { ...next, ext: 'mp4' }], 0), []);
+  assert.deepEqual(previewNeighbors([prev, current, { ...next, width: 6000, height: 4000 }], 1), [
+    prev,
+  ]);
+  const large = { ...next, width: 3200, height: 3000 };
+  assert.deepEqual(previewNeighbors([prev, current, large], 1), [large]);
+  const bigFile = { ...next, size: 12 * 1024 * 1024 };
+  assert.deepEqual(previewNeighbors([prev, current, bigFile], 1), [bigFile]);
+});
+
 test('bounded similarity ranking returns exactly the same 100 images as a stable full sort', () => {
   const c = newCatalog();
   for (let n = 0; n < 2200; n++) {

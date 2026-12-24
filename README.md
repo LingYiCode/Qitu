@@ -62,11 +62,12 @@ npm start
 | 命令 | 范围 |
 | --- | --- |
 | `npm run bench -- 100000` | 10 万条合成索引的检索、排序与可见区域计算，输出中位数和第 95 百分位 |
+| `npm run bench:layout` | 测 10 万项瀑布流 40 次重排的耗时，估算布局数据占用 |
 | `npm run bench:store -- 512` | 在工作盘临时目录测散列、写入、单条编辑、重开和缩略图读取，结束后自动清理 |
 | `npm run test:browser` | Playwright 使用独立离线环境检查导入、检索、预览、对比、快捷键和源码下载，截图存入 `dist/checks/` |
 | `npm run bench:browser` | 额外测 500 张合成微型 PNG 的导入及 120 帧滚动间隔 |
 
-浏览器测试优先使用 `QITU_BROWSER` 指定的可执行文件或系统 Edge、Chrome。也可先运行 `npx playwright install chromium`。前两项基准不包含真实图片解码或界面绘制。与 Eagle 比较时，应在同一台机器上使用相同的素材、磁盘、窗口尺寸和操作，分别记录冷启动、首次可见、搜索延迟和滚动帧间隔。当前尚无直接对照结果。
+浏览器测试优先使用 `QITU_BROWSER` 指定的可执行文件或系统 Edge、Chrome。也可先运行 `npx playwright install chromium`。前三项基准不包含真实图片解码或界面绘制。与 Eagle 比较时，应在同一台机器上使用相同的素材、磁盘、窗口尺寸和操作，分别记录冷启动、首次可见、搜索延迟和滚动帧间隔。当前尚无直接对照结果。
 
 ## 开源许可
 

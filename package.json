@@ -15,6 +15,7 @@
     "lint": "prettier --check src scripts tests package.json tsconfig.json",
     "test": "node --test --test-isolation=none tests/*.test.mjs",
     "bench": "node scripts/bench.mjs",
+    "bench:layout": "node --expose-gc scripts/bench-layout.mjs",
     "test:browser": "npm run build && node tests/browser.mjs",
     "verify": "npm run check && npm run lint && npm test && npm run build && node scripts/verify.mjs",
     "repo": "node scripts/repo.mjs",

@@ -17,7 +17,7 @@ import { exportOriginals } from '../storage/export.ts';
 import { IconButton, Rating } from './common.tsx';
 import { Inspector } from './Inspector.tsx';
 import { isEditable, useDesk } from './desk.ts';
-import { Thumbnail, useMedia } from './media.tsx';
+import { Thumbnail, useMedia, useWarmPreviews } from './media.tsx';
 
 const centered = { scale: 0, x: 0, y: 0 };
 export function Preview({
@@ -43,6 +43,7 @@ export function Preview({
     );
   };
   const media = useMedia(lib, item, false);
+  useWarmPreviews(lib, items, index);
   const area = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(1);
   const [pos, setPos] = useState(centered);

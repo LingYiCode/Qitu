@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useState, memo } from 'react';
 import { ReadQueue } from '../core/queue.ts';
+import { previewNeighbors } from '../core/media.ts';
 import { ImageOff } from 'lucide-react';
 import type { Asset } from '../core/model.ts';
 import type { Library } from '../storage/library.ts';
@@ -86,6 +87,41 @@ export function useMedia(lib: Library, item: Asset, thumb: boolean) {
   const url = caches.get(lib)?.get(key)?.loaded;
   return url ? { key, url, error: false } : undefined;
 }
+// Wait for navigation to settle, then share the next two original URLs with useMedia.
+export function useWarmPreviews(lib: Library, items: Asset[], index: number) {
+  const previous = items[index - 1]?.id;
+  const next = items[index + 1]?.id;
+  useEffect(() => {
+    const held: ReturnType<typeof acquire>[] = [];
+    const images: HTMLImageElement[] = [];
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (document.hidden) return;
+      for (const item of previewNeighbors(items, index)) {
+        const entry = acquire(lib, item, false);
+        held.push(entry);
+        void entry.entry.promise
+          .then(async (url) => {
+            if (!active) return;
+            const image = new Image();
+            images.push(image);
+            image.decoding = 'async';
+            image.src = url;
+            await image.decode();
+          })
+          .catch(() => {});
+      }
+    }, 100);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      for (const image of images) image.removeAttribute('src');
+      // Let useMedia on the newly selected file acquire its URL before releasing our hold.
+      queueMicrotask(() => held.forEach((entry) => entry.release()));
+    };
+  }, [lib, previous, next]);
+}
+
 export const Thumbnail = memo(function Thumbnail({ lib, item }: { lib: Library; item: Asset }) {
   const state = useMedia(lib, item, true);
   const [broken, setBroken] = useState('');

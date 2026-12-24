@@ -46,21 +46,34 @@ export function layout(
     };
   }
   const heights = new Array<number>(cols).fill(0);
-  const slots: Tile[] = [];
+  // Store three integers per image. Allocate tile objects only for requested
+  // rows instead of retaining one JavaScript object for every file in the library.
+  const tops = new Uint32Array(count);
+  const columns = new Uint32Array(count);
+  const sizes = new Uint32Array(count);
   let largest = 0;
   for (let i = 0; i < count; i++) {
     let col = 0;
     for (let j = 1; j < cols; j++) if (heights[j] < heights[col]) col = j;
     const ratio = Math.max(0.4, Math.min(1.9, items[i].height / items[i].width));
     const h = Math.round(ratio * w) + extra;
-    slots.push({ index: i, x: col * (w + gap), y: heights[col], w, h });
+    tops[i] = heights[col];
+    columns[i] = col;
+    sizes[i] = h;
     heights[col] += h + gap;
     largest = Math.max(largest, h);
   }
+  const tile = (index: number) => ({
+    index,
+    x: columns[index] * (w + gap),
+    y: tops[index],
+    w,
+    h: sizes[index],
+  });
   return {
     height: Math.max(...heights),
     columns: cols,
-    tile: (i) => slots[i],
+    tile,
     visible: (top, height) => {
       // The shortest column's top is monotonically increasing.
       const start = top - overscan - largest;
@@ -68,11 +81,11 @@ export function layout(
         hi = count;
       while (lo < hi) {
         const mid = (lo + hi) >>> 1;
-        if (slots[mid].y < start) lo = mid + 1;
+        if (tops[mid] < start) lo = mid + 1;
         else hi = mid;
       }
       const parts: Tile[] = [];
-      while (lo < count && slots[lo].y <= top + height + overscan) parts.push(slots[lo++]);
+      while (lo < count && tops[lo] <= top + height + overscan) parts.push(tile(lo++));
       return parts;
     },
   };
