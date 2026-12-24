@@ -1,0 +1,2 @@
+declare const __WORKER_SOURCE__: string;
+declare const __VERSION__: string;

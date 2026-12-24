@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'sha256-@@HASH@@'; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="referrer" content="no-referrer" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23575ce9'/%3E%3Cpath d='M6 22 15 7H26L17 22Z' fill='white'/%3E%3Ccircle cx='22' cy='22' r='3' fill='%23cafa78'/%3E%3C/svg%3E"
+    />
+    <title>栖图 Qitu · 素材库</title>
+    <style>
+      @@STYLE@@;
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>请启用 JavaScript 以运行栖图。</noscript>
+    <a
+      id="download-source"
+      hidden
+      download="Qitu-source.zip"
+      href="data:application/zip;base64,@@SOURCE@@"
+    ></a>
+    <a
+      id="download-license"
+      hidden
+      download="Qitu-LICENSE.txt"
+      href="data:text/plain;charset=utf-8;base64,@@LICENSE@@"
+    ></a>
+    <script>
+      @@SCRIPT@@
+    </script>
+  </body>
+</html>
