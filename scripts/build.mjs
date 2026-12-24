@@ -67,10 +67,10 @@ for (const dep of ['react', 'react-dom', 'scheduler', 'lucide-react']) {
 const license = await readFile('LICENSE', 'utf8');
 const html = (await readFile('src/index.html', 'utf8'))
   .replace('@@HASH@@', hash)
-  .replace('@@STYLE@@', () => css)
+  .replace(/@@STYLE@@;?/, () => css)
   .replace('@@SOURCE@@', source.toString('base64'))
   .replace('@@LICENSE@@', Buffer.from(license + '\n\n' + notices.join('\n\n')).toString('base64'))
-  .replace('@@SCRIPT@@', () => js);
+  .replace(/<script>\s*@@SCRIPT@@\s*<\/script>/, () => '<script>' + js + '</script>');
 await mkdir('dist', { recursive: true });
 await Promise.all([
   writeFile('dist/Qitu.html', html),

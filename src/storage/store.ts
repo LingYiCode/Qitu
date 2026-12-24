@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {
+  applyChange,
+  extensions,
+  newCatalog,
+  newId,
+  validId,
+  validateChange,
+  type Asset,
+  type Catalog,
+  type Change,
+} from '../core/model.ts';
+
+export type Media = { original: Blob; thumbnail: Blob };
+export type StorageKind = 'disk' | 'browser' | 'demo' | 'memory';
+export interface Store {
+  kind: StorageKind;
+  name: string;
+  initial: Catalog;
+  get(asset: Asset, thumbnail: boolean): Promise<Blob>;
+  persist(change: Change, media: Map<string, Media>, catalog: Catalog): Promise<number>;
+}
+
+export class MemoryStore implements Store {
+  name: string;
+  kind: 'demo' | 'memory';
+  initial = newCatalog();
+  files = new Map<string, Media>();
+  constructor(demo = false) {
+    this.kind = demo ? 'demo' : 'memory';
+    this.name = demo ? '示例素材库' : '临时素材库';
+  }
+  async get(asset: Asset, thumbnail: boolean) {
+    const files = this.files.get(asset.id);
+    if (!files) throw new Error('文件不存在');
+    return thumbnail ? files.thumbnail : files.original;
+  }
+  async persist(change: Change, media: Map<string, Media>) {
+    for (const [id, files] of media) this.files.set(id, files);
+    for (const id of change.remove ?? []) this.files.delete(id);
+    return 0;
+  }
+}
+
+type Directory = FileSystemDirectoryHandle;
+type Header = { version: 1; id: string; name: string };
+type RecordInfo = { rev: number; name: string; full: boolean };
+type RecordFile = { rev: number; change: Change };
+const marker = 'qitu.json';
+const folderName = 'Qitu.library';
+const consolidateEvery = 64;
+export const isMissing = (err: unknown) => err instanceof Error && err.name === 'NotFoundError';
+const conflict = () => new Error('素材库已在其他窗口更新，请重新打开该库');
+async function optionalFile(dir: Directory, name: string) {
+  try {
+    return await (await dir.getFileHandle(name)).getFile();
+  } catch (err) {
+    if (isMissing(err)) return null;
+    throw err;
+  }
+}
+async function isEmpty(dir: Directory) {
+  for await (const _entry of dir.keys()) return false;
+  return true;
+}
+async function writeFile(dir: Directory, name: string, data: string | Blob) {
+  const handle = await dir.getFileHandle(name, { create: true });
+  const output = await handle.createWritable();
+  try {
+    await output.write(data);
+    await output.close();
+  } catch (err) {
+    await output.abort().catch(() => {});
+    throw err;
+  }
+}
+async function locked<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  if (globalThis.navigator?.locks) return await navigator.locks.request('qitu-' + key, fn);
+  return fn();
+}
+async function readHeader(dir: Directory) {
+  const file = await optionalFile(dir, marker);
+  if (!file) return null;
+  const header = JSON.parse(await file.text()) as Header;
+  if (
+    header?.version !== 1 ||
+    typeof header.id !== 'string' ||
+    !header.id ||
+    typeof header.name !== 'string'
+  ) {
+    throw new Error('不支持的栖图素材库版本');
+  }
+  return header;
+}
+async function listRecords(dir: Directory) {
+  const records: RecordInfo[] = [];
+  for await (const name of dir.keys()) {
+    const match = /^(full|delta)-(\d{10})\.json$/.exec(name);
+    if (match) records.push({ rev: Number(match[2]), name, full: match[1] === 'full' });
+  }
+  records.sort((a, b) => a.rev - b.rev);
+  // A failed createWritable can leave a new zero-length file before close.
+  const last = records.at(-1);
+  if (last && (await optionalFile(dir, last.name))?.size === 0) records.pop();
+  return records;
+}
+async function loadCatalog(dir: Directory) {
+  const records = await listRecords(dir);
+  const start = Math.max(
+    0,
+    records.findLastIndex((record) => record.full),
+  );
+  const current = records.slice(start);
+  const catalog = newCatalog();
+  let revision = 0;
+  for (let i = 0; i < current.length; i += 8) {
+    const batch = await Promise.all(
+      current.slice(i, i + 8).map(async (r) => {
+        const file = await optionalFile(dir, r.name);
+        if (!file) throw conflict();
+        const value = JSON.parse(await file.text()) as RecordFile;
+        if (value?.rev !== r.rev) throw new Error('素材库索引序号不一致');
+        validateChange(value.change);
+        return { record: r, change: value.change };
+      }),
+    );
+    for (const { record, change } of batch) {
+      if (record.full && (!change.put || !change.folders || !change.smart))
+        throw new Error('素材库快照不完整');
+      if (!record.full && record.rev !== revision + 1)
+        throw new Error('素材库缺少索引文件，请从备份恢复');
+      applyChange(catalog, change);
+      revision = record.rev;
+    }
+  }
+  return { catalog, revision };
+}
+
+// Limit concurrent file handles even for a large drag-and-drop batch.
+export async function eachLimit<T>(
+  items: T[],
+  limit: number,
+  work: (item: T, index: number) => Promise<void>,
+) {
+  let next = 0;
+  const results = await Promise.allSettled(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        await work(items[index], index);
+      }
+    }),
+  );
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
+}
+
+export function mediaName(asset: Asset, thumb: boolean) {
+  if (!validId(asset.id) || !extensions.includes(asset.ext)) throw new Error('无效文件名');
+  return asset.id + (thumb ? '.webp' : '.' + asset.ext);
+}
+
+export class FolderStore implements Store {
+  kind: 'browser' | 'disk';
+  name: string;
+  initial: Catalog;
+  private id: string;
+  private revision: number;
+  private dir: Directory;
+  private index: Directory;
+  private shards = new Map<string, Promise<Directory>>();
+
+  private constructor(
+    root: Directory,
+    index: Directory,
+    kind: 'browser' | 'disk',
+    header: Header,
+    catalog: Catalog,
+    revision: number,
+  ) {
+    this.dir = root;
+    this.index = index;
+    this.id = header.id;
+    this.name = header.name;
+    this.kind = kind;
+    this.initial = catalog;
+    this.revision = revision;
+  }
+
+  static async open(parent: Directory, kind: 'browser' | 'disk' = 'disk') {
+    return locked('open', async () => {
+      const direct = await readHeader(parent);
+      const dir = direct ? parent : await parent.getDirectoryHandle(folderName, { create: true });
+      let header = direct ?? (await readHeader(dir));
+      if (!header) {
+        if (!(await isEmpty(dir)))
+          throw new Error('Qitu.library 已有其他内容，请选择一个不同的文件夹');
+        header = {
+          version: 1,
+          id: newId(),
+          name: kind === 'browser' ? '浏览器素材库' : parent.name || '本地素材库',
+        };
+        await writeFile(dir, marker, JSON.stringify(header));
+        await dir.getDirectoryHandle('index', { create: true });
+      }
+      const index = await dir.getDirectoryHandle('index');
+      return locked(header.id, async () => {
+        const { catalog, revision } = await loadCatalog(index);
+        return new FolderStore(dir, index, kind, header, catalog, revision);
+      });
+    });
+  }
+  private async location(asset: Asset, thumb: boolean, create: boolean) {
+    const file = mediaName(asset, thumb);
+    const area = thumb ? 'thumbnails' : 'originals';
+    const shard = asset.id.slice(0, 2);
+    const key = area + '/' + shard;
+    if (!this.shards.has(key)) {
+      this.shards.set(
+        key,
+        this.dir
+          .getDirectoryHandle(area, { create })
+          .then((dir) => dir.getDirectoryHandle(shard, { create })),
+      );
+    }
+    try {
+      const dir = await this.shards.get(key)!;
+      return { dir, file };
+    } catch (err) {
+      this.shards.delete(key);
+      throw err;
+    }
+  }
+  async get(asset: Asset, thumb: boolean) {
+    const { dir, file } = await this.location(asset, thumb, false);
+    return (await dir.getFileHandle(file)).getFile();
+  }
+  private async saveMedia(asset: Asset, media: Media) {
+    for (const thumb of [false, true]) {
+      const { dir, file } = await this.location(asset, thumb, true);
+      const data = thumb ? media.thumbnail : media.original;
+      await writeFile(dir, file, data);
+    }
+  }
+  private async deleteMedia(asset: Asset) {
+    for (const thumb of [true, false]) {
+      try {
+        const { dir, file } = await this.location(asset, thumb, false);
+        await dir.removeEntry(file);
+      } catch (err) {
+        if (!isMissing(err)) throw err;
+      }
+    }
+  }
+
+  async persist(change: Change, media: Map<string, Media>, catalog: Catalog) {
+    return locked(this.id, async () => {
+      const records = await listRecords(this.index);
+      if ((records.at(-1)?.rev ?? 0) !== this.revision) throw conflict();
+      const put = change.put ?? [];
+      if (media.size)
+        await eachLimit(put, 4, async (asset) => {
+          const files = media.get(asset.id);
+          if (files) await this.saveMedia(asset, files);
+        });
+      const rev = this.revision + 1;
+      const full = rev % consolidateEvery === 0 || !!change.remove?.length;
+      let saved = change;
+      if (full) {
+        const next = { ...catalog, assets: new Map(catalog.assets) };
+        applyChange(next, change);
+        saved = { put: [...next.assets.values()], folders: next.folders, smart: next.smart };
+      }
+      const name = (full ? 'full-' : 'delta-') + String(rev).padStart(10, '0') + '.json';
+      // Publish metadata only after both blobs exist. Remove old files only after commit.
+      await writeFile(this.index, name, JSON.stringify({ rev, change: saved }));
+      this.revision = rev;
+      let warnings = 0;
+      if (full)
+        await eachLimit(records, 4, async (record) => {
+          try {
+            await this.index.removeEntry(record.name);
+          } catch {
+            warnings++;
+          }
+        });
+      await eachLimit(change.remove ?? [], 4, async (id) => {
+        const asset = catalog.assets.get(id);
+        if (asset)
+          try {
+            await this.deleteMedia(asset);
+          } catch {
+            warnings++;
+          }
+      });
+      return warnings;
+    });
+  }
+}
+
+export function browserStore() {
+  return navigator.storage.getDirectory().then((root) => FolderStore.open(root, 'browser'));
+}
+export async function pickStore() {
+  const picker = (
+    window as Window & {
+      showDirectoryPicker?: (options: { mode: 'readwrite' }) => Promise<Directory>;
+    }
+  ).showDirectoryPicker;
+  if (!picker) throw new Error('请使用桌面版 Chrome 或 Edge 打开文件夹素材库');
+  const parent = await picker.call(window, { mode: 'readwrite' });
+  return FolderStore.open(parent);
+}

@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+export type View = 'grid' | 'masonry' | 'list';
+export type Tile = { index: number; x: number; y: number; w: number; h: number };
+export interface Layout {
+  height: number;
+  columns: number;
+  tile: (i: number) => Tile;
+  visible: (top: number, height: number) => Tile[];
+}
+
+export function layout(
+  items: ReadonlyArray<{ width: number; height: number }>,
+  width: number,
+  size: number,
+  view: View,
+  labels: boolean,
+): Layout {
+  width = Math.max(1, width);
+  const list = view === 'list',
+    gap = list ? 0 : 16;
+  const cols = list ? 1 : Math.max(1, Math.floor((width + gap) / (size + gap)));
+  const w = (width - (cols - 1) * gap) / cols;
+  const extra = labels ? 43 : 0;
+  const row = list ? 68 : Math.round(w * 0.78) + extra + gap;
+  const overscan = 320;
+  const count = items.length;
+  if (view !== 'masonry') {
+    const tile = (i: number) => ({
+      index: i,
+      x: (i % cols) * (w + gap),
+      y: Math.floor(i / cols) * row,
+      w,
+      h: row - gap,
+    });
+    return {
+      height: Math.ceil(count / cols) * row,
+      columns: cols,
+      tile,
+      visible: (top, height) => {
+        const from = Math.max(0, Math.floor((top - overscan) / row) * cols);
+        const to = Math.min(count, Math.ceil((top + height + overscan) / row) * cols);
+        const parts: Tile[] = [];
+        for (let i = from; i < to; i++) parts.push(tile(i));
+        return parts;
+      },
+    };
+  }
+  const heights = new Array<number>(cols).fill(0);
+  const slots: Tile[] = [];
+  let largest = 0;
+  for (let i = 0; i < count; i++) {
+    let col = 0;
+    for (let j = 1; j < cols; j++) if (heights[j] < heights[col]) col = j;
+    const ratio = Math.max(0.4, Math.min(1.9, items[i].height / items[i].width));
+    const h = Math.round(ratio * w) + extra;
+    slots.push({ index: i, x: col * (w + gap), y: heights[col], w, h });
+    heights[col] += h + gap;
+    largest = Math.max(largest, h);
+  }
+  return {
+    height: Math.max(...heights),
+    columns: cols,
+    tile: (i) => slots[i],
+    visible: (top, height) => {
+      // The shortest column's top is monotonically increasing.
+      const start = top - overscan - largest;
+      let lo = 0,
+        hi = count;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (slots[mid].y < start) lo = mid + 1;
+        else hi = mid;
+      }
+      const parts: Tile[] = [];
+      while (lo < count && slots[lo].y <= top + height + overscan) parts.push(slots[lo++]);
+      return parts;
+    },
+  };
+}

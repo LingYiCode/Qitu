@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { emptyFilters, newCatalog, sourceLink, safeName, formatBytes } from '../src/core/model.ts';
+import { SearchIndex, parseQuery, summarize } from '../src/core/search.ts';
+import { differenceHash, distance, hamming, palette, toLab } from '../src/core/color.ts';
+import { layout } from '../src/core/layout.ts';
+import { sample } from './fixtures.mjs';
+
+const catalog = newCatalog();
+catalog.folders = [
+  { id: 'a', parent: '', name: '旅行' },
+  { id: 'b', parent: 'a', name: '春天' },
+];
+const now = Date.now();
+const one = sample(1, {
+  name: '海报 11',
+  tags: ['蓝色', '字体'],
+  folders: ['a', 'b'],
+  rating: 5,
+  created: now - 800000000,
+  note: 'New York',
+  favorite: true,
+});
+const two = sample(2, {
+  name: '海报 2',
+  tags: ['蓝色'],
+  folders: ['b'],
+  width: 500,
+  height: 900,
+  colors: ['#11aa00'],
+  created: now,
+});
+const three = sample(3, {
+  name: '日落',
+  ext: 'mp4',
+  width: 1080,
+  height: 1080,
+  created: now,
+  source: 'https://example.org',
+});
+const four = sample(4, { removed: now });
+for (const a of [one, two, three, four]) catalog.assets.set(a.id, a);
+const index = new SearchIndex(catalog.assets.values());
+const query = (filters, order) => index.query({ ...emptyFilters, ...filters }, catalog, order, now);
+test('case, Chinese, exclusions, phrases, tags, notes and URL search', () => {
+  assert.deepEqual(parseQuery('蓝色 "new york" -红色'), {
+    wanted: ['蓝色', 'new york'],
+    excluded: ['红色'],
+  });
+  assert.deepEqual(query({ text: '海报 -字体' }), [two]);
+  assert.deepEqual(query({ text: '"NEW YORK"' }), [one]);
+  assert.deepEqual(query({ tags: ['蓝色', '字体'] }), [one]);
+  assert.deepEqual(query({ text: 'ＥＸＡＭＰＬＥ' }), [three]);
+  assert.deepEqual(query({ text: '海报' }, { key: 'name', desc: false }), [two, one]);
+});
+test('compound filters, color distance and shape', () => {
+  assert.deepEqual(query({ scope: 'folder', folder: 'a', rating: 4, shape: 'landscape' }), [one]);
+  assert.deepEqual(query({ color: '#13ab00', tolerance: 1 }), [two]);
+  assert.deepEqual(query({ shape: 'portrait' }), [two]);
+  assert.deepEqual(query({ ext: 'video', shape: 'square', minWidth: 1080 }), [three]);
+  assert.deepEqual(query({ minHeight: 2000 }), []);
+  assert.deepEqual(query({ similar: one.id }), [three, two]);
+});
+test('summary and scopes agree and ancestors are counted once', () => {
+  const stats = summarize(catalog, now);
+  for (const scope of ['loose', 'starred', 'recent', 'untagged', 'trash'])
+    assert.equal(query({ scope }).length, stats[scope]);
+  assert.equal(stats.folders.get('a'), 2);
+  assert.equal(stats.total, 3);
+  assert.equal(stats.tags.get('蓝色'), 2);
+  assert.deepEqual(query({ scope: 'trash' }), [four]);
+});
+test('index updates invalidate cached sorting and text', () => {
+  const idx = new SearchIndex([one]);
+  const changed = { ...one, name: '暮色' };
+  idx.query(emptyFilters, catalog);
+  idx.update([changed]);
+  assert.deepEqual(idx.query({ ...emptyFilters, text: '暮色' }, catalog), [changed]);
+  idx.update([], [one.id]);
+  assert.deepEqual(idx.query(emptyFilters, catalog), []);
+});
+test('color analysis skips transparent pixels and hashes luminance', () => {
+  const pixels = Uint8ClampedArray.from([
+    255, 0, 0, 255, 1, 2, 3, 0, 255, 0, 0, 255, 0, 255, 0, 255,
+  ]);
+  assert.deepEqual(palette(pixels), ['#ff0000', '#00ff00']);
+  assert(distance(toLab('#101010'), toLab('#ffffff')) > 3000);
+  const gradient = Uint8ClampedArray.from({ length: 9 * 8 * 4 }, (_, i) => 255 - Math.floor(i / 4));
+  assert.equal(differenceHash(gradient), 'ffffffffffffffff');
+  assert.equal(hamming('0000000000000000', 'ffffffffffffffff'), 64);
+});
+test('virtual windows cover every intersecting card while bounding the rendered set', () => {
+  const items = Array.from({ length: 20000 }, (_, i) => ({
+    width: 200 + (i % 97),
+    height: 150 + (i % 311),
+  }));
+  for (const view of ['grid', 'masonry', 'list']) {
+    const grid = layout(items, 1100, 190, view, true);
+    for (const top of [0, grid.height / 2, grid.height - 800]) {
+      const visible = new Set(grid.visible(top, 800).map((t) => t.index));
+      assert(visible.size > 0 && visible.size < 140);
+      for (let i = 0; i < items.length; i++) {
+        const t = grid.tile(i);
+        if (t.y + t.h > top && t.y < top + 800) assert(visible.has(i));
+        assert(t.x >= 0 && t.x + t.w <= 1100.0001);
+      }
+    }
+    assert.deepEqual(layout([], 0, 180, view, false).visible(0, 100), []);
+  }
+});
+test('names and source links cannot escape the intended destination', () => {
+  assert.equal(sourceLink('javascript:alert(1)'), '');
+  assert.equal(sourceLink('https://example.com'), 'https://example.com/');
+  assert.equal(safeName('A/B:*?'), 'A_B___');
+  assert.equal(formatBytes(2048), '2.0 KB');
+});

@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFile, readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { FolderStore, MemoryStore, mediaName } from '../src/storage/store.ts';
+import { Library } from '../src/storage/library.ts';
+import { emptyFilters, validateChange } from '../src/core/model.ts';
+import { incoming, temporary, sample } from './fixtures.mjs';
+
+const open = async (dir) => new Library(await FolderStore.open(dir));
+test('folder imports deduplicate originals and restore the entire hierarchy', async (t) => {
+  const dir = await temporary(t);
+  const library = await open(dir);
+  const img = incoming(1, {}, ['设计', '界面']);
+  const duplicate = incoming(1, {}, ['灵感']);
+  const result = await library.ingest([img, duplicate], '', ['参考']);
+  assert.deepEqual(result, { added: 1, restored: 0, duplicates: 1 });
+  const item = library.get(img.id);
+  assert.equal(item.folders.length, 2);
+  assert.equal(library.catalog.folders.length, 3);
+  await library.tag([img.id], ['参考', 'CSS', 'css']);
+  await library.saveSmart('界面', { ...emptyFilters, tags: ['参考'] });
+  const copy = await open(await dir.getDirectoryHandle('Qitu.library'));
+  assert.equal(copy.catalog.assets.size, 1);
+  assert.deepEqual(copy.get(img.id).tags, ['参考', 'CSS']);
+  assert.equal(copy.catalog.smart[0].name, '界面');
+  assert.equal(await (await copy.read(item, true)).text(), 'tn-1');
+  assert.equal(await (await copy.read(item)).text(), 'qitu-1');
+  assert.equal((await copy.ingest([{ id: img.id, path: [] }])).duplicates, 1);
+});
+
+test('soft deletion, undo, import from trash, explicit purge, and reopen', async (t) => {
+  const dir = await temporary(t);
+  const lib = await open(dir);
+  const item = incoming(1),
+    keep = incoming(2);
+  await lib.ingest([item, keep]);
+  await lib.trash([item.id]);
+  assert(lib.get(item.id).removed > 0);
+  await lib.undo();
+  assert.equal(lib.get(item.id).removed, 0);
+  await lib.trash([item.id]);
+  assert.equal((await lib.ingest([item])).restored, 1);
+  await lib.trash([item.id]);
+  await lib.purge([item.id, keep.id]);
+  assert.equal(lib.undoLabel, undefined);
+  const next = await open(dir);
+  assert(!next.get(item.id));
+  assert(next.get(keep.id));
+  await assert.rejects(next.read(item.asset), { name: 'NotFoundError' });
+  await assert.rejects(next.read(item.asset, true), { name: 'NotFoundError' });
+  assert.equal(await (await next.read(keep.asset)).text(), 'qitu-2');
+});
+
+test('queued edits compose, failed metadata commits leave previous data intact', async (t) => {
+  const dir = await temporary(t);
+  const lib = await open(dir),
+    a = incoming(3);
+  await lib.ingest([a]);
+  await Promise.all([lib.tag([a.id], ['UI']), lib.tag([a.id], ['WEB'])]);
+  assert.deepEqual(lib.get(a.id).tags, ['UI', 'WEB']);
+  dir.options.fail = (path) => path.includes('delta-');
+  await assert.rejects(lib.trash([a.id]), /Simulated/);
+  assert.equal(lib.get(a.id).removed, 0);
+  assert.equal((await open(dir)).get(a.id).removed, 0);
+  dir.options.fail = null;
+  await lib.edit([a.id], '评分', () => ({ rating: 4 }));
+  assert.equal((await open(dir)).get(a.id).rating, 4);
+  dir.options.fail = (path) => path.includes('thumbnails');
+  await assert.rejects(lib.ingest([incoming(4)]), /Simulated/);
+  assert.equal((await open(dir)).catalog.assets.size, 1);
+  dir.options.fail = null;
+  await lib.ingest([incoming(4)]);
+  assert.equal((await open(dir)).catalog.assets.size, 2);
+});
+
+test('stale tabs must reopen instead of replacing newer records', async (t) => {
+  const dir = await temporary(t);
+  const a = await open(dir),
+    b = await open(dir);
+  await a.ingest([incoming(1)]);
+  await assert.rejects(b.ingest([incoming(2)]), /其他窗口/);
+  assert.equal((await open(dir)).catalog.assets.size, 1);
+});
+
+test('folder changes do not delete original files and can be undone', async () => {
+  const lib = new Library(new MemoryStore());
+  const a = incoming(1);
+  const parent = await lib.addFolder('主文件夹');
+  const child = await lib.addFolder('插画', parent.id);
+  await assert.rejects(lib.updateFolder(parent.id, '主文件夹', child.id), /子文件夹/);
+  await lib.ingest([a], child.id);
+  await lib.saveSmart('今天', { ...emptyFilters, scope: 'folder', folder: child.id });
+  await lib.removeFolder(parent.id);
+  assert.deepEqual(lib.get(a.id).folders, []);
+  assert.equal(lib.catalog.smart.length, 0);
+  assert.equal(await (await lib.read(a.asset)).text(), 'qitu-1');
+  await lib.undo();
+  assert.deepEqual(lib.get(a.id).folders, [child.id]);
+  assert.equal(lib.catalog.smart.length, 1);
+});
+
+test('checkpoint compaction and ordered replay survive restart', async (t) => {
+  const dir = await temporary(t);
+  const l = await open(dir),
+    a = incoming(5);
+  await l.ingest([a]);
+  for (let i = 1; i <= 65; i++) await l.edit([a.id], '笔记', () => ({ note: String(i) }));
+  assert.equal((await open(dir)).get(a.id).note, '65');
+  const files = await readdir(join(dir.path, 'Qitu.library', 'index'));
+  assert.equal(files.length, 3);
+  assert(files.some((file) => file.startsWith('full-')));
+});
+
+test('copy is lossless and refuses to merge into a nonempty library', async (t) => {
+  const from = new Library(new MemoryStore());
+  const to = await open(await temporary(t));
+  const img = incoming(12, { rating: 5, note: 'hello' }, ['图案']);
+  await from.ingest([img]);
+  await from.saveSmart('五星', { ...emptyFilters, rating: 5 });
+  await from.copyTo(to, () => {});
+  assert.deepEqual(to.get(img.id), from.get(img.id));
+  assert.equal(to.catalog.smart.length, 1);
+  assert.equal(await (await to.read(img.asset)).text(), 'qitu-12');
+  await assert.rejects(
+    from.copyTo(to, () => {}),
+    /空目录/,
+  );
+});
+
+test('malformed data and unrelated existing files are protected', async (t) => {
+  const dir = await temporary(t);
+  const child = await dir.getDirectoryHandle('Qitu.library', { create: true });
+  await writeFile(join(child.path, 'personal.txt'), 'safe');
+  await assert.rejects(open(dir), /已有其他内容/);
+  assert.equal(await readFile(join(child.path, 'personal.txt'), 'utf8'), 'safe');
+  assert.throws(() => mediaName(sample(1, { id: '../../test' }), false));
+  assert.throws(() => validateChange({ put: [sample(1, { ext: 'exe' })] }));
+  assert.throws(() => validateChange({ folders: [{ id: 'a', name: '循环', parent: 'a' }] }));
+  assert.throws(() => validateChange({ remove: ['../'] }));
+});

@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {
+  applyChange,
+  createFolder,
+  descendantIds,
+  newId,
+  normalize,
+  uniqueNames,
+  validateChange,
+  type Asset,
+  type Catalog,
+  type Change,
+  type Filters,
+  type Folder,
+} from '../core/model.ts';
+import { SearchIndex } from '../core/search.ts';
+import type { Media, Store } from './store.ts';
+
+export type Incoming = { id: string; asset?: Asset; media?: Media; path: string[] };
+export type ImportStats = { added: number; duplicates: number; restored: number };
+type Task = { change: Change; label?: string; media?: Map<string, Media>; undo?: boolean };
+type History = { label: string; inverse: Change };
+
+export class Library {
+  readonly store: Store;
+  readonly catalog: Catalog;
+  readonly index: SearchIndex;
+  private history: History[] = [];
+  private pending = Promise.resolve();
+  private revision = 0;
+  private listeners = new Set<() => void>();
+  saving = 0;
+  warnings = 0;
+  constructor(store: Store) {
+    this.store = store;
+    this.catalog = store.initial;
+    this.index = new SearchIndex(this.catalog.assets.values());
+  }
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  };
+  snapshot = () => this.revision;
+  get undoLabel() {
+    return this.history.at(-1)?.label;
+  }
+  get(id: string) {
+    return this.catalog.assets.get(id);
+  }
+  read(item: Asset, thumbnail = false) {
+    return this.store.get(item, thumbnail);
+  }
+
+  // Compute edits inside the queue so a slow write cannot overwrite a more recent edit.
+  private run(makeTask: (catalog: Catalog) => Task | undefined) {
+    this.saving++;
+    const job = this.pending
+      .then(async () => {
+        const catalog = this.catalog;
+        const task = makeTask(catalog);
+        if (!task) return;
+        const { change, media, label, undo } = task;
+        if (!change.put?.length && !change.remove?.length && !change.folders && !change.smart)
+          return;
+        validateChange(change);
+        this.warnings += await this.store.persist(change, media ?? new Map(), catalog);
+        if (label) {
+          const inverse: Change = {};
+          if (change.put)
+            inverse.put = change.put.map((a) => catalog.assets.get(a.id)!).filter(Boolean);
+          if (change.folders) inverse.folders = catalog.folders;
+          if (change.smart) inverse.smart = catalog.smart;
+          this.history.push({ label, inverse });
+          if (this.history.length > 30) this.history.shift();
+        } else if (undo) this.history.pop();
+        else this.history = [];
+        applyChange(catalog, change);
+        this.index.update(change.put, change.remove);
+        this.revision++;
+        this.listeners.forEach((fn) => fn());
+      })
+      .finally(() => {
+        this.saving--;
+      });
+    this.pending = job.catch(() => {});
+    return job;
+  }
+  undo() {
+    return this.run(() => {
+      const task = this.history.at(-1);
+      if (task) return { change: task.inverse, undo: true };
+    });
+  }
+  edit(ids: string[], label: string, fn: (item: Asset, index: number) => Partial<Asset>) {
+    return this.run((catalog) => {
+      const put: Asset[] = [];
+      for (const id of new Set(ids)) {
+        const item = catalog.assets.get(id);
+        if (!item) continue;
+        const updates = fn(item, put.length);
+        put.push({ ...item, ...updates, id: item.id, ext: item.ext, modified: Date.now() });
+      }
+      return { change: { put }, label };
+    });
+  }
+  trash(ids: string[], removed = true) {
+    return this.edit(ids, removed ? '移入回收站' : '恢复素材', () => ({
+      removed: removed ? Date.now() : 0,
+    }));
+  }
+  purge(ids: string[]) {
+    return this.run((catalog) => ({
+      change: { remove: [...new Set(ids)].filter((id) => catalog.assets.get(id)?.removed) },
+    }));
+  }
+  tag(ids: string[], tags: string[], remove = false) {
+    const clean = uniqueNames(tags);
+    return this.edit(ids, remove ? '移除标签' : '添加标签', (a) => ({
+      tags: remove
+        ? a.tags.filter((tag) => !clean.includes(tag))
+        : uniqueNames([...a.tags, ...clean]),
+    }));
+  }
+  assign(ids: string[], folder: string, remove = false) {
+    return this.edit(ids, remove ? '移出文件夹' : '加入文件夹', (a) => {
+      if (!this.catalog.folders.some((f) => f.id === folder)) throw new Error('文件夹不存在');
+      return {
+        folders: remove
+          ? a.folders.filter((id) => id !== folder)
+          : [...new Set([...a.folders, folder])],
+      };
+    });
+  }
+  async addFolder(name: string, parent = '') {
+    let added: Folder | undefined;
+    await this.run((c) => {
+      added = createFolder(c.folders, name, parent);
+      return { change: { folders: [...c.folders, added] }, label: '新建文件夹' };
+    });
+    return added!;
+  }
+  updateFolder(id: string, name: string, parent: string) {
+    return this.run((c) => {
+      const ids = descendantIds(c.folders, id);
+      if (ids.has(parent)) throw new Error('不能移入自身或子文件夹');
+      const folder = createFolder(
+        c.folders.filter((f) => f.id !== id),
+        name,
+        parent,
+      );
+      return {
+        change: { folders: c.folders.map((f) => (f.id === id ? { ...folder, id } : f)) },
+        label: '修改文件夹',
+      };
+    });
+  }
+  removeFolder(id: string) {
+    return this.run((c) => {
+      const ids = descendantIds(c.folders, id);
+      const put: Asset[] = [];
+      for (const a of c.assets.values()) {
+        if (a.folders.some((f) => ids.has(f)))
+          put.push({ ...a, folders: a.folders.filter((f) => !ids.has(f)) });
+      }
+      const smart = c.smart.filter(
+        (s) => s.filters.scope !== 'folder' || !ids.has(s.filters.folder),
+      );
+      return {
+        change: { put, folders: c.folders.filter((f) => !ids.has(f.id)), smart },
+        label: '移除文件夹',
+      };
+    });
+  }
+  saveSmart(name: string, filters: Filters, id = newId()) {
+    return this.run((c) => {
+      if (!name.trim() || c.smart.some((f) => f.id !== id && normalize(f.name) === normalize(name)))
+        throw new Error('请输入未使用的智能文件夹名称');
+      const entry = { id, name: name.trim(), filters };
+      return {
+        change: { smart: [...c.smart.filter((f) => f.id !== id), entry] },
+        label: '保存智能文件夹',
+      };
+    });
+  }
+  removeSmart(id: string) {
+    return this.run((c) => ({
+      change: { smart: c.smart.filter((f) => f.id !== id) },
+      label: '移除智能文件夹',
+    }));
+  }
+  modifyTag(from: string, to: string) {
+    return this.run((c) => {
+      const put: Asset[] = [];
+      const replace = (tags: string[]) => uniqueNames(tags.map((tag) => (tag === from ? to : tag)));
+      for (const a of c.assets.values())
+        if (a.tags.includes(from)) put.push({ ...a, tags: replace(a.tags) });
+      const smart = c.smart.map((s) => ({
+        ...s,
+        filters: { ...s.filters, tags: replace(s.filters.tags) },
+      }));
+      return { change: { put, smart }, label: to ? '重命名标签' : '删除标签' };
+    });
+  }
+  async ingest(items: Incoming[], folder = '', tags: string[] = []): Promise<ImportStats> {
+    const stats: ImportStats = { added: 0, duplicates: 0, restored: 0 };
+    await this.run((c) => {
+      if (folder && !c.folders.some((f) => f.id === folder)) throw new Error('目标文件夹已删除');
+      const folders = [...c.folders];
+      const folderMap = new Map(folders.map((f) => [f.parent + '|' + normalize(f.name), f.id]));
+      const puts = new Map<string, Asset>(),
+        media = new Map<string, Media>();
+      for (const entry of items) {
+        let parent = folder;
+        for (const part of entry.path) {
+          const name = part.trim().slice(0, 120);
+          if (!name) continue;
+          const key = parent + '|' + normalize(name);
+          let id = folderMap.get(key);
+          if (!id) {
+            id = newId();
+            folders.push({ id, name, parent });
+            folderMap.set(key, id);
+          }
+          parent = id;
+        }
+        const old = puts.get(entry.id) ?? c.assets.get(entry.id);
+        const item = old ?? entry.asset;
+        if (!item || item.id !== entry.id) throw new Error('无法找到导入素材');
+        if (old) {
+          if (old.removed) stats.restored++;
+          else stats.duplicates++;
+          if (
+            !old.removed &&
+            (!parent || old.folders.includes(parent)) &&
+            tags.every((tag) => old.tags.includes(tag))
+          )
+            continue;
+        } else {
+          if (!entry.media) throw new Error('缺少原始文件');
+          media.set(item.id, entry.media);
+          stats.added++;
+        }
+        puts.set(item.id, {
+          ...item,
+          removed: 0,
+          tags: uniqueNames([...item.tags, ...tags]),
+          folders: parent ? [...new Set([...item.folders, parent])] : item.folders,
+        });
+      }
+      const change: Change = { put: [...puts.values()] };
+      if (folders.length !== c.folders.length) change.folders = folders;
+      return { change, media };
+    });
+    return stats;
+  }
+
+  async copyTo(target: Library, onProgress: (count: number) => void) {
+    if (target.catalog.assets.size || target.catalog.folders.length || target.catalog.smart.length)
+      throw new Error('请选择没有素材库的空目录');
+    await this.pending;
+    const items = [...this.catalog.assets.values()];
+    await target.run(() => ({
+      change: { folders: this.catalog.folders, smart: this.catalog.smart },
+    }));
+    for (let i = 0; i < items.length; i += 24) {
+      const put = items.slice(i, i + 24);
+      const media = new Map<string, Media>();
+      await Promise.all(
+        put.map(async (item) => {
+          const [original, thumbnail] = await Promise.all([this.read(item), this.read(item, true)]);
+          media.set(item.id, { original, thumbnail });
+        }),
+      );
+      await target.run(() => ({ change: { put }, media }));
+      onProgress(i + put.length);
+    }
+  }
+}
