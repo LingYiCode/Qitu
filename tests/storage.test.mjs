@@ -84,6 +84,44 @@ test('stale tabs must reopen instead of replacing newer records', async (t) => {
   assert.equal((await open(dir)).catalog.assets.size, 1);
 });
 
+test('a failed purge does not hide an ordinary change at the same revision', async (t) => {
+  const dir = await temporary(t);
+  const lib = await open(dir);
+  const img = incoming(6);
+  await lib.ingest([img]);
+  await lib.trash([img.id]);
+  dir.options.fail = (path) => path.includes('full-');
+  await assert.rejects(lib.purge([img.id]), /Simulated/);
+  assert.equal(await (await lib.read(img.asset)).text(), 'qitu-6');
+  dir.options.fail = null;
+  await lib.trash([img.id], false);
+  await lib.tag([img.id], ['保留']);
+  const reopened = await open(dir);
+  assert.equal(reopened.get(img.id).removed, 0);
+  assert.deepEqual(reopened.get(img.id).tags, ['保留']);
+  const index = join(dir.path, 'Qitu.library', 'index');
+  const duplicate = await readFile(join(index, 'delta-0000000003.json'));
+  await writeFile(join(index, 'full-0000000003.json'), duplicate);
+  await assert.rejects(open(dir), /重复的索引/);
+});
+
+test('temporary libraries protect folders, smart searches and imported files when switching', async () => {
+  const lib = new Library(new MemoryStore());
+  assert.equal(lib.needsBackup, false);
+  await lib.addFolder('只有文件夹');
+  assert.equal(lib.needsBackup, true);
+  await lib.undo();
+  assert.equal(lib.needsBackup, false);
+  await lib.saveSmart('星标', { ...emptyFilters, rating: 5 });
+  assert.equal(lib.needsBackup, true);
+  await lib.undo();
+  await lib.ingest([incoming(17)]);
+  assert.equal(lib.needsBackup, true);
+  const demo = new Library(new MemoryStore(true));
+  await demo.ingest([incoming(17)]);
+  assert.equal(demo.needsBackup, false);
+});
+
 test('folder changes do not delete original files and can be undone', async () => {
   const lib = new Library(new MemoryStore());
   const a = incoming(1);

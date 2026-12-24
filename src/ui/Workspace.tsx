@@ -173,6 +173,9 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
         if (!(err instanceof Error && err.name === 'AbortError')) toast(messageOf(err));
       });
   }
+  function undo() {
+    run(lib.undo().then((label) => toast(label ? '已撤销「' + label + '」' : '没有可撤销的编辑')));
+  }
   function select(ids: string[], primary?: string) {
     setComparing(false);
     setSelection({ ids: new Set(ids), focus: primary ?? ids.at(-1) ?? '' });
@@ -213,15 +216,6 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   function storage(action: StorageAction) {
     if (busy) {
       toast('请等导入完成后再切换素材库');
-      return;
-    }
-    if (
-      lib.store.kind === 'memory' &&
-      lib.catalog.assets.size &&
-      action !== 'copy' &&
-      action !== 'demo'
-    ) {
-      toast('请先复制临时库到本地文件夹，以免切换时丢失素材');
       return;
     }
     changeStorage(action);
@@ -433,7 +427,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   }
   useEffect(() => {
     const leave = (event: BeforeUnloadEvent) => {
-      if (busy || lib.saving || (lib.store.kind === 'memory' && lib.catalog.assets.size)) {
+      if (busy || lib.saving || lib.needsBackup) {
         event.preventDefault();
         event.returnValue = true;
       }
@@ -470,7 +464,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
       if (isEditable(e.target)) return;
       if (mod) {
         if (key === 'a') select(idList(items));
-        else if (key === 'z') run(lib.undo(), '已撤销');
+        else if (key === 'z' && !e.shiftKey) undo();
         else if (key === 'o') choose(false);
         else return;
         e.preventDefault();
@@ -542,6 +536,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     show,
     toast,
     run,
+    undo,
     preview,
     compare,
     rename,
@@ -556,6 +551,13 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     toggleTheme: () => setDark(!dark),
   };
   const canUndo = !!lib.undoLabel;
+  const notification = notice && (
+    <div className="toast" role="status">
+      <span>{notice.message}</span>
+      {notice.undo && canUndo && <button onClick={undo}>撤销</button>}
+      <IconButton title="关闭提示" icon={X} size={14} onClick={() => setNotice(undefined)} />
+    </div>
+  );
   return (
     <Context.Provider value={context}>
       <div
@@ -673,7 +675,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
                 icon={Undo2}
                 size={15}
                 title={'撤销' + lib.undoLabel + ' (Ctrl+Z)'}
-                onClick={() => run(lib.undo(), '已撤销')}
+                onClick={undo}
               />
             )}
             <span className="summary-count">
@@ -735,15 +737,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
             )}
           </div>
         )}
-        {notice && (
-          <div className="toast" role="status">
-            <span>{notice.message}</span>
-            {notice.undo && canUndo && (
-              <button onClick={() => run(lib.undo(), '已撤销')}>撤销</button>
-            )}
-            <IconButton title="关闭提示" icon={X} size={14} onClick={() => setNotice(undefined)} />
-          </div>
-        )}
+        {previewIndex < 0 && notification}
         {comparing && compare && <Compare close={() => setComparing(false)} />}
         {previewIndex >= 0 && (
           <Preview
@@ -751,6 +745,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
             index={previewIndex}
             move={move}
             close={() => setPreviewId('')}
+            notification={notification}
           />
         )}
         {modal && <Dialogs request={modal} />}

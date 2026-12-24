@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -25,13 +25,15 @@ export function Preview({
   index,
   move,
   close,
+  notification,
 }: {
   item: Asset;
   index: number;
   move: (i: number) => void;
   close: () => void;
+  notification?: ReactNode;
 }) {
-  const { lib, items, run, favorite, trash } = useDesk();
+  const { lib, items, run, favorite, trash, undo } = useDesk();
   const [details, setDetails] = useState(false);
   const [loaded, setLoaded] = useState('');
   const openTags = () => {
@@ -108,9 +110,9 @@ export function Preview({
         }
         return;
       }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
         event.preventDefault();
-        run(lib.undo(), '已撤销');
+        undo();
         return;
       }
       if (event.altKey || event.metaKey || event.ctrlKey) return;
@@ -293,6 +295,7 @@ export function Preview({
           <span />
         )}
       </div>
+      {notification}
     </dialog>
   );
 }

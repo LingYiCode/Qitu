@@ -99,10 +99,21 @@ async function listRecords(dir: Directory) {
     if (match) records.push({ rev: Number(match[2]), name, full: match[1] === 'full' });
   }
   records.sort((a, b) => a.rev - b.rev);
-  // A failed createWritable can leave a new zero-length file before close.
-  const last = records.at(-1);
-  if (last && (await optionalFile(dir, last.name))?.size === 0) records.pop();
-  return records;
+  // An interrupted purge and a later ordinary edit can leave both file types at
+  // the same revision. Only an empty, unpublished file may be disregarded.
+  const newest = records.at(-1)?.rev;
+  const published: RecordInfo[] = [];
+  for (let i = 0; i < records.length; i++) {
+    const row = records[i];
+    if (row.rev === newest || records[i - 1]?.rev === row.rev || records[i + 1]?.rev === row.rev) {
+      const file = await optionalFile(dir, row.name);
+      if (!file) throw conflict();
+      if (!file.size) continue;
+    }
+    if (published.at(-1)?.rev === row.rev) throw new Error('素材库有重复的索引序号，请检查备份');
+    published.push(row);
+  }
+  return published;
 }
 async function loadCatalog(dir: Directory) {
   const records = await listRecords(dir);

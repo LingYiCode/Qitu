@@ -595,12 +595,17 @@
 .workspace .toast {
   z-index: 50;
   position: fixed;
-  bottom: 26px;
+  bottom: 50px;
+  width: max-content;
   font-size: 12.5px;
   box-shadow: var(--shadow);
   min-height: 40px;
   gap: 10px;
   border-radius: 10px;
+}
+.workspace:has(.selection-bar) > .toast,
+.workspace .preview .toast {
+  bottom: 106px;
 }
 .toast > span {
   user-select: text;

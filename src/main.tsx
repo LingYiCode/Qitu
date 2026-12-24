@@ -50,6 +50,16 @@ function App() {
     }
     void open();
   }, []);
+  useEffect(() => {
+    function protectCopy(event: BeforeUnloadEvent) {
+      if ((lib && loading) || previous.current?.needsBackup) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    }
+    window.addEventListener('beforeunload', protectCopy);
+    return () => window.removeEventListener('beforeunload', protectCopy);
+  }, [lib, loading]);
 
   async function storage(action: StorageAction | 'resume') {
     if (!lib || loading) return;
@@ -61,6 +71,14 @@ function App() {
     if (action === 'return' && previous.current) {
       load(previous.current);
       previous.current = null;
+      return;
+    }
+    if (previous.current?.needsBackup) {
+      setError('请先返回临时库，将它复制到本地文件夹后再切换。');
+      return;
+    }
+    if (lib.needsBackup && action !== 'copy' && action !== 'demo') {
+      setError('临时库有未保存的内容。请使用「管理素材库 → 复制素材库到文件夹」。');
       return;
     }
     setLoading(action === 'demo' ? '正在生成示例素材…' : '正在打开素材库…');

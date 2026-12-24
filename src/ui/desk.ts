@@ -36,6 +36,7 @@ export type Desk = {
   show: (request: ModalRequest | null) => void;
   toast: (message: string, undo?: boolean) => void;
   run: (task: Promise<unknown>, message?: string, undo?: boolean) => void;
+  undo: () => void;
   compare?: () => void;
   preview: (item: Asset) => void;
   rename: (items: Asset[]) => void;

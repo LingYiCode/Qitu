@@ -52,6 +52,13 @@ export class Library {
   get undoLabel() {
     return this.history.at(-1)?.label;
   }
+  get hasContents() {
+    const { assets, folders, smart } = this.catalog;
+    return !!(assets.size || folders.length || smart.length);
+  }
+  get needsBackup() {
+    return this.store.kind === 'memory' && this.hasContents;
+  }
   get(id: string) {
     return this.catalog.assets.get(id);
   }
@@ -94,11 +101,15 @@ export class Library {
     this.pending = job.catch(() => {});
     return job;
   }
-  undo() {
-    return this.run(() => {
+  async undo() {
+    let label: string | undefined;
+    await this.run(() => {
       const task = this.history.at(-1);
-      if (task) return { change: task.inverse, undo: true };
+      if (!task) return;
+      label = task.label;
+      return { change: task.inverse, undo: true };
     });
+    return label;
   }
   edit(ids: string[], label: string, fn: (item: Asset, index: number) => Partial<Asset>) {
     return this.run((catalog) => {
@@ -270,8 +281,7 @@ export class Library {
   }
 
   async copyTo(target: Library, onProgress: (count: number) => void) {
-    if (target.catalog.assets.size || target.catalog.folders.length || target.catalog.smart.length)
-      throw new Error('请选择没有素材库的空目录');
+    if (target.hasContents) throw new Error('请选择没有素材库的空目录');
     await this.pending;
     const items = [...this.catalog.assets.values()];
     await target.run(() => ({
