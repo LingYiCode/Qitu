@@ -49,7 +49,12 @@ const sourcePaths = [
 async function include(dir) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = dir + '/' + entry.name;
-    if (entry.isDirectory()) await include(path);
+    if (
+      entry.isDirectory() &&
+      !entry.name.startsWith('.') &&
+      !/\.(?:library|qitu)$/i.test(entry.name)
+    )
+      await include(path);
     else if (entry.isFile() && /\.(?:tsx?|mjs|css|svg|html|md)$/.test(path)) sourcePaths.push(path);
   }
 }

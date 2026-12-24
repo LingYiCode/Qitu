@@ -231,12 +231,12 @@ export class FolderStore implements Store {
     const area = thumb ? 'thumbnails' : 'originals';
     const shard = asset.id.slice(0, 2);
     const key = area + '/' + shard;
+    if (!this.shards.has(area))
+      this.shards.set(area, this.dir.getDirectoryHandle(area, { create }));
     if (!this.shards.has(key)) {
       this.shards.set(
         key,
-        this.dir
-          .getDirectoryHandle(area, { create })
-          .then((dir) => dir.getDirectoryHandle(shard, { create })),
+        this.shards.get(area)!.then((dir) => dir.getDirectoryHandle(shard, { create })),
       );
     }
     try {
@@ -244,6 +244,7 @@ export class FolderStore implements Store {
       return { dir, file };
     } catch (err) {
       this.shards.delete(key);
+      this.shards.delete(area);
       throw err;
     }
   }
@@ -252,11 +253,12 @@ export class FolderStore implements Store {
     return (await dir.getFileHandle(file)).getFile();
   }
   private async saveMedia(asset: Asset, media: Media) {
-    for (const thumb of [false, true]) {
+    // Wait for both writes even when one fails, so retries cannot race an old write.
+    await eachLimit([false, true], 2, async (thumb) => {
       const { dir, file } = await this.location(asset, thumb, true);
       const data = thumb ? media.thumbnail : media.original;
       await writeFile(dir, file, data);
-    }
+    });
   }
   private async deleteMedia(asset: Asset) {
     for (const thumb of [true, false]) {
