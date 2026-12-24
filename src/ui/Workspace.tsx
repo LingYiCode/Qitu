@@ -34,6 +34,7 @@ import type { View } from '../core/layout.ts';
 import { looksLikeEagle, readEagle } from '../core/eagle.ts';
 import { fromDrop, fromFiles, importFiles, type InputFile, type Progress } from '../core/import.ts';
 import type { Library } from '../storage/library.ts';
+import { exportOriginals } from '../storage/export.ts';
 import {
   Context,
   dragType,
@@ -150,6 +151,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   const [progress, setProgress] = useState<Progress>();
   const [migration, setMigration] = useState('');
   const [scanning, setScanning] = useState<number>();
+  const [exporting, setExporting] = useState<{ done: number; total: number }>();
   const [dragging, setDragging] = useState<Destination>();
   const drags = useRef(0);
   const job = useRef<AbortController | null>(null);
@@ -158,7 +160,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   const dirRef = useRef<HTMLInputElement>(null);
   const eagleRef = useRef<HTMLInputElement>(null);
   const gallery = useRef<GalleryControl>(null);
-  const busy = !!progress || scanning !== undefined || !!migration;
+  const busy = !!progress || scanning !== undefined || !!migration || !!exporting;
   const right = details && (showEmptyDetails || (!narrow && items.length > 0));
   const noticeTimer = useRef(0);
   function toast(message: string, undo = false) {
@@ -217,7 +219,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   }
   function storage(action: StorageAction) {
     if (busy) {
-      toast('请等导入完成后再切换素材库');
+      toast('请等文件处理完成后再切换素材库');
       return;
     }
     changeStorage(action);
@@ -349,14 +351,44 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
       return;
     }
     if (busy) {
-      toast('正在导入，请稍候');
+      toast('正在处理文件，请稍候');
       return;
     }
     (directory === 'eagle' ? eagleRef : directory ? dirRef : filesRef).current?.click();
   }
+  async function exportItems(list: Asset[]) {
+    if (!list.length) return;
+    if (list.length === 1) {
+      run(exportOriginals(lib, list), '已请求下载原文件');
+      return;
+    }
+    if (job.current) {
+      toast('已有文件任务正在运行');
+      return;
+    }
+    const controller = new AbortController();
+    job.current = controller;
+    const total = list.length;
+    let count = 0;
+    setExporting({ done: count, total });
+    try {
+      await exportOriginals(lib, list, controller.signal, (done) => {
+        count = done;
+        if (done % 8 === 0 || done === total) setExporting({ done, total });
+      });
+      toast((controller.signal.aborted ? '已停止，' : '') + '已导出 ' + count + ' 个原文件');
+    } catch (err) {
+      if (!(err instanceof Error && err.name === 'AbortError')) {
+        toast('导出中断，已完成 ' + count + ' 项。' + messageOf(err));
+      }
+    } finally {
+      job.current = null;
+      setExporting(undefined);
+    }
+  }
   async function importInputs(files: InputFile[], migrate = false, target: Destination = {}) {
     if (job.current) {
-      toast('已有导入任务正在运行');
+      toast('已有文件任务正在运行');
       return;
     }
     if (lib.store.kind === 'demo') {
@@ -589,6 +621,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     purge,
     tag,
     choose,
+    exportItems,
     storage,
     busy,
     dark,
@@ -770,11 +803,23 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
         {busy && (
           <div className="progress-card" role="status">
             <div className="line">
-              <b>{migration || (progress ? '正在导入' : '正在扫描文件夹 · ' + scanning + ' 项')}</b>
+              <b>
+                {exporting
+                  ? '正在导出原文件'
+                  : migration || (progress ? '正在导入' : '正在扫描文件夹 · ' + scanning + ' 项')}
+              </b>
               <button className="quiet-link" onClick={() => job.current?.abort()}>
                 停止
               </button>
             </div>
+            {exporting && (
+              <>
+                <progress max={exporting.total} value={exporting.done} />
+                <span>
+                  已导出 {exporting.done} / {exporting.total} · 同名文件自动编号
+                </span>
+              </>
+            )}
             {progress && (
               <>
                 <progress max={Math.max(progress.total, 1)} value={progress.done} />

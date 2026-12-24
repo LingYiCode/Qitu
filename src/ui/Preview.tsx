@@ -14,7 +14,6 @@ import {
   X,
 } from 'lucide-react';
 import { formatBytes, isVideo, type Asset } from '../core/model.ts';
-import { exportOriginals } from '../storage/export.ts';
 import { IconButton, Rating } from './common.tsx';
 import { Inspector } from './Inspector.tsx';
 import { isEditable, useDesk } from './desk.ts';
@@ -34,7 +33,7 @@ export function Preview({
   close: () => void;
   notification?: ReactNode;
 }) {
-  const { lib, items, run, favorite, trash, undo } = useDesk();
+  const { lib, items, run, favorite, trash, undo, exportItems } = useDesk();
   const [details, setDetails] = useState(false);
   const [advance, setAdvance] = useState(false);
   const [loaded, setLoaded] = useState('');
@@ -201,11 +200,7 @@ export function Preview({
           active={details}
           onClick={() => setDetails(!details)}
         />
-        <IconButton
-          icon={Download}
-          title="导出原文件"
-          onClick={() => run(exportOriginals(lib, [item]))}
-        />
+        <IconButton icon={Download} title="导出原文件" onClick={() => exportItems([item])} />
       </div>
       <div
         className="preview-stage"

@@ -107,12 +107,18 @@ export function formatDuration(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
 }
 export function safeName(name: string) {
-  const clean = Array.from(name, (c) => (c.charCodeAt(0) < 32 ? '_' : c))
-    .join('')
-    .replace(/[\\/:*?"<>|]/g, '_')
-    .trim()
-    .replace(/[. ]+$/g, '');
-  return clean.slice(0, 160) || '未命名';
+  let clean = '',
+    bytes = 0;
+  // Leave space for extensions and duplicate counters on both NTFS and UTF-8 filesystems.
+  for (const c of name.trim()) {
+    const code = c.codePointAt(0)!;
+    bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+    if (bytes > 220 || clean.length + c.length > 160) break;
+    clean += code < 32 || /[\\/:*?"<>|]/.test(c) ? '_' : c;
+  }
+  clean = clean.replace(/[. ]+$/g, '');
+  if (/^(?:con|nul|prn|aux|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(clean)) clean = '_' + clean;
+  return clean || '未命名';
 }
 export function sourceLink(text: string) {
   try {

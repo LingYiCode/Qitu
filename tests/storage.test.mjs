@@ -5,10 +5,38 @@ import { writeFile, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FolderStore, MemoryStore, mediaName } from '../src/storage/store.ts';
 import { Library } from '../src/storage/library.ts';
+import { exportTo } from '../src/storage/export.ts';
 import { emptyFilters, validateChange } from '../src/core/model.ts';
 import { incoming, temporary, sample } from './fixtures.mjs';
 
 const open = async (dir) => new Library(await FolderStore.open(dir));
+test('batch export preserves existing files, numbers duplicates and stops between files', async (t) => {
+  const dir = await temporary(t);
+  const lib = new Library(new MemoryStore());
+  const batch = Array.from({ length: 50 }, (_, i) => incoming(i, { name: '参考图' }));
+  const items = batch.map((x) => x.asset);
+  await lib.ingest(batch);
+  await writeFile(join(dir.path, '参考图.png'), 'already present');
+  await writeFile(join(dir.path, '参考图 (2).png'), 'also present');
+  let reads = 0;
+  const openFile = dir.getFileHandle.bind(dir);
+  dir.getFileHandle = (...args) => {
+    reads++;
+    return openFile(...args);
+  };
+  const controller = new AbortController();
+  const result = await exportTo(lib, items, dir, controller.signal, (n) => {
+    if (n === 20) controller.abort();
+  });
+  assert.equal(result, 20);
+  assert.equal(reads, 42);
+  assert.equal((await readdir(dir.path)).length, 22);
+  assert.equal(await readFile(join(dir.path, '参考图.png'), 'utf8'), 'already present');
+  assert.equal(await readFile(join(dir.path, '参考图 (2).png'), 'utf8'), 'also present');
+  assert.equal(await readFile(join(dir.path, '参考图 (3).png'), 'utf8'), 'qitu-0');
+  assert.equal(await readFile(join(dir.path, '参考图 (22).png'), 'utf8'), 'qitu-19');
+  assert.equal(lib.catalog.assets.size, 50);
+});
 test('folder imports deduplicate originals and restore the entire hierarchy', async (t) => {
   const dir = await temporary(t);
   const library = await open(dir);

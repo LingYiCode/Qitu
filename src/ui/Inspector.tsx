@@ -24,7 +24,6 @@ import {
   X,
 } from 'lucide-react';
 import { folderPath, formatBytes, formatDuration, sourceLink, type Asset } from '../core/model.ts';
-import { exportOriginals } from '../storage/export.ts';
 import { IconButton, MenuItem, Popup, Rating } from './common.tsx';
 import { idList, useDesk, formatDate } from './desk.ts';
 import { Thumbnail } from './media.tsx';
@@ -81,8 +80,20 @@ function FolderChoices({ items, close }: { items: Asset[]; close: () => void }) 
   );
 }
 export function ItemMenu({ items, close }: { items: Asset[]; close: () => void }) {
-  const { lib, filters, preview, favorite, trash, purge, tag, rename, navigate, run, inspect } =
-    useDesk();
+  const {
+    lib,
+    filters,
+    preview,
+    favorite,
+    trash,
+    purge,
+    tag,
+    rename,
+    navigate,
+    run,
+    inspect,
+    exportItems,
+  } = useDesk();
   const [sub, setSub] = useState(false);
   const first = items[0];
   if (!first) return null;
@@ -146,10 +157,7 @@ export function ItemMenu({ items, close }: { items: Asset[]; close: () => void }
         </>
       )}
       <hr />
-      <MenuItem
-        icon={Download}
-        onClick={() => go(() => run(exportOriginals(lib, items), '已导出原文件'))}
-      >
+      <MenuItem icon={Download} onClick={() => go(() => exportItems(items))}>
         导出原文件
       </MenuItem>
       <MenuItem
@@ -313,8 +321,20 @@ function Palette({ item }: { item: Asset }) {
 }
 
 export function Inspector({ close }: { close?: () => void } = {}) {
-  const { selected, focus, lib, favorite, trash, inspect, preview, run, rename, navigate, purge } =
-    useDesk();
+  const {
+    selected,
+    focus,
+    lib,
+    favorite,
+    trash,
+    inspect,
+    preview,
+    run,
+    rename,
+    navigate,
+    purge,
+    exportItems,
+  } = useDesk();
   const item = focus ?? selected[0];
   const many = selected.length > 1;
   const url = sourceLink(item?.source ?? '');
@@ -469,10 +489,7 @@ export function Inspector({ close }: { close?: () => void } = {}) {
             )}
           </div>
           <div className="inspector-footer">
-            <button
-              className="btn"
-              onClick={() => run(exportOriginals(lib, selected), '已导出原文件')}
-            >
+            <button className="btn" onClick={() => exportItems(selected)}>
               <Download size={15} />
               导出原文件
             </button>

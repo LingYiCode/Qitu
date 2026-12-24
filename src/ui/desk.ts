@@ -45,6 +45,7 @@ export type Desk = {
   purge: (items: Asset[]) => void;
   tag: (items: Asset[]) => void;
   choose: (directory: boolean | 'eagle') => void;
+  exportItems: (items: Asset[]) => void;
   storage: (action: StorageAction) => void;
   busy: boolean;
   dark: boolean;

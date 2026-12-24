@@ -63,7 +63,7 @@ async function isEmpty(dir: Directory) {
   for await (const _entry of dir.keys()) return false;
   return true;
 }
-async function writeFile(dir: Directory, name: string, data: string | Blob) {
+export async function writeFile(dir: Directory, name: string, data: string | Blob) {
   const handle = await dir.getFileHandle(name, { create: true });
   const output = await handle.createWritable();
   try {

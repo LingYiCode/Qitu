@@ -113,6 +113,11 @@ test('names and source links cannot escape the intended destination', () => {
   assert.equal(sourceLink('javascript:alert(1)'), '');
   assert.equal(sourceLink('https://example.com'), 'https://example.com/');
   assert.equal(safeName('A/B:*?'), 'A_B___');
+  assert.equal(safeName('CON'), '_CON');
+  assert.equal(safeName('lpt2.photo'), '_lpt2.photo');
+  assert.equal(safeName('.. '), '未命名');
+  assert.equal(safeName('😀'.repeat(150)), '😀'.repeat(55));
+  assert(Buffer.byteLength(safeName('画'.repeat(200))) <= 220);
   assert.equal(formatBytes(2048), '2.0 KB');
 });
 
