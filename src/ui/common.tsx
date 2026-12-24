@@ -56,6 +56,7 @@ type Close = () => void;
 type Coords = { x: number; y: number };
 export function Floating({
   point,
+  opener,
   anchor,
   width = 196,
   close,
@@ -63,6 +64,7 @@ export function Floating({
   className = '',
 }: {
   point?: Coords;
+  opener?: HTMLButtonElement | null;
   anchor?: DOMRect;
   width?: number;
   close: Close;
@@ -86,7 +88,7 @@ export function Floating({
   useEffect(() => {
     const stop = () => closeRef.current();
     const outside = (e: Event) => {
-      if (!box.current?.contains(e.target as Node)) stop();
+      if (!box.current?.contains(e.target as Node) && !opener?.contains(e.target as Node)) stop();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -113,7 +115,7 @@ export function Floating({
     >
       {children}
     </div>,
-    document.body,
+    opener?.closest('dialog') ?? document.body,
   );
 }
 export function Popup({
@@ -131,6 +133,7 @@ export function Popup({
   buttonClass?: string;
   disabled?: boolean;
 }) {
+  const opener = useRef<HTMLButtonElement>(null);
   const [anchor, setAnchor] = useState<DOMRect>();
   const close = () => setAnchor(undefined);
   return (
@@ -139,6 +142,7 @@ export function Popup({
         type="button"
         title={title}
         aria-label={title}
+        ref={opener}
         aria-expanded={!!anchor}
         disabled={disabled}
         className={buttonClass + (anchor ? ' is-open' : '')}
@@ -150,7 +154,7 @@ export function Popup({
         {trigger}
       </button>
       {anchor && (
-        <Floating close={close} width={width} anchor={anchor}>
+        <Floating opener={opener.current} close={close} width={width} anchor={anchor}>
           {children(close)}
         </Floating>
       )}

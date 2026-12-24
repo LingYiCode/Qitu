@@ -22,7 +22,8 @@ import {
 } from 'lucide-react';
 import { covers } from '../art.ts';
 import { emptyFilters, formatBytes, formatDuration, isVideo, type Asset } from '../core/model.ts';
-import { layout, type View } from '../core/layout.ts';
+import { useMarquee } from './useMarquee.ts';
+import { layout, anchoredTop, type View } from '../core/layout.ts';
 import { Floating, Rating } from './common.tsx';
 import { dragType, formatDate, useDesk } from './desk.ts';
 import { ItemMenu, SelectionBar } from './Inspector.tsx';
@@ -112,6 +113,22 @@ export function Gallery({ ref, view, size, labels, reset }: Props) {
     () => layout(items, area.width, size, view, labels),
     [items, area.width, size, view, labels],
   );
+  const { rect, handlers } = useMarquee(grid, surface);
+  const lastGrid = useRef({ grid, items });
+  useLayoutEffect(() => {
+    const before = lastGrid.current;
+    lastGrid.current = { grid, items };
+    if (!viewport.current || before.items !== items || before.grid === grid || top === 0) return;
+    const next = anchoredTop(
+      before.grid,
+      grid,
+      top,
+      area.height,
+      focus ? items.indexOf(focus) : -1,
+    );
+    viewport.current.scrollTop = next;
+    setTop(viewport.current.scrollTop);
+  }, [grid, items]);
   useLayoutEffect(() => {
     const observer = new ResizeObserver(() => {
       if (!surface.current || !viewport.current) return;
@@ -178,9 +195,7 @@ export function Gallery({ ref, view, size, labels, reset }: Props) {
       <div
         className={'viewport ' + view}
         ref={viewport}
-        onMouseDown={(e) => {
-          if (e.target === e.currentTarget || e.target === surface.current) select([]);
-        }}
+        {...handlers}
         onScroll={(e) => {
           if (menu) setMenu(undefined);
           const y = e.currentTarget.scrollTop;
@@ -197,6 +212,7 @@ export function Gallery({ ref, view, size, labels, reset }: Props) {
           aria-multiselectable="true"
           style={{ height: grid.height }}
         >
+          {rect && <div aria-hidden="true" className="marquee" style={rect} />}
           {visible.map((tile) => {
             const a = items[tile.index];
             const on = ids.has(a.id);

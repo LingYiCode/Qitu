@@ -8,13 +8,15 @@ import {
   ImageOff,
   Maximize,
   Minus,
+  PanelRight,
   Plus,
   X,
 } from 'lucide-react';
 import { formatBytes, isVideo, type Asset } from '../core/model.ts';
 import { exportOriginals } from '../storage/export.ts';
 import { IconButton, Rating } from './common.tsx';
-import { useDesk } from './desk.ts';
+import { Inspector } from './Inspector.tsx';
+import { isEditable, useDesk } from './desk.ts';
 import { Thumbnail, useMedia } from './media.tsx';
 
 const centered = { scale: 0, x: 0, y: 0 };
@@ -29,7 +31,15 @@ export function Preview({
   move: (i: number) => void;
   close: () => void;
 }) {
-  const { lib, items, run, favorite } = useDesk();
+  const { lib, items, run, favorite, trash } = useDesk();
+  const [details, setDetails] = useState(false);
+  const [loaded, setLoaded] = useState('');
+  const openTags = () => {
+    setDetails(true);
+    requestAnimationFrame(() =>
+      dialog.current?.querySelector<HTMLInputElement>('input[aria-label="添加标签"]')?.focus(),
+    );
+  };
   const media = useMedia(lib, item, false);
   const area = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(1);
@@ -49,7 +59,12 @@ export function Preview({
     setFailed(false);
     const node = area.current!;
     const update = () =>
-      setFit(Math.min(node.clientWidth / item.width, node.clientHeight / item.height, 1));
+      setFit(
+        Math.max(
+          0.00001,
+          Math.min(node.clientWidth / item.width, node.clientHeight / item.height, 1),
+        ),
+      );
     update();
     const observer = new ResizeObserver(update);
     observer.observe(node);
@@ -80,6 +95,24 @@ export function Preview({
   }, [fit, video]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      if (
+        event.isComposing ||
+        document.querySelector('.floating') ||
+        document.querySelector('dialog.dialog[open]')
+      )
+        return;
+      if (isEditable(event.target)) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          (event.target as HTMLElement).blur();
+        }
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        run(lib.undo(), '已撤销');
+        return;
+      }
       if (event.altKey || event.metaKey || event.ctrlKey) return;
       if (event.key === 'ArrowLeft') move(index - 1);
       else if (event.key === 'ArrowRight') move(index + 1);
@@ -95,6 +128,9 @@ export function Preview({
       else if (['+', '='].includes(event.key)) zoom(1.25);
       else if (event.key === '-') zoom(0.8);
       else if (event.key.toLowerCase() === 'f' && !item.removed) favorite([item]);
+      else if (event.key.toLowerCase() === 'i') setDetails((open) => !open);
+      else if (event.key.toLowerCase() === 't' && !item.removed) openTags();
+      else if (event.key === 'Delete') trash([item]);
       else if (/^[1-5]$/.test(event.key) && !item.removed)
         run(lib.edit([item.id], '评分', () => ({ rating: Number(event.key) })));
       else return;
@@ -107,7 +143,7 @@ export function Preview({
   const start = Math.max(0, Math.min(items.length - 9, index - 4));
   return (
     <dialog
-      className="preview"
+      className={'preview' + (details ? ' has-details' : '')}
       ref={dialog}
       aria-label="素材预览"
       onCancel={(e) => {
@@ -138,6 +174,12 @@ export function Preview({
             </button>
           </>
         )}
+        <IconButton
+          icon={PanelRight}
+          title="预览详情 (I)"
+          active={details}
+          onClick={() => setDetails(!details)}
+        />
         <IconButton
           icon={Download}
           title="导出原文件"
@@ -180,21 +222,25 @@ export function Preview({
           <div
             className="preview-canvas"
             style={{
-              width: item.width * scale,
-              height: item.height * scale,
-              transform: 'translate(' + pos.x + 'px,' + pos.y + 'px)',
+              width: item.width * fit,
+              height: item.height * fit,
+              transform:
+                'translate3d(' + pos.x + 'px,' + pos.y + 'px, 0) scale(' + scale / fit + ')',
             }}
           >
-            {media?.url ? (
+            {(!media?.url || loaded !== media.url) && <Thumbnail lib={lib} item={item} />}
+            {media?.url && (
               <img
+                className="original"
                 key={item.id}
+                decoding="async"
+                style={{ opacity: loaded === media.url ? 1 : 0 }}
+                onLoad={() => setLoaded(media.url!)}
                 src={media.url}
                 alt={item.name}
                 draggable={false}
                 onError={() => setFailed(true)}
               />
-            ) : (
-              <Thumbnail lib={lib} item={item} />
             )}
           </div>
         )}
@@ -217,6 +263,7 @@ export function Preview({
           onClick={() => move(index + 1)}
         />
       )}
+      {details && <Inspector close={() => setDetails(false)} />}
       <div className="preview-base">
         <span>
           {item.width} × {item.height}　{formatBytes(item.size)}

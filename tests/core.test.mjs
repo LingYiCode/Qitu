@@ -177,3 +177,53 @@ test('worker results for a renamed item are discarded before they can replace th
   assert.equal(await ready, false);
   assert.equal(idx.hasNames(true), false);
 });
+
+test('drag selection intersects rendered cards and preserves the visible anchor on zoom', async () => {
+  const { intersecting, anchoredTop } = await import('../src/core/layout.ts');
+  const rows = Array.from({ length: 900 }, () => ({ width: 640, height: 480 }));
+  const grid = layout(rows, 1000, 180, 'grid', true);
+  const from = grid.tile(51),
+    to = grid.tile(57);
+  assert.deepEqual(
+    intersecting(grid, {
+      left: from.x + 10,
+      top: from.y + 5,
+      width: to.x - from.x + 20,
+      height: to.y - from.y + 40,
+    }),
+    [51, 52, 56, 57],
+  );
+  assert.deepEqual(intersecting(grid, { left: from.x, top: from.y, width: 0, height: 300 }), []);
+  const scaled = layout(rows, 1000, 245, 'masonry', true);
+  const start = from.y - 45;
+  const next = anchoredTop(grid, scaled, start, 600, 51);
+  assert.equal(scaled.tile(51).y - next, 45);
+});
+
+test('queued reads skip discarded thumbnails and cap parallel disk requests', async () => {
+  const { ReadQueue } = await import('../src/core/queue.ts');
+  const queue = new ReadQueue(3);
+  let active = 0,
+    peak = 0,
+    called = 0;
+  const jobs = Array.from({ length: 60 }, (_, i) =>
+    queue.run(
+      () => i < 3 || i % 2 === 0,
+      async () => {
+        active++;
+        called++;
+        peak = Math.max(active, peak);
+        await new Promise((resolve) => setImmediate(resolve));
+        active--;
+        return i;
+      },
+    ),
+  );
+  const results = await Promise.allSettled(jobs);
+  assert.equal(peak, 3);
+  assert.equal(called, 31);
+  assert.equal(
+    results.filter((j) => j.status === 'rejected' && j.reason.name === 'AbortError').length,
+    29,
+  );
+});

@@ -77,3 +77,29 @@ export function layout(
     },
   };
 }
+
+export type Rect = { left: number; top: number; width: number; height: number };
+export function intersecting(grid: Layout, rect: Rect) {
+  const right = rect.left + rect.width,
+    bottom = rect.top + rect.height;
+  if (rect.width <= 0 || rect.height <= 0) return [];
+  return grid
+    .visible(rect.top, rect.height)
+    .filter((t) => t.x < right && t.x + t.w > rect.left && t.y < bottom && t.y + t.h > rect.top)
+    .map((t) => t.index);
+}
+export function anchoredTop(
+  before: Layout,
+  after: Layout,
+  top: number,
+  height: number,
+  focus = -1,
+) {
+  if (!top) return 0;
+  const visible = before.visible(top, height).filter((t) => t.y + t.h > top && t.y < top + height);
+  const anchor =
+    visible.find((t) => t.index === focus) ?? visible.find((t) => t.y >= top) ?? visible[0];
+  if (!anchor) return top;
+  const next = after.tile(anchor.index);
+  return Math.max(0, Math.min(after.height - height, next.y - (anchor.y - top)));
+}

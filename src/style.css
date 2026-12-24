@@ -37,7 +37,8 @@
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
-:root[data-theme='dark'] {
+:root[data-theme='dark'],
+.preview {
   color-scheme: dark;
   --bg: #191a20;
   --bar: #15161b;

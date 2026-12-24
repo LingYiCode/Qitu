@@ -311,7 +311,7 @@ function Palette({ item }: { item: Asset }) {
   );
 }
 
-export function Inspector() {
+export function Inspector({ close }: { close?: () => void } = {}) {
   const { selected, focus, lib, favorite, trash, inspect, preview, run, rename, navigate, purge } =
     useDesk();
   const item = focus ?? selected[0];
@@ -342,7 +342,7 @@ export function Inspector() {
           title="收起详情"
           icon={PanelRightClose}
           size={16}
-          onClick={() => inspect(false)}
+          onClick={close ?? (() => inspect(false))}
         />
       </div>
       {!item ? (
@@ -353,7 +353,7 @@ export function Inspector() {
       ) : (
         <>
           <div className="inspector-content" key={item.id}>
-            {!many && (
+            {!many && !close && (
               <button className="hero-thumb checker" onClick={() => preview(item)} title="查看原图">
                 <Thumbnail lib={lib} item={item} />
               </button>

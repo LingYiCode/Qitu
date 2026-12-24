@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useState, memo } from 'react';
+import { ReadQueue } from '../core/queue.ts';
 import { ImageOff } from 'lucide-react';
 import type { Asset } from '../core/model.ts';
 import type { Library } from '../storage/library.ts';
 
 type UrlEntry = { users: number; promise: Promise<string>; loaded?: string };
+const queue = new ReadQueue(8);
 const caches = new WeakMap<Library, Map<string, UrlEntry>>();
 const keyFor = (item: Asset, thumb: boolean) => (thumb ? 't' : 'o') + item.id;
 function discard(entry: UrlEntry) {
@@ -24,7 +26,8 @@ function acquire(lib: Library, item: Asset, thumb: boolean) {
   const key = keyFor(item, thumb);
   let entry = cache.get(key);
   if (!entry) {
-    const promise = lib.read(item, thumb).then((blob) => URL.createObjectURL(blob));
+    const load = () => lib.read(item, thumb).then((blob) => URL.createObjectURL(blob));
+    const promise = thumb ? queue.run(() => !entry || entry.users > 0, load) : load();
     entry = { users: 0, promise };
     const current = entry;
     promise
@@ -79,12 +82,14 @@ export function useMedia(lib: Library, item: Asset, thumb: boolean) {
       release();
     };
   }, [lib, key]);
-  return state?.key === key ? state : undefined;
+  if (state?.key === key) return state;
+  const url = caches.get(lib)?.get(key)?.loaded;
+  return url ? { key, url, error: false } : undefined;
 }
 export const Thumbnail = memo(function Thumbnail({ lib, item }: { lib: Library; item: Asset }) {
   const state = useMedia(lib, item, true);
-  const [broken, setBroken] = useState(false);
-  if (state?.error || broken)
+  const [broken, setBroken] = useState('');
+  if (state?.error || broken === item.id)
     return (
       <span className="image-error" title="找不到缩略图">
         <ImageOff size={22} />
@@ -96,7 +101,7 @@ export const Thumbnail = memo(function Thumbnail({ lib, item }: { lib: Library; 
       alt={item.name}
       draggable={false}
       decoding="async"
-      onError={() => setBroken(true)}
+      onError={() => setBroken(item.id)}
     />
   ) : null;
 });
