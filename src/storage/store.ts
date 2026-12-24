@@ -186,6 +186,15 @@ export class FolderStore implements Store {
     this.revision = revision;
   }
 
+  get handle() {
+    return this.dir;
+  }
+
+  static async reopen(root: Directory) {
+    if (!(await readHeader(root))) throw new Error('找不到上次的素材库，请重新选择文件夹');
+    return FolderStore.open(root);
+  }
+
   static async open(parent: Directory, kind: 'browser' | 'disk' = 'disk') {
     return locked('open', async () => {
       const direct = await readHeader(parent);
@@ -297,7 +306,7 @@ export class FolderStore implements Store {
   }
 }
 
-export function browserStore() {
+export async function browserStore() {
   return navigator.storage.getDirectory().then((root) => FolderStore.open(root, 'browser'));
 }
 export async function pickStore() {

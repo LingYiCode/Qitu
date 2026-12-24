@@ -115,3 +115,65 @@ test('names and source links cannot escape the intended destination', () => {
   assert.equal(safeName('A/B:*?'), 'A_B___');
   assert.equal(formatBytes(2048), '2.0 KB');
 });
+
+test('incremental ordering, filtered results and counts match a fresh index across edits', async () => {
+  const { Counts, sortNames } = await import('../src/core/search.ts');
+  const { applyChange } = await import('../src/core/model.ts');
+  const c = newCatalog();
+  const orderings = [
+    { key: 'name', desc: false },
+    { key: 'name', desc: true },
+    { key: 'rating', desc: true },
+    { key: 'created', desc: true },
+  ];
+  for (let i = 0; i < 470; i++) {
+    const a = sample(i, {
+      name: '素材 ' + (i % 17),
+      created: now - (i % 8) * 86400000,
+      rating: i % 6,
+      tags: ['tag' + (i % 5)],
+    });
+    c.assets.set(a.id, a);
+  }
+  const idx = new SearchIndex(c.assets.values());
+  let counts = new Counts(c, now);
+  await idx.prepareNames(false, async (q) => sortNames(q));
+  assert(idx.hasNames(false));
+  for (const order of orderings) idx.query(emptyFilters, c, order);
+  const changes = [
+    { put: [sample(27, { name: '素材 555', tags: ['1'], favorite: true })] },
+    { put: [{ ...c.assets.get(sample(11).id), removed: now }] },
+    { put: [sample(499), sample(500), sample(501)] },
+    { put: Array.from({ length: 54 }, (_, i) => sample(i + 100, { removed: i % 3 ? now : 0 })) },
+    { put: [{ ...c.assets.get(sample(18).id), favorite: true }] },
+    { remove: Array.from({ length: 35 }, (_, i) => sample(i + 2).id) },
+    { put: Array.from({ length: 150 }, (_, i) => sample(i + 700, { tags: ['新增'] })) },
+  ];
+  for (const patch of changes) {
+    counts = counts.update(c, patch, now);
+    applyChange(c, patch);
+    idx.update(patch.put, patch.remove);
+    assert.deepEqual(counts.value, summarize(c, now));
+    const fresh = new SearchIndex(c.assets.values());
+    for (const order of orderings) {
+      for (const filters of [
+        emptyFilters,
+        { ...emptyFilters, scope: 'starred' },
+        { ...emptyFilters, text: '素材 1' },
+      ]) {
+        assert.deepEqual(idx.query(filters, c, order), fresh.query(filters, c, order));
+      }
+    }
+  }
+});
+
+test('worker results for a renamed item are discarded before they can replace the current order', async () => {
+  const { sortNames } = await import('../src/core/search.ts');
+  const idx = new SearchIndex([one, two, three]);
+  const ready = idx.prepareNames(true, async (data) => {
+    idx.update([{ ...one, name: '最新' }]);
+    return sortNames(data);
+  });
+  assert.equal(await ready, false);
+  assert.equal(idx.hasNames(true), false);
+});

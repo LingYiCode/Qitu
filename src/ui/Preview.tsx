@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Heart,
+  ImageOff,
+  Maximize,
+  Minus,
+  Plus,
+  X,
+} from 'lucide-react';
+import { formatBytes, isVideo, type Asset } from '../core/model.ts';
+import { exportOriginals } from '../storage/export.ts';
+import { IconButton, Rating } from './common.tsx';
+import { useDesk } from './desk.ts';
+import { Thumbnail, useMedia } from './media.tsx';
+
+const centered = { scale: 0, x: 0, y: 0 };
+export function Preview({
+  item,
+  index,
+  move,
+  close,
+}: {
+  item: Asset;
+  index: number;
+  move: (i: number) => void;
+  close: () => void;
+}) {
+  const { lib, items, run, favorite } = useDesk();
+  const media = useMedia(lib, item, false);
+  const area = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(1);
+  const [pos, setPos] = useState(centered);
+  const [failed, setFailed] = useState(false);
+  const drag = useRef<{ x: number; y: number } | null>(null);
+  const video = isVideo(item.ext);
+  const scale = pos.scale || fit;
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  useLayoutEffect(() => {
+    setPos(centered);
+    setFailed(false);
+    const node = area.current!;
+    const update = () =>
+      setFit(Math.min(node.clientWidth / item.width, node.clientHeight / item.height, 1));
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [item.id, item.width, item.height]);
+  function zoom(factor: number, x = 0, y = 0) {
+    setPos((prev) => {
+      const current = prev.scale || fit;
+      const next = Math.max(fit * 0.2, Math.min(16, current * factor));
+      const change = next / current;
+      return { scale: next, x: x - (x - prev.x) * change, y: y - (y - prev.y) * change };
+    });
+  }
+  useEffect(() => {
+    const node = area.current!;
+    const wheel = (event: WheelEvent) => {
+      if (video) return;
+      event.preventDefault();
+      const rect = node.getBoundingClientRect();
+      zoom(
+        Math.exp(-Math.sign(event.deltaY) * 0.15),
+        event.clientX - rect.left - rect.width / 2,
+        event.clientY - rect.top - rect.height / 2,
+      );
+    };
+    node.addEventListener('wheel', wheel, { passive: false });
+    return () => node.removeEventListener('wheel', wheel);
+  }, [fit, video]);
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.altKey || event.metaKey || event.ctrlKey) return;
+      if (event.key === 'ArrowLeft') move(index - 1);
+      else if (event.key === 'ArrowRight') move(index + 1);
+      else if (event.key === ' ' || event.key === 'Enter' || event.key === 'Escape') {
+        if (video && event.key === ' ') {
+          const player = area.current?.querySelector('video');
+          if (player) {
+            if (player.paused) void player.play().catch(() => {});
+            else player.pause();
+          }
+        } else close();
+      } else if (event.key === '0') setPos(centered);
+      else if (['+', '='].includes(event.key)) zoom(1.25);
+      else if (event.key === '-') zoom(0.8);
+      else if (event.key.toLowerCase() === 'f' && !item.removed) favorite([item]);
+      else if (/^[1-5]$/.test(event.key) && !item.removed)
+        run(lib.edit([item.id], '评分', () => ({ rating: Number(event.key) })));
+      else return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  });
+  const start = Math.max(0, Math.min(items.length - 9, index - 4));
+  return (
+    <dialog
+      className="preview"
+      ref={dialog}
+      aria-label="素材预览"
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+    >
+      <div className="preview-head">
+        <IconButton icon={X} title="关闭预览" onClick={close} size={20} />
+        <span>
+          {index + 1} / {items.length}
+        </span>
+        <strong>
+          {item.name}.{item.ext}
+        </strong>
+        {!item.removed && (
+          <>
+            <Rating
+              value={item.rating}
+              set={(rating) => run(lib.edit([item.id], '评分', () => ({ rating })))}
+            />
+            <button
+              className={'heart icon-button' + (item.favorite ? ' liked' : '')}
+              aria-label="切换收藏"
+              onClick={() => favorite([item])}
+            >
+              <Heart size={19} fill={item.favorite ? 'currentColor' : 'none'} />
+            </button>
+          </>
+        )}
+        <IconButton
+          icon={Download}
+          title="导出原文件"
+          onClick={() => run(exportOriginals(lib, [item]))}
+        />
+      </div>
+      <div
+        className="preview-stage"
+        ref={area}
+        onDoubleClick={() => {
+          if (!video) setPos(Math.abs(scale - 1) < 0.001 ? centered : { scale: 1, x: 0, y: 0 });
+        }}
+        onPointerDown={(e) => {
+          if (video || e.button !== 0) return;
+          drag.current = { x: e.clientX - pos.x, y: e.clientY - pos.y };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (drag.current)
+            setPos({ ...pos, x: e.clientX - drag.current.x, y: e.clientY - drag.current.y });
+        }}
+        onLostPointerCapture={() => {
+          drag.current = null;
+        }}
+      >
+        {media?.error || failed ? (
+          <div className="failed-preview">
+            <ImageOff />
+            <p>无法打开原文件，请检查文件或解码支持</p>
+          </div>
+        ) : video && media?.url ? (
+          <video
+            src={media.url}
+            controls
+            playsInline
+            preload="metadata"
+            onError={() => setFailed(true)}
+          />
+        ) : (
+          <div
+            className="preview-canvas"
+            style={{
+              width: item.width * scale,
+              height: item.height * scale,
+              transform: 'translate(' + pos.x + 'px,' + pos.y + 'px)',
+            }}
+          >
+            {media?.url ? (
+              <img
+                key={item.id}
+                src={media.url}
+                alt={item.name}
+                draggable={false}
+                onError={() => setFailed(true)}
+              />
+            ) : (
+              <Thumbnail lib={lib} item={item} />
+            )}
+          </div>
+        )}
+      </div>
+      {index > 0 && (
+        <IconButton
+          className="page-prev"
+          title="上一项"
+          icon={ChevronLeft}
+          size={24}
+          onClick={() => move(index - 1)}
+        />
+      )}
+      {index < items.length - 1 && (
+        <IconButton
+          className="page-next"
+          title="下一项"
+          icon={ChevronRight}
+          size={24}
+          onClick={() => move(index + 1)}
+        />
+      )}
+      <div className="preview-base">
+        <span>
+          {item.width} × {item.height}　{formatBytes(item.size)}
+        </span>
+        <div className="filmstrip">
+          {items.slice(start, start + 9).map((a, i) => (
+            <button
+              className={a.id === item.id ? 'current' : ''}
+              key={a.id}
+              onClick={() => move(start + i)}
+              title={a.name}
+            >
+              <Thumbnail lib={lib} item={a} />
+            </button>
+          ))}
+        </div>
+        {!video ? (
+          <div className="zoom-controls">
+            <IconButton title="缩小" icon={Minus} onClick={() => zoom(0.8)} />
+            <button title="原始尺寸" onClick={() => setPos({ scale: 1, x: 0, y: 0 })}>
+              {Math.round(scale * 100)}%
+            </button>
+            <IconButton title="放大" icon={Plus} onClick={() => zoom(1.25)} />
+            <IconButton title="适应窗口" icon={Maximize} onClick={() => setPos(centered)} />
+          </div>
+        ) : (
+          <span />
+        )}
+      </div>
+    </dialog>
+  );
+}

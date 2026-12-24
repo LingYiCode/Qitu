@@ -13,7 +13,7 @@ import {
   type Filters,
   type Folder,
 } from '../core/model.ts';
-import { SearchIndex } from '../core/search.ts';
+import { Counts, SearchIndex } from '../core/search.ts';
 import type { Media, Store } from './store.ts';
 
 export type Incoming = { id: string; asset?: Asset; media?: Media; path: string[] };
@@ -25,6 +25,10 @@ export class Library {
   readonly store: Store;
   readonly catalog: Catalog;
   readonly index: SearchIndex;
+  private counts: Counts;
+  get summary() {
+    return this.counts.value;
+  }
   private history: History[] = [];
   private pending = Promise.resolve();
   private revision = 0;
@@ -34,6 +38,7 @@ export class Library {
   constructor(store: Store) {
     this.store = store;
     this.catalog = store.initial;
+    this.counts = new Counts(this.catalog);
     this.index = new SearchIndex(this.catalog.assets.values());
   }
   subscribe = (fn: () => void) => {
@@ -76,6 +81,7 @@ export class Library {
           if (this.history.length > 30) this.history.shift();
         } else if (undo) this.history.pop();
         else this.history = [];
+        this.counts = this.counts.update(catalog, change);
         applyChange(catalog, change);
         this.index.update(change.put, change.remove);
         this.revision++;

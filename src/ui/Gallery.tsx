@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type Ref,
+} from 'react';
+import {
+  ArrowUpRight,
+  Check,
+  FileSearch,
+  FolderOpen,
+  Heart,
+  ImagePlus,
+  Play,
+  Star,
+  Trash2,
+} from 'lucide-react';
+import { covers } from '../art.ts';
+import { emptyFilters, formatBytes, formatDuration, isVideo, type Asset } from '../core/model.ts';
+import { layout, type View } from '../core/layout.ts';
+import { Floating, Rating } from './common.tsx';
+import { dragType, formatDate, useDesk } from './desk.ts';
+import { ItemMenu, SelectionBar } from './Inspector.tsx';
+import { Thumbnail } from './media.tsx';
+
+function Empty() {
+  const { lib, choose, busy, navigate, filters, storage } = useDesk();
+  const first = lib.catalog.assets.size === 0 && filters.scope === 'all' && !filters.text;
+  const trash = filters.scope === 'trash';
+  const folder = filters.scope === 'folder';
+  if (!first)
+    return (
+      <div className="empty small-empty">
+        {trash ? <Trash2 /> : <FileSearch />}
+        <h2>
+          {trash ? '回收站中没有匹配素材' : folder ? '此文件夹中没有匹配素材' : '没有找到素材'}
+        </h2>
+        <p>试试更少的筛选条件，或返回全部素材。</p>
+        <div className="button-pair">
+          <button className="btn" onClick={() => navigate(emptyFilters)}>
+            全部素材
+          </button>
+          {folder && (
+            <button className="btn primary" disabled={busy} onClick={() => choose(false)}>
+              导入到此处
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  return (
+    <div className="empty welcome">
+      <div className="welcome-art" aria-hidden="true">
+        {covers.map((src, i) => (
+          <div key={i}>
+            <img src={src} draggable={false} />
+          </div>
+        ))}
+      </div>
+      <h2>把灵感拖到这里</h2>
+      <p>拖入图片、视频或整个文件夹，也可以直接粘贴图片</p>
+      <div className="button-pair">
+        <button className="btn primary" disabled={busy} onClick={() => choose(false)}>
+          <ImagePlus size={17} />
+          导入文件
+        </button>
+        <button className="btn" disabled={busy} onClick={() => choose(true)}>
+          <FolderOpen size={17} />
+          导入文件夹
+        </button>
+      </div>
+      <button className="demo-link" disabled={busy} onClick={() => storage('demo')}>
+        先逛逛示例库 <ArrowUpRight size={15} />
+      </button>
+      {lib.store.kind !== 'disk' && (
+        <div className="storage-tip">
+          <span>
+            {lib.store.kind === 'browser' ? '素材将保存在当前浏览器。' : '当前库仅临时保存。'}
+          </span>
+          <button onClick={() => storage('disk')} disabled={busy}>
+            使用本地文件夹存储
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export type GalleryControl = { columns: number; scrollTo: (index: number) => void };
+type Props = {
+  ref: Ref<GalleryControl>;
+  view: View;
+  size: number;
+  labels: boolean;
+  reset: unknown;
+};
+export function Gallery({ ref, view, size, labels, reset }: Props) {
+  const { lib, items, selected, focus, ids, select, preview, favorite } = useDesk();
+  const viewport = useRef<HTMLDivElement>(null);
+  const surface = useRef<HTMLDivElement>(null);
+  const [area, setArea] = useState({ width: 0, height: 0 });
+  const [top, setTop] = useState(0);
+  const raf = useRef(0);
+  const anchor = useRef('');
+  const [menu, setMenu] = useState<{ x: number; y: number; items: Asset[] }>();
+  const grid = useMemo(
+    () => layout(items, area.width, size, view, labels),
+    [items, area.width, size, view, labels],
+  );
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(() => {
+      if (!surface.current || !viewport.current) return;
+      const width = surface.current.clientWidth,
+        height = viewport.current.clientHeight;
+      setArea((prev) =>
+        prev.width === width && prev.height === height ? prev : { width, height },
+      );
+    });
+    observer.observe(viewport.current!);
+    observer.observe(surface.current!);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(raf.current);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    viewport.current!.scrollTop = 0;
+    setTop(0);
+    anchor.current = '';
+  }, [reset]);
+  useEffect(() => {
+    setMenu(undefined);
+  }, [reset]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      columns: grid.columns,
+      scrollTo(index: number) {
+        if (index < 0 || index >= items.length) return;
+        const box = viewport.current!,
+          cell = grid.tile(index);
+        if (cell.y < box.scrollTop) box.scrollTop = cell.y;
+        else if (cell.y + cell.h + 24 > box.scrollTop + box.clientHeight)
+          box.scrollTop = cell.y + cell.h + 24 - box.clientHeight;
+        setTop(box.scrollTop);
+      },
+    }),
+    [grid, items.length],
+  );
+  const visible = area.width ? grid.visible(top, area.height) : [];
+  function click(index: number, e: MouseEvent, additive = false) {
+    const item = items[index];
+    if (e.shiftKey && (anchor.current || focus)) {
+      const start = items.findIndex((a) => a.id === (anchor.current || focus?.id));
+      if (start >= 0) {
+        const range = items
+          .slice(Math.min(start, index), Math.max(start, index) + 1)
+          .map((a) => a.id);
+        select(e.ctrlKey || e.metaKey ? [...ids, ...range] : range, item.id);
+        return;
+      }
+    }
+    anchor.current = item.id;
+    if (e.ctrlKey || e.metaKey || additive) {
+      const next = new Set(ids);
+      if (next.has(item.id)) next.delete(item.id);
+      else next.add(item.id);
+      select([...next], next.has(item.id) ? item.id : undefined);
+    } else select([item.id]);
+  }
+  return (
+    <div className="gallery-shell">
+      <div
+        className={'viewport ' + view}
+        ref={viewport}
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget || e.target === surface.current) select([]);
+        }}
+        onScroll={(e) => {
+          if (menu) setMenu(undefined);
+          const y = e.currentTarget.scrollTop;
+          cancelAnimationFrame(raf.current);
+          raf.current = requestAnimationFrame(() => setTop(y));
+        }}
+      >
+        {!items.length && <Empty />}
+        <div
+          ref={surface}
+          className="gallery"
+          role="listbox"
+          aria-label="素材列表"
+          aria-multiselectable="true"
+          style={{ height: grid.height }}
+        >
+          {visible.map((tile) => {
+            const a = items[tile.index];
+            const on = ids.has(a.id);
+            return (
+              <div
+                key={a.id}
+                role="option"
+                aria-selected={on}
+                aria-label={a.name}
+                aria-posinset={tile.index + 1}
+                aria-setsize={items.length}
+                data-id={a.id}
+                draggable={!a.removed}
+                title={a.name + '.' + a.ext + ' · ' + a.width + ' × ' + a.height}
+                className={
+                  'asset' +
+                  (on ? ' selected' : '') +
+                  (!labels && view !== 'list' ? ' no-label' : '')
+                }
+                style={{
+                  width: tile.w,
+                  height: tile.h,
+                  transform: 'translate(' + tile.x + 'px,' + tile.y + 'px)',
+                }}
+                onClick={(e) => click(tile.index, e)}
+                onDoubleClick={(e) => {
+                  e.preventDefault();
+                  preview(a);
+                }}
+                onDragStart={(e) => {
+                  const dragIds = on ? [...ids] : [a.id];
+                  if (!on) select(dragIds);
+                  e.dataTransfer.effectAllowed = 'copy';
+                  e.dataTransfer.setData(dragType, dragIds.join(','));
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  if (!on) select([a.id]);
+                  setMenu({ x: e.clientX, y: e.clientY, items: on ? selected : [a] });
+                }}
+              >
+                <div
+                  className="asset-thumb"
+                  style={{ backgroundColor: a.colors[0] ? a.colors[0] + '20' : undefined }}
+                >
+                  <Thumbnail lib={lib} item={a} />
+                  <button
+                    className={'asset-check' + (on ? ' on' : '')}
+                    aria-label={on ? '取消选中' : '选中素材'}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      click(tile.index, e, true);
+                    }}
+                  >
+                    {on && <Check size={13} strokeWidth={3} />}
+                  </button>
+                  {!a.removed && (
+                    <button
+                      className={'asset-like' + (a.favorite ? ' on' : '')}
+                      aria-label={a.favorite ? '取消收藏' : '收藏'}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        favorite([a]);
+                      }}
+                    >
+                      <Heart size={15} fill={a.favorite ? 'currentColor' : 'none'} />
+                    </button>
+                  )}
+                  {isVideo(a.ext) && (
+                    <span className="video-flag">
+                      <Play size={10} fill="currentColor" />
+                      {formatDuration(a.duration)}
+                    </span>
+                  )}
+                  {a.ext === 'gif' && <span className="video-flag">GIF</span>}
+                  {a.rating > 0 && view !== 'list' && (
+                    <span className="score">
+                      <Star size={11} fill="currentColor" />
+                      {a.rating}
+                    </span>
+                  )}
+                </div>
+                {(labels || view === 'list') && (
+                  <div className="asset-caption">
+                    <span>{a.name}</span>
+                    <small>
+                      {a.ext.toUpperCase()}
+                      <i />
+                      {a.width} × {a.height}
+                    </small>
+                  </div>
+                )}
+                {view === 'list' && (
+                  <>
+                    <span className="list-tags">{a.tags.slice(0, 3).join(' · ')}</span>
+                    <Rating value={a.rating} small />
+                    <span className="list-size">{formatBytes(a.size)}</span>
+                    <span className="list-date">{formatDate(a.created)}</span>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {menu && (
+        <Floating point={menu} width={222} close={() => setMenu(undefined)}>
+          <ItemMenu items={menu.items} close={() => setMenu(undefined)} />
+        </Floating>
+      )}
+      <SelectionBar />
+    </div>
+  );
+}

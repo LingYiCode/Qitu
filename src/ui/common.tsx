@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type CSSProperties,
+  type MouseEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { Check, ChevronRight, Star, X, type LucideIcon } from 'lucide-react';
+
+export function Logo({ size = 32 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="9" fill="#595de7" />
+      <path d="M5.8 22.6 15 7h11.2L17 22.6z" fill="white" />
+      <circle cx="22.9" cy="22.4" r="3.1" fill="#caff83" />
+    </svg>
+  );
+}
+export function IconButton({
+  title,
+  icon: Icon,
+  onClick,
+  active,
+  disabled,
+  size = 17,
+  className = '',
+}: {
+  title: string;
+  icon: LucideIcon;
+  onClick: (e: MouseEvent<HTMLButtonElement>) => void;
+  active?: boolean;
+  disabled?: boolean;
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={title}
+      title={title}
+      aria-pressed={active}
+      disabled={disabled}
+      onClick={onClick}
+      className={'icon-button ' + className + (active ? ' active' : '')}
+    >
+      <Icon size={size} />
+    </button>
+  );
+}
+
+type Close = () => void;
+type Coords = { x: number; y: number };
+export function Floating({
+  point,
+  anchor,
+  width = 196,
+  close,
+  children,
+  className = '',
+}: {
+  point?: Coords;
+  anchor?: DOMRect;
+  width?: number;
+  close: Close;
+  children: ReactNode;
+  className?: string;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<CSSProperties>({ visibility: 'hidden' });
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useLayoutEffect(() => {
+    const { width: w, height: h } = box.current!.getBoundingClientRect();
+    let top = point?.y ?? anchor!.bottom + 6;
+    if (top + h > innerHeight - 10 && anchor && anchor.top > h + 12) top = anchor.top - h - 6;
+    const left = point?.x ?? (anchor!.left > innerWidth / 2 ? anchor!.right - w : anchor!.left);
+    setCoords({
+      top: Math.max(8, Math.min(innerHeight - h - 8, top)),
+      left: Math.max(8, Math.min(innerWidth - w - 8, left)),
+    });
+  }, [anchor, point]);
+  useEffect(() => {
+    const stop = () => closeRef.current();
+    const outside = (e: Event) => {
+      if (!box.current?.contains(e.target as Node)) stop();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation();
+        stop();
+      }
+    };
+    window.addEventListener('pointerdown', outside, true);
+    window.addEventListener('resize', stop);
+    window.addEventListener('keydown', key, true);
+    return () => {
+      window.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('resize', stop);
+      window.removeEventListener('keydown', key, true);
+    };
+  }, []);
+  return createPortal(
+    <div
+      ref={box}
+      className={'floating ' + className}
+      style={{ width, ...coords }}
+      onClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
+export function Popup({
+  title,
+  trigger,
+  children,
+  width,
+  buttonClass = 'icon-button',
+  disabled = false,
+}: {
+  title: string;
+  trigger: ReactNode;
+  children: (close: Close) => ReactNode;
+  width?: number;
+  buttonClass?: string;
+  disabled?: boolean;
+}) {
+  const [anchor, setAnchor] = useState<DOMRect>();
+  const close = () => setAnchor(undefined);
+  return (
+    <>
+      <button
+        type="button"
+        title={title}
+        aria-label={title}
+        aria-expanded={!!anchor}
+        disabled={disabled}
+        className={buttonClass + (anchor ? ' is-open' : '')}
+        onClick={(e) => {
+          e.stopPropagation();
+          setAnchor(anchor ? undefined : e.currentTarget.getBoundingClientRect());
+        }}
+      >
+        {trigger}
+      </button>
+      {anchor && (
+        <Floating close={close} width={width} anchor={anchor}>
+          {children(close)}
+        </Floating>
+      )}
+    </>
+  );
+}
+export function MenuItem({
+  icon: Icon,
+  checked,
+  children,
+  onClick,
+  danger,
+  shortcut,
+  disabled,
+}: {
+  icon?: LucideIcon;
+  checked?: boolean;
+  children: ReactNode;
+  onClick: () => void;
+  danger?: boolean;
+  shortcut?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className={'menu-item' + (danger ? ' danger' : '')}
+      onClick={onClick}
+      disabled={disabled}
+    >
+      {Icon && <Icon size={16} />}
+      <span>{children}</span>
+      {shortcut && <kbd>{shortcut}</kbd>}
+      {checked && <Check className="accent" size={15} />}
+    </button>
+  );
+}
+export function Group({
+  label,
+  tools,
+  children,
+  initial = true,
+}: {
+  label: string;
+  tools?: ReactNode;
+  children: ReactNode;
+  initial?: boolean;
+}) {
+  const [open, setOpen] = useState(initial);
+  return (
+    <section className="nav-group">
+      <div className="group-heading">
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <ChevronRight size={13} className={open ? 'turned' : ''} />
+          {label}
+        </button>
+        {tools}
+      </div>
+      {open && children}
+    </section>
+  );
+}
+export function Rating({
+  value,
+  set,
+  small = false,
+}: {
+  value: number;
+  set?: (rating: number) => void;
+  small?: boolean;
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+  return (
+    <div className={'rating' + (small ? ' small' : '')} onMouseLeave={() => setHover(null)}>
+      {[1, 2, 3, 4, 5].map((n) => {
+        const filled = n <= (hover ?? value);
+        const icon = <Star size={small ? 12 : 18} fill={filled ? 'currentColor' : 'none'} />;
+        return set ? (
+          <button
+            type="button"
+            key={n}
+            aria-label={n + ' 星'}
+            title={n + ' 星'}
+            className={filled ? 'filled' : ''}
+            onMouseEnter={() => setHover(n)}
+            onClick={() => set(n === value ? 0 : n)}
+          >
+            {icon}
+          </button>
+        ) : (
+          <span key={n} className={filled ? 'filled' : ''}>
+            {icon}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+export function Modal({
+  title,
+  children,
+  close,
+}: {
+  title: string;
+  children: ReactNode;
+  close: Close;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    const input = node.querySelector<HTMLInputElement>('input[type="text"]');
+    if (input) {
+      input.focus();
+      input.select();
+    }
+    return () => node.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="dialog"
+      aria-label={title}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onClick={(e) => {
+        if (e.target === dialog.current) close();
+      }}
+    >
+      <div className="dialog-body">
+        <div className="dialog-heading">
+          <h2>{title}</h2>
+          <IconButton title="关闭" icon={X} onClick={close} />
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
+}

@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
+import { chromium } from 'playwright';
+
+// The only files and data opened by this suite live in its isolated browser context.
+function pixel(r, g, b) {
+  function chunk(type, data) {
+    const header = Buffer.alloc(8);
+    header.writeUInt32BE(data.length);
+    header.write(type, 4);
+    const end = Buffer.alloc(4);
+    end.writeUInt32BE(crc32(Buffer.concat([header.subarray(4), data])));
+    return Buffer.concat([header, data, end]);
+  }
+  const ihdr = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+  return Buffer.concat([
+    Buffer.from('89504e470d0a1a0a', 'hex'),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(Buffer.from([0, r, g, b]))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+const windows =
+  process.platform === 'win32'
+    ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
+        .filter(Boolean)
+        .flatMap((dir) => [
+          join(dir, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+          join(dir, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        ])
+    : [];
+const executablePath = [
+  process.env.QITU_BROWSER,
+  ...windows,
+  '/usr/bin/chromium',
+  '/usr/bin/google-chrome',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].find((file) => file && existsSync(file));
+const browser = await chromium.launch({ executablePath, headless: true });
+try {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    acceptDownloads: true,
+    offline: true,
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('request', (req) => {
+    if (/^https?:/.test(req.url())) errors.push('Network request: ' + req.url());
+  });
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+  const shots = 'dist/checks';
+  await mkdir(shots, { recursive: true });
+  const shot = (name) =>
+    page.screenshot({ path: shots + '/' + name + '.png', animations: 'disabled' });
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const count = async (n) =>
+    page.waitForFunction(
+      (n) => document.querySelector('.item-count')?.textContent === String(n),
+      n,
+    );
+  const first = page.locator('.asset').first();
+  await page.goto(pathToFileURL(resolve('dist/Qitu.html')).href);
+  await page.locator('.welcome').waitFor();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('.welcome-art img')].every((img) => img.naturalWidth > 0),
+  );
+  await shot('empty');
+  await button('先逛逛示例库').click();
+  await count(16);
+  await first.locator('img').waitFor();
+  await first.click();
+  await page.locator('.inspector .name-input').waitFor();
+  await button('瀑布流').click();
+  await page.locator('.masonry').waitFor();
+  await shot('library');
+  await page.keyboard.press('Space');
+  await page.locator('dialog.preview[open]').waitFor();
+  await page.keyboard.press('ArrowRight');
+  await page.getByText('2 / 16', { exact: true }).waitFor();
+  await shot('preview');
+  await page.keyboard.press('Escape');
+  await page.locator('dialog.preview').waitFor({ state: 'hidden' });
+  const search = page.getByRole('searchbox');
+  await search.fill('海报');
+  await count(2);
+  await search.clear();
+  await count(16);
+  await button('筛选').click();
+  await page.locator('.filter-panel').getByRole('button', { name: '5 星' }).click();
+  await count(4);
+  await page.keyboard.press('Escape');
+  await button('清除筛选').click();
+  await count(16);
+  await button('列表').click();
+  await button('切换到深色').click();
+  await shot('list-dark');
+  await button('网格').click();
+  await button('返回我的素材库').click();
+  await page.locator('.welcome').waitFor();
+  const fileInput = page.locator('input[aria-label="选择文件"]');
+  const green = { name: '竹叶.png', mimeType: 'image/png', buffer: pixel(22, 170, 70) };
+  const blue = { name: '图案.png', mimeType: 'image/png', buffer: pixel(22, 78, 201) };
+  await fileInput.setInputFiles([green, blue, { ...green, name: '相同内容.png' }]);
+  await count(2);
+  await page.locator('.progress-card').waitFor({ state: 'hidden' });
+  const leaf = page.getByRole('option', { name: '竹叶' });
+  await leaf.click();
+  await page.keyboard.press('5');
+  await leaf.locator('.score').waitFor();
+  await page.keyboard.press('f');
+  await leaf.locator('.asset-like.on').waitFor();
+  const tag = page.getByRole('textbox', { name: '添加标签' });
+  await tag.fill('植物');
+  await tag.press('Enter');
+  await page.locator('.inspector .chip').filter({ hasText: '植物' }).waitFor();
+  await search.fill('植物');
+  await count(1);
+  await search.clear();
+  await count(2);
+  await leaf.click();
+  await page.keyboard.press('Delete');
+  await count(1);
+  await page.keyboard.press('Control+z');
+  await count(2);
+  await page.keyboard.press('Control+a');
+  await page.locator('.selection-bar').waitFor();
+  await page.keyboard.press('Escape');
+  if (await page.locator('.storage-status').getByText('浏览器素材库').count()) {
+    await page.reload();
+    await count(2);
+    await leaf.locator('.asset-like.on').waitFor();
+  }
+  await page.setViewportSize({ width: 390, height: 790 });
+  await page.locator('.sidebar').waitFor({ state: 'hidden' });
+  await shot('compact');
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({ width: 1440, height: 850 });
+  await page.locator('.license-link').click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    button(/下载本版本完整源码/).click(),
+  ]);
+  assert.equal(download.suggestedFilename(), 'Qitu-source.zip');
+  await page.keyboard.press('Escape');
+  if (process.argv.includes('--bench')) {
+    await page.getByRole('button', { name: '网格', exact: true }).click();
+    const files = Array.from({ length: 500 }, (_, n) => ({
+      name: '测试-' + n + '.png',
+      mimeType: 'image/png',
+      buffer: pixel(140, n >> 8, n & 255),
+    }));
+    const start = performance.now();
+    await fileInput.setInputFiles(files);
+    await count(502);
+    const duration = performance.now() - start;
+    const result = await page.evaluate(async () => {
+      const scroller = document.querySelector('.viewport');
+      const frame = () => new Promise(requestAnimationFrame);
+      const samples = [];
+      let prev = await frame(),
+        maxNodes = 0;
+      for (let i = 0; i < 120; i++) {
+        scroller.scrollTop = ((scroller.scrollHeight - scroller.clientHeight) * i) / 119;
+        const now = await frame();
+        samples.push(now - prev);
+        prev = now;
+        maxNodes = Math.max(maxNodes, document.querySelectorAll('.asset').length);
+      }
+      return { scrollFrameP95: samples.sort((a, b) => a - b)[113], maxNodes };
+    });
+    console.log('500 个 1×1 PNG 端到端导入耗时 (ms)', Math.round(duration), result);
+    assert(result.maxNodes < 150);
+  }
+  assert.deepEqual(errors, []);
+  console.log('Offline interaction checks passed. Screenshots in ' + shots);
+} finally {
+  await browser.close();
+}

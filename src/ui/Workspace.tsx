@@ -1,0 +1,688 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ChangeEvent,
+  type DragEvent,
+} from 'react';
+import {
+  CheckCircle2,
+  ChevronRight,
+  FolderOpen,
+  ImagePlus,
+  Minus,
+  Plus,
+  Undo2,
+  X,
+} from 'lucide-react';
+import { emptyFilters, extensions, formatBytes, type Asset, type Filters } from '../core/model.ts';
+import { defaultOrder, type Order } from '../core/search.ts';
+import type { View } from '../core/layout.ts';
+import { fromDrop, fromFiles, importFiles, type InputFile, type Progress } from '../core/import.ts';
+import type { Library } from '../storage/library.ts';
+import {
+  Context,
+  dragType,
+  idList,
+  isEditable,
+  messageOf,
+  type Desk,
+  type ModalRequest,
+  type StorageAction,
+} from './desk.ts';
+import { useOrder } from './useOrder.ts';
+import { clearUrls } from './media.tsx';
+import { IconButton } from './common.tsx';
+import { Sidebar } from './Sidebar.tsx';
+import { Toolbar, Heading, FilterChips } from './Toolbar.tsx';
+import { Gallery, type GalleryControl } from './Gallery.tsx';
+import { Inspector } from './Inspector.tsx';
+import { Preview } from './Preview.tsx';
+import { Dialogs } from './Dialogs.tsx';
+
+type Props = {
+  lib: Library;
+  storage: (action: StorageAction) => void;
+  recent?: string;
+  resume: () => void;
+  dismissRecent: () => void;
+};
+type Place = { filters: Filters; smart: string };
+type Notice = { message: string; undo?: boolean };
+function usePreference<T>(
+  key: string,
+  initial: T,
+  valid: (value: T) => boolean = (val) => typeof val === typeof initial,
+) {
+  const name = 'qitu.' + key;
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const raw = localStorage.getItem(name);
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        if (valid(parsed)) return parsed;
+      }
+    } catch {
+      /* Storage is optional for preferences. */
+    }
+    return initial;
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(name, JSON.stringify(value));
+    } catch {
+      /* Session only. */
+    }
+  }, [name, value]);
+  return [value, setValue] as const;
+}
+export function Workspace({ lib, storage: changeStorage, recent, resume, dismissRecent }: Props) {
+  const revision = useSyncExternalStore(lib.subscribe, lib.snapshot, lib.snapshot);
+  const summary = lib.summary;
+  const [history, setHistory] = useState<{ places: Place[]; at: number }>({
+    places: [{ filters: emptyFilters, smart: '' }],
+    at: 0,
+  });
+  const place = history.places[history.at];
+  const filters = place.filters;
+  const deferred = useDeferredValue(filters);
+  const [order, setOrder] = usePreference<Order>(
+    'order',
+    defaultOrder,
+    (v) =>
+      ['created', 'modified', 'rating', 'size', 'area', 'name'].includes(v.key) &&
+      typeof v.desc === 'boolean',
+  );
+  const { effective, sorting } = useOrder(lib.index, lib.catalog.assets.size, order);
+  const items = useMemo(
+    () => lib.index.query(deferred, lib.catalog, effective),
+    [lib, deferred, revision, effective],
+  );
+  const [view, setView] = usePreference<View>('view', 'grid', (v) =>
+    ['grid', 'masonry', 'list'].includes(v),
+  );
+  const [labels, setLabels] = usePreference('labels', true);
+  const [size, setSize] = usePreference(
+    'tileSize',
+    190,
+    (n) => typeof n === 'number' && n >= 110 && n <= 360,
+  );
+  const [dark, setDark] = usePreference('dark', false);
+  const [width, setWidth] = useState(() => window.innerWidth);
+  const narrow = width < 880;
+  const [sidebar, setSidebar] = useState(() => !narrow);
+  const [details, setDetails] = usePreference('inspector', true);
+  const [showEmptyDetails, setShowEmptyDetails] = useState(false);
+  const [selection, setSelection] = useState<{ ids: Set<string>; focus: string }>({
+    ids: new Set(),
+    focus: '',
+  });
+  const selected = useMemo(
+    () => Array.from(selection.ids, (id) => lib.get(id)).filter((a): a is Asset => !!a),
+    [selection, lib, revision],
+  );
+  const focus = lib.get(selection.focus) ?? selected[0];
+  const [previewId, setPreviewId] = useState('');
+  const previewIndex = previewId ? items.findIndex((a) => a.id === previewId) : -1;
+  const [modal, show] = useState<ModalRequest | null>(null);
+  const [notice, setNotice] = useState<Notice>();
+  const [progress, setProgress] = useState<Progress>();
+  const [scanning, setScanning] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const drags = useRef(0);
+  const job = useRef<AbortController | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const filesRef = useRef<HTMLInputElement>(null);
+  const dirRef = useRef<HTMLInputElement>(null);
+  const gallery = useRef<GalleryControl>(null);
+  const busy = !!progress || scanning;
+  const right = details && (!!focus || showEmptyDetails || (!narrow && items.length > 0));
+  const noticeTimer = useRef(0);
+  function toast(message: string, undo = false) {
+    setNotice({ message, undo });
+    clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(undefined), undo ? 5000 : 3500);
+  }
+  function run(task: Promise<unknown>, message?: string, undo = false) {
+    void task
+      .then(() => {
+        if (message) toast(message, undo);
+      })
+      .catch((err) => {
+        if (!(err instanceof Error && err.name === 'AbortError')) toast(messageOf(err));
+      });
+  }
+  function select(ids: string[], primary?: string) {
+    setSelection({ ids: new Set(ids), focus: primary ?? ids.at(-1) ?? '' });
+    if (!ids.length) setShowEmptyDetails(false);
+  }
+  function inspect(show: boolean) {
+    setDetails(show);
+    setShowEmptyDetails(show);
+  }
+  function reset() {
+    select([]);
+    setPreviewId('');
+    if (narrow) setSidebar(false);
+  }
+  function filter(patch: Partial<Filters>) {
+    reset();
+    setHistory((current) => {
+      const places = [...current.places];
+      places[current.at] = { filters: { ...places[current.at].filters, ...patch }, smart: '' };
+      return { ...current, places };
+    });
+  }
+  function navigate(next: Partial<Filters>, smart = '') {
+    reset();
+    setHistory((current) => {
+      const places = current.places.slice(0, current.at + 1).slice(-49);
+      places.push({ filters: { ...emptyFilters, ...next }, smart });
+      return { places, at: places.length - 1 };
+    });
+  }
+  function travel(step: number) {
+    reset();
+    setHistory((current) => ({
+      ...current,
+      at: Math.min(current.places.length - 1, Math.max(0, current.at + step)),
+    }));
+  }
+  function storage(action: StorageAction) {
+    if (busy) {
+      toast('请等导入完成后再切换素材库');
+      return;
+    }
+    changeStorage(action);
+  }
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  }, [dark]);
+  useEffect(() => {
+    const onResize = () => setWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    dirRef.current?.setAttribute('webkitdirectory', '');
+    return () => {
+      window.removeEventListener('resize', onResize);
+      clearTimeout(noticeTimer.current);
+      clearUrls(lib);
+    };
+  }, [lib]);
+  useEffect(() => {
+    if (narrow) setSidebar(false);
+    else setSidebar(true);
+  }, [narrow]);
+  useEffect(() => {
+    if (filters.scope === 'folder' && !lib.catalog.folders.some((f) => f.id === filters.folder))
+      navigate({});
+    if (filters.similar && !lib.get(filters.similar)) navigate({});
+  }, [filters, lib, revision]);
+  useEffect(() => {
+    if (!selection.ids.size) return;
+    const visible = items.filter((a) => selection.ids.has(a.id));
+    if (visible.length !== selection.ids.size)
+      select(
+        idList(visible),
+        visible.some((a) => a.id === selection.focus) ? selection.focus : undefined,
+      );
+    if (previewId && !visible.some((a) => a.id === previewId)) setPreviewId('');
+  }, [items]);
+  useEffect(() => {
+    if (lib.warnings) toast('更改已保存，有旧文件未能清理。请检查文件夹写入权限。');
+  }, [lib.warnings]);
+
+  function favorite(list: Asset[]) {
+    const next = !list.every((a) => a.favorite);
+    run(
+      lib.edit(idList(list), '修改收藏', () => ({ favorite: next })),
+      next ? '已加入收藏' : '已取消收藏',
+      true,
+    );
+  }
+  function rename(list: Asset[]) {
+    const many = list.length > 1;
+    show({
+      type: 'text',
+      title: many ? '批量重命名' : '重命名',
+      value: many ? '' : list[0].name,
+      placeholder: many ? '输入名称前缀' : '素材名称',
+      hint: many ? '按选中顺序添加序号，例如「旅行-001」。磁盘上的源文件名保持不变。' : '',
+      submit: (name) =>
+        lib.edit(idList(list), '重命名', (a, i) => ({
+          name: many ? name + '-' + String(i + 1).padStart(3, '0') : name,
+          id: a.id,
+        })),
+    });
+  }
+  function tag(list: Asset[]) {
+    show({
+      type: 'text',
+      title: '添加标签',
+      placeholder: '输入标签，以逗号分隔',
+      submit: (value) => lib.tag(idList(list), value.split(/[,，]/)),
+    });
+  }
+  function trash(list: Asset[]) {
+    const remove = !list[0].removed;
+    const nextIndex = items.findIndex((a) => a.id === list[0].id);
+    const next = items[nextIndex + 1] ?? items[nextIndex - 1];
+    run(
+      lib.trash(idList(list), remove).then(() => {
+        if (previewId && next) {
+          select([next.id]);
+          setPreviewId(next.id);
+        } else {
+          select([]);
+          setPreviewId('');
+        }
+      }),
+      list.length + ' 项已' + (remove ? '移入回收站' : '恢复'),
+      true,
+    );
+  }
+  function purge(list: Asset[]) {
+    show({
+      type: 'confirm',
+      title: '彻底删除 ' + list.length + ' 项素材？',
+      body: '将从当前素材库中永久删除这些原图、缩略图和记录。导入前的外部源文件不受影响。此操作无法撤销。',
+      action: '彻底删除',
+      submit: async () => {
+        await lib.purge(idList(list));
+        select([]);
+      },
+    });
+  }
+  function preview(item: Asset) {
+    select([item.id]);
+    setPreviewId(item.id);
+  }
+  function move(index: number) {
+    const item = items[index];
+    if (!item) return;
+    select([item.id]);
+    gallery.current?.scrollTo(index);
+    if (previewId) setPreviewId(item.id);
+  }
+  function choose(directory: boolean) {
+    if (lib.store.kind === 'demo') {
+      toast('请先返回自己的素材库，再导入个人文件');
+      return;
+    }
+    if (busy) {
+      toast('正在导入，请稍候');
+      return;
+    }
+    (directory ? dirRef : filesRef).current?.click();
+  }
+  async function importInputs(files: InputFile[]) {
+    if (job.current) {
+      toast('已有导入任务正在运行');
+      return;
+    }
+    if (lib.store.kind === 'demo') {
+      toast('请先返回自己的素材库，再导入个人文件');
+      return;
+    }
+    if (!files.length) {
+      toast('未找到可导入的文件');
+      return;
+    }
+    const controller = new AbortController();
+    job.current = controller;
+    const folder = filters.scope === 'folder' ? filters.folder : '';
+    const assigned = filters.tags;
+    if (filters.scope === 'trash') navigate({});
+    try {
+      const stats = await importFiles(lib, files, folder, assigned, controller.signal, setProgress);
+      const parts = [
+        controller.signal.aborted
+          ? '已停止，保留 ' + stats.added + ' 项'
+          : '已导入 ' + stats.added + ' 项',
+      ];
+      if (stats.duplicates) parts.push('重复 ' + stats.duplicates);
+      if (stats.restored) parts.push('恢复 ' + stats.restored);
+      if (stats.ignored) parts.push('跳过 ' + stats.ignored);
+      if (stats.failed) parts.push('失败 ' + stats.failed);
+      toast(parts.join(' · '));
+      if (stats.errors.length) show({ type: 'errors', messages: stats.errors });
+    } catch (err) {
+      toast('导入中断，已保存的批次仍保留。' + messageOf(err));
+    } finally {
+      job.current = null;
+      setProgress(undefined);
+    }
+  }
+  function inputChange(e: ChangeEvent<HTMLInputElement>) {
+    const files = fromFiles(e.currentTarget.files ?? []);
+    e.currentTarget.value = '';
+    if (files.length) void importInputs(files);
+  }
+  async function drop(e: DragEvent) {
+    e.preventDefault();
+    drags.current = 0;
+    setDragging(false);
+    if (busy || e.dataTransfer.types.includes(dragType)) return;
+    setScanning(true);
+    try {
+      const files = await fromDrop(e.dataTransfer);
+      await importInputs(files);
+    } catch (err) {
+      toast(messageOf(err));
+    } finally {
+      setScanning(false);
+    }
+  }
+  useEffect(() => {
+    const leave = (event: BeforeUnloadEvent) => {
+      if (busy || lib.saving || (lib.store.kind === 'memory' && lib.catalog.assets.size)) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    };
+    const paste = (event: ClipboardEvent) => {
+      if (modal || previewId || isEditable(event.target) || !event.clipboardData?.files.length)
+        return;
+      event.preventDefault();
+      void importInputs(fromFiles(event.clipboardData.files));
+    };
+    const keydown = (e: KeyboardEvent) => {
+      if (
+        modal ||
+        previewId ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        document.querySelector('.floating')
+      )
+        return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (mod && key === 'k') {
+        e.preventDefault();
+        searchRef.current?.select();
+        return;
+      }
+      if (isEditable(e.target)) return;
+      if (mod) {
+        if (key === 'a') select(idList(items));
+        else if (key === 'z') run(lib.undo(), '已撤销');
+        else if (key === 'o') choose(false);
+        else return;
+        e.preventDefault();
+        return;
+      }
+      if (e.altKey) {
+        if (e.key === 'ArrowLeft') travel(-1);
+        else if (e.key === 'ArrowRight') travel(1);
+        else return;
+      } else if (key === '/') searchRef.current?.focus();
+      else if (key === '?') show({ type: 'keys' });
+      else if (key === 'i') inspect(!right);
+      else if (key === 'escape') {
+        select([]);
+        if (narrow) setSidebar(false);
+      } else if (key.startsWith('arrow') && items.length) {
+        const i = focus ? items.findIndex((item) => item.id === focus.id) : -1;
+        const cols = gallery.current?.columns ?? 1;
+        const step =
+          key === 'arrowright' ? 1 : key === 'arrowleft' ? -1 : key === 'arrowup' ? -cols : cols;
+        const next = Math.max(0, Math.min(items.length - 1, i < 0 ? 0 : i + step));
+        if (e.shiftKey) {
+          const between = items.slice(Math.min(Math.max(i, 0), next), Math.max(i, next) + 1);
+          select([...selection.ids, ...idList(between)], items[next].id);
+          gallery.current?.scrollTo(next);
+        } else move(next);
+      } else if (!focus) return;
+      else if (key === ' ' || key === 'enter') {
+        if (e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible')) return;
+        preview(focus);
+      } else if (key === 'delete') trash(selected);
+      else if (focus.removed) return;
+      else if (key === 'f') favorite(selected);
+      else if (key === 't') tag(selected);
+      else if (key === 'f2') rename(selected);
+      else if (/^[0-5]$/.test(key))
+        run(
+          lib.edit(idList(selected), '评分', () => ({ rating: Number(key) })),
+          key === '0' ? '已清除评分' : '已评为 ' + key + ' 星',
+          true,
+        );
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', keydown);
+    window.addEventListener('paste', paste);
+    window.addEventListener('beforeunload', leave);
+    return () => {
+      window.removeEventListener('keydown', keydown);
+      window.removeEventListener('paste', paste);
+      window.removeEventListener('beforeunload', leave);
+    };
+  });
+  const context: Desk = {
+    lib,
+    summary,
+    revision,
+    filters,
+    items,
+    activeSmart: place.smart,
+    filter,
+    navigate,
+    selected,
+    ids: selection.ids,
+    focus,
+    select,
+    inspect,
+    show,
+    toast,
+    run,
+    preview,
+    rename,
+    favorite,
+    trash,
+    purge,
+    tag,
+    choose,
+    storage,
+    busy,
+    dark,
+    toggleTheme: () => setDark(!dark),
+  };
+  const canUndo = !!lib.undoLabel;
+  return (
+    <Context.Provider value={context}>
+      <div
+        className={'workspace' + (sidebar ? ' with-sidebar' : '')}
+        onDragEnter={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            drags.current++;
+            setDragging(true);
+          }
+        }}
+        onDragLeave={() => {
+          if (--drags.current <= 0) {
+            drags.current = 0;
+            setDragging(false);
+          }
+        }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (e.dataTransfer.types.includes('Files')) e.dataTransfer.dropEffect = 'copy';
+        }}
+        onDrop={drop}
+      >
+        <input
+          type="file"
+          multiple
+          hidden
+          accept={extensions.map((ext) => '.' + ext).join(',')}
+          aria-label="选择文件"
+          ref={filesRef}
+          onChange={inputChange}
+        />
+        <input
+          type="file"
+          multiple
+          hidden
+          aria-label="选择文件夹"
+          ref={dirRef}
+          onChange={inputChange}
+        />
+        {sidebar && <Sidebar />}
+        {narrow && sidebar && (
+          <button
+            aria-label="关闭侧栏"
+            className="nav-backdrop"
+            onClick={() => setSidebar(false)}
+          />
+        )}
+        <main>
+          <Toolbar
+            sidebar={sidebar}
+            right={right}
+            toggleSidebar={() => setSidebar(!sidebar)}
+            toggleRight={() => inspect(!right)}
+            back={history.at > 0 ? () => travel(-1) : undefined}
+            forward={history.at < history.places.length - 1 ? () => travel(1) : undefined}
+            searchRef={searchRef}
+          />
+          {lib.store.kind === 'demo' ? (
+            <div className="banner">
+              <span>示例库 · 编辑仅在本次体验中生效</span>
+              <button onClick={() => storage('return')}>
+                返回我的素材库 <ChevronRight size={14} />
+              </button>
+            </div>
+          ) : recent ? (
+            <div className="banner">
+              <span>上次打开的素材库需要重新授权</span>
+              <button onClick={resume} disabled={busy}>
+                继续打开「{recent}」 <ChevronRight size={14} />
+              </button>
+              <IconButton icon={X} title="忘记此库" onClick={dismissRecent} />
+            </div>
+          ) : lib.store.kind === 'memory' ? (
+            <div className="banner warning">
+              当前为临时库，关闭后会丢失内容。
+              <button onClick={() => show({ type: 'library' })}>选择存储位置</button>
+            </div>
+          ) : null}
+          <div className="work-area">
+            <div className="collection">
+              <Heading
+                order={order}
+                setOrder={setOrder}
+                view={view}
+                setView={setView}
+                labels={labels}
+                setLabels={setLabels}
+              />
+              <FilterChips />
+              <Gallery ref={gallery} view={view} size={size} labels={labels} reset={deferred} />
+            </div>
+            {right && <Inspector />}
+          </div>
+          <footer>
+            <button
+              className="storage-status"
+              onClick={() => show({ type: 'library' })}
+              title="管理素材库"
+            >
+              {lib.store.kind === 'disk' ? <FolderOpen size={14} /> : <CheckCircle2 size={14} />}
+              <span>{lib.store.name}</span>
+              <span> · {formatBytes(summary.size)}</span>
+            </button>
+            {canUndo && (
+              <IconButton
+                icon={Undo2}
+                size={15}
+                title={'撤销' + lib.undoLabel + ' (Ctrl+Z)'}
+                onClick={() => run(lib.undo(), '已撤销')}
+              />
+            )}
+            <span className="summary-count">
+              {sorting ? '正在按名称排序…　' : ''}
+              {selected.length > 0 ? '已选 ' + selected.length + ' / ' : ''}
+              {items.length.toLocaleString()} 项素材
+            </span>
+            {view !== 'list' && (
+              <div className="size-controls">
+                <IconButton
+                  title="缩小缩略图"
+                  icon={Minus}
+                  size={13}
+                  onClick={() => setSize(Math.max(110, size - 20))}
+                />
+                <input
+                  type="range"
+                  aria-label="缩略图大小"
+                  min="110"
+                  max="360"
+                  value={size}
+                  onChange={(e) => setSize(Number(e.target.value))}
+                />
+                <IconButton
+                  title="放大缩略图"
+                  icon={Plus}
+                  size={13}
+                  onClick={() => setSize(Math.min(360, size + 20))}
+                />
+              </div>
+            )}
+          </footer>
+        </main>
+        {dragging && (
+          <div className="drop-overlay">
+            <ImagePlus size={42} />
+            <b>松开以导入素材</b>
+            <span>保留原图和目录层级</span>
+          </div>
+        )}
+        {busy && (
+          <div className="progress-card" role="status">
+            <div className="line">
+              <b>{progress ? '正在导入' : '正在扫描文件夹…'}</b>
+              {progress && (
+                <button className="quiet-link" onClick={() => job.current?.abort()}>
+                  停止
+                </button>
+              )}
+            </div>
+            {progress && (
+              <>
+                <progress max={Math.max(progress.total, 1)} value={progress.done} />
+                <span>
+                  已处理 {progress.done} / {progress.total} · 已保存 {progress.added} · 重复{' '}
+                  {progress.duplicates}
+                </span>
+              </>
+            )}
+          </div>
+        )}
+        {notice && (
+          <div className="toast" role="status">
+            <span>{notice.message}</span>
+            {notice.undo && canUndo && (
+              <button onClick={() => run(lib.undo(), '已撤销')}>撤销</button>
+            )}
+            <IconButton title="关闭提示" icon={X} size={14} onClick={() => setNotice(undefined)} />
+          </div>
+        )}
+        {previewIndex >= 0 && (
+          <Preview
+            item={items[previewIndex]}
+            index={previewIndex}
+            move={move}
+            close={() => setPreviewId('')}
+          />
+        )}
+        {modal && <Dialogs request={modal} />}
+      </div>
+    </Context.Provider>
+  );
+}

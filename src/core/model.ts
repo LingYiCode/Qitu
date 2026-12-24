@@ -118,7 +118,7 @@ export function sourceLink(text: string) {
   }
   return '';
 }
-export const newId = () => crypto.randomUUID();
+export const newId = (): string => crypto.randomUUID();
 export function descendantIds(folders: Folder[], id: string) {
   const children = new Map<string, string[]>();
   for (const f of folders) {

@@ -1,0 +1,525 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { useState, type RefObject } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  BookmarkPlus,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Columns3,
+  FolderOpen,
+  Grid2X2,
+  ImagePlus,
+  List,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  X,
+  Check,
+  Pipette,
+} from 'lucide-react';
+import { emptyFilters, folderPath, type Filters, type Shape, type SortKey } from '../core/model.ts';
+import type { View } from '../core/layout.ts';
+import type { Order } from '../core/search.ts';
+import { useDesk, scopes } from './desk.ts';
+import { IconButton, MenuItem, Popup, Rating } from './common.tsx';
+
+const swatches = [
+  '#ed3845',
+  '#f58827',
+  '#f9ce38',
+  '#84c34d',
+  '#23ac94',
+  '#2d9edd',
+  '#405de8',
+  '#9557cd',
+  '#e661a7',
+  '#a4765c',
+  '#16181e',
+  '#86888e',
+  '#ffffff',
+];
+const shapes: Record<Shape, string> = {
+  '': '全部',
+  landscape: '横向',
+  portrait: '纵向',
+  square: '方形',
+  wide: '宽幅',
+};
+const sortLabels: Record<SortKey, string> = {
+  created: '添加时间',
+  modified: '修改时间',
+  name: '名称',
+  size: '文件大小',
+  rating: '评分',
+  area: '像素面积',
+};
+const modes = [
+  ['grid', Grid2X2, '网格'],
+  ['masonry', Columns3, '瀑布流'],
+  ['list', List, '列表'],
+] as const;
+
+function filterTokens(filters: Filters) {
+  const f = filters;
+  const pairs: [string, Partial<Filters>][] = [];
+  if (f.similar) pairs.push(['相似素材', { similar: '' }]);
+  if (f.ext)
+    pairs.push([
+      f.ext === 'video' ? '视频' : f.ext === 'image' ? '图片' : f.ext.toUpperCase(),
+      { ext: '' },
+    ]);
+  if (f.shape) pairs.push([shapes[f.shape], { shape: '' }]);
+  if (f.rating) pairs.push([f.rating + ' 星及以上', { rating: 0 }]);
+  if (f.minWidth) pairs.push(['宽 ≥ ' + f.minWidth, { minWidth: 0 }]);
+  if (f.minHeight) pairs.push(['高 ≥ ' + f.minHeight, { minHeight: 0 }]);
+  if (f.color) pairs.push([f.color.toUpperCase(), { color: '' }]);
+  for (const tag of f.tags) pairs.push(['# ' + tag, { tags: f.tags.filter((t) => t !== tag) }]);
+  return pairs;
+}
+function FilterPanel({ close }: { close: () => void }) {
+  const { summary, filters: f, filter, show, items, lib } = useDesk();
+  const [tagInput, setTagInput] = useState('');
+  const tags = [...summary.tags.keys()]
+    .filter((t) => t.toLowerCase().includes(tagInput.toLowerCase()))
+    .slice(0, 30);
+  return (
+    <div className="filter-panel">
+      <div className="line">
+        <b>筛选素材</b>
+        <button
+          className="quiet-link"
+          onClick={() =>
+            filter({ ...emptyFilters, scope: f.scope, folder: f.folder, text: f.text })
+          }
+        >
+          重置
+        </button>
+      </div>
+      <h4>主色调</h4>
+      <div className="swatches">
+        {swatches.map((hex) => (
+          <button
+            key={hex}
+            style={{ background: hex }}
+            title={hex}
+            aria-label={hex}
+            className={f.color === hex ? 'on' : ''}
+            onClick={() => filter({ color: f.color === hex ? '' : hex })}
+          >
+            {f.color === hex && <Check size={13} />}
+          </button>
+        ))}
+        <label className="picker" title="自定义颜色">
+          <Pipette size={13} />
+          <input
+            type="color"
+            value={f.color || '#6979f5'}
+            onChange={(e) => filter({ color: e.target.value })}
+          />
+        </label>
+      </div>
+      {!!f.color && (
+        <label className="range-line">
+          色差范围
+          <input
+            type="range"
+            min="2"
+            max="40"
+            value={f.tolerance}
+            onChange={(e) => filter({ tolerance: Number(e.target.value) })}
+          />
+          <span>{f.tolerance}</span>
+        </label>
+      )}
+      <h4>画面比例</h4>
+      <div className="segmented ratios">
+        {Object.entries(shapes).map(([key, name]) => (
+          <button
+            key={key}
+            className={key === f.shape ? 'active' : ''}
+            onClick={() => filter({ shape: key as Shape })}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      <div className="filter-grid">
+        <div>
+          <h4>格式</h4>
+          <select className="field" value={f.ext} onChange={(e) => filter({ ext: e.target.value })}>
+            <option value="">所有格式</option>
+            <option value="image">所有图片</option>
+            <option value="video">所有视频</option>
+            {[...summary.formats.keys()].sort().map((ext) => (
+              <option key={ext} value={ext}>
+                {ext.toUpperCase()}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <h4>最低评分</h4>
+          <Rating value={f.rating} set={(rating) => filter({ rating })} />
+        </div>
+        <div>
+          <h4>最小宽度</h4>
+          <input
+            className="field"
+            type="number"
+            min="0"
+            placeholder="宽度 px"
+            value={f.minWidth || ''}
+            onChange={(e) => filter({ minWidth: Math.max(0, Number(e.target.value)) })}
+          />
+        </div>
+        <div>
+          <h4>最小高度</h4>
+          <input
+            className="field"
+            type="number"
+            min="0"
+            placeholder="高度 px"
+            value={f.minHeight || ''}
+            onChange={(e) => filter({ minHeight: Math.max(0, Number(e.target.value)) })}
+          />
+        </div>
+      </div>
+      {summary.tags.size > 0 && (
+        <>
+          <h4>包含全部所选标签</h4>
+          {summary.tags.size > 10 && (
+            <input
+              className="field"
+              placeholder="查找标签"
+              value={tagInput}
+              onChange={(e) => setTagInput(e.target.value)}
+            />
+          )}
+          <div className="tag-cloud">
+            {tags.map((t) => (
+              <button
+                className={'tag' + (f.tags.includes(t) ? ' active' : '')}
+                key={t}
+                onClick={() =>
+                  filter({
+                    tags: f.tags.includes(t) ? f.tags.filter((x) => x !== t) : [...f.tags, t],
+                  })
+                }
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      <div className="filter-end">
+        <button
+          className="quiet-link"
+          onClick={() => {
+            close();
+            show({
+              type: 'text',
+              title: '保存为智能文件夹',
+              placeholder: '输入名称',
+              submit: (name) => lib.saveSmart(name, f),
+            });
+          }}
+        >
+          <BookmarkPlus size={15} />
+          保存条件
+        </button>
+        <button className="btn primary compact" onClick={close}>
+          查看 {items.length.toLocaleString()} 项
+        </button>
+      </div>
+    </div>
+  );
+}
+export function FilterChips() {
+  const { filters, filter } = useDesk();
+  const chips = filterTokens(filters);
+  if (!chips.length) return null;
+  return (
+    <div className="filter-chips">
+      {chips.map(([label, reset], i) => (
+        <button key={i} className="chip" onClick={() => filter(reset)}>
+          {reset.color !== undefined && <i style={{ background: filters.color }} />}
+          {label}
+          <X size={12} />
+        </button>
+      ))}
+      <button
+        className="quiet-link"
+        onClick={() =>
+          filter({
+            ...emptyFilters,
+            scope: filters.scope,
+            folder: filters.folder,
+            text: filters.text,
+          })
+        }
+      >
+        清除筛选
+      </button>
+    </div>
+  );
+}
+
+type ToolbarProps = {
+  sidebar: boolean;
+  right: boolean;
+  toggleSidebar: () => void;
+  toggleRight: () => void;
+  back?: () => void;
+  forward?: () => void;
+  searchRef: RefObject<HTMLInputElement | null>;
+};
+export function Toolbar({
+  sidebar,
+  right,
+  toggleSidebar,
+  toggleRight,
+  back,
+  forward,
+  searchRef,
+}: ToolbarProps) {
+  const { filters, filter, choose, busy, show, lib } = useDesk();
+  return (
+    <header className="toolbar">
+      <IconButton
+        icon={PanelLeft}
+        title={sidebar ? '收起侧栏' : '打开侧栏'}
+        onClick={toggleSidebar}
+      />
+      <div className="history-controls">
+        <IconButton title="后退" icon={ChevronLeft} disabled={!back} onClick={() => back?.()} />
+        <IconButton
+          title="前进"
+          icon={ChevronRight}
+          disabled={!forward}
+          onClick={() => forward?.()}
+        />
+      </div>
+      <div className="search">
+        <Search size={17} />
+        <input
+          type="search"
+          ref={searchRef}
+          aria-label="搜索素材"
+          spellCheck={false}
+          placeholder="搜索名称、标签、备注…"
+          value={filters.text}
+          onChange={(e) => filter({ text: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              filter({ text: '' });
+              e.currentTarget.blur();
+              e.stopPropagation();
+            }
+          }}
+        />
+        {filters.text ? (
+          <IconButton icon={X} size={14} title="清空搜索" onClick={() => filter({ text: '' })} />
+        ) : (
+          <kbd>Ctrl K</kbd>
+        )}
+      </div>
+      <div className="toolbar-space" />
+      <div className="import-button">
+        <button
+          className="btn primary"
+          title="导入文件 (Ctrl+O)"
+          onClick={() => choose(false)}
+          disabled={busy}
+        >
+          <Plus size={17} />
+          <span>导入</span>
+        </button>
+        <Popup
+          title="更多导入选项"
+          trigger={<ChevronDown size={14} />}
+          buttonClass="btn primary"
+          disabled={busy}
+          width={210}
+        >
+          {(close) => (
+            <>
+              <MenuItem
+                icon={ImagePlus}
+                shortcut="Ctrl O"
+                onClick={() => {
+                  close();
+                  choose(false);
+                }}
+              >
+                导入图片或视频
+              </MenuItem>
+              <MenuItem
+                icon={FolderOpen}
+                onClick={() => {
+                  close();
+                  choose(true);
+                }}
+              >
+                导入整个文件夹
+              </MenuItem>
+              <hr />
+              <MenuItem
+                icon={FolderOpen}
+                onClick={() => {
+                  close();
+                  show({ type: 'library' });
+                }}
+              >
+                切换素材库
+              </MenuItem>
+            </>
+          )}
+        </Popup>
+      </div>
+      <IconButton
+        title={right ? '隐藏详情 (I)' : '显示详情 (I)'}
+        icon={PanelRight}
+        active={right}
+        onClick={toggleRight}
+      />
+      <span className="sr-only">{lib.store.name}</span>
+    </header>
+  );
+}
+
+export function Heading({
+  order,
+  setOrder,
+  view,
+  setView,
+  labels,
+  setLabels,
+}: {
+  order: Order;
+  setOrder: (next: Order) => void;
+  view: View;
+  setView: (next: View) => void;
+  labels: boolean;
+  setLabels: (show: boolean) => void;
+}) {
+  const { lib, filters, items, activeSmart, purge } = useDesk();
+  const smart = lib.catalog.smart.find((s) => s.id === activeSmart);
+  const title =
+    smart?.name ??
+    (filters.scope === 'folder'
+      ? folderPath(lib.catalog.folders, filters.folder)
+      : scopes[filters.scope]);
+  const count = filterTokens(filters).length;
+  return (
+    <div className="heading">
+      <h1 title={title}>{title}</h1>
+      <span className="item-count">{items.length.toLocaleString()}</span>
+      <div className="heading-tools">
+        {filters.scope === 'trash' && items.length > 0 && (
+          <button className="btn danger compact" onClick={() => purge(items)}>
+            <Trash2 size={15} />
+            彻底删除结果
+          </button>
+        )}
+        <Popup
+          title="筛选"
+          buttonClass={'btn subtle' + (count ? ' active' : '')}
+          width={348}
+          trigger={
+            <>
+              <SlidersHorizontal size={15} />
+              <span>筛选{count ? ' ' + count : ''}</span>
+            </>
+          }
+        >
+          {(close) => <FilterPanel close={close} />}
+        </Popup>
+        <Popup
+          title="排序与显示"
+          buttonClass="btn subtle"
+          trigger={
+            <>
+              <ArrowUpDown size={15} />
+              <span>
+                {order.key === 'created' && filters.scope === 'trash'
+                  ? '删除时间'
+                  : sortLabels[order.key]}
+              </span>
+              <ChevronDown size={13} />
+            </>
+          }
+        >
+          {(close) => (
+            <>
+              <h4>排序方式</h4>
+              {Object.entries(sortLabels).map(([key, label]) => (
+                <MenuItem
+                  key={key}
+                  checked={order.key === key}
+                  onClick={() => {
+                    setOrder({ key: key as SortKey, desc: key !== 'name' });
+                    close();
+                  }}
+                >
+                  {key === 'created' && filters.scope === 'trash' ? '删除时间' : label}
+                </MenuItem>
+              ))}
+              <hr />
+              <MenuItem
+                icon={ArrowUp}
+                checked={!order.desc}
+                onClick={() => {
+                  setOrder({ ...order, desc: false });
+                  close();
+                }}
+              >
+                升序
+              </MenuItem>
+              <MenuItem
+                icon={ArrowDown}
+                checked={order.desc}
+                onClick={() => {
+                  setOrder({ ...order, desc: true });
+                  close();
+                }}
+              >
+                降序
+              </MenuItem>
+              <hr />
+              <MenuItem
+                checked={labels}
+                onClick={() => {
+                  setLabels(!labels);
+                  close();
+                }}
+              >
+                显示名称和尺寸
+              </MenuItem>
+            </>
+          )}
+        </Popup>
+        <div className="segmented view-mode">
+          {modes.map(([key, Icon, name]) => (
+            <button
+              key={key}
+              title={name}
+              aria-label={name}
+              aria-pressed={view === key}
+              className={view === key ? 'active' : ''}
+              onClick={() => setView(key)}
+            >
+              <Icon size={16} />
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
