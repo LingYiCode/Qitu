@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 
 export function localServer(page) {
   return createServer((req, res) => {
@@ -19,7 +20,7 @@ export function localServer(page) {
   });
 }
 
-if (import.meta.main) {
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const page = await readFile('dist/Qitu.html');
   const port = Number(process.env.PORT || 4173);
   const server = localServer(page);
