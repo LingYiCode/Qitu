@@ -20,7 +20,14 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { emptyFilters, extensions, formatBytes, type Asset, type Filters } from '../core/model.ts';
+import {
+  emptyFilters,
+  extensions,
+  isVideo,
+  formatBytes,
+  type Asset,
+  type Filters,
+} from '../core/model.ts';
 import { defaultOrder, type Order } from '../core/search.ts';
 import type { View } from '../core/layout.ts';
 import { looksLikeEagle, readEagle } from '../core/eagle.ts';
@@ -43,6 +50,7 @@ import { Sidebar } from './Sidebar.tsx';
 import { Toolbar, Heading, FilterChips } from './Toolbar.tsx';
 import { Gallery, type GalleryControl } from './Gallery.tsx';
 import { Inspector } from './Inspector.tsx';
+import { Compare } from './Compare.tsx';
 import { Preview } from './Preview.tsx';
 import { Dialogs } from './Dialogs.tsx';
 
@@ -129,6 +137,11 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   );
   const focus = lib.get(selection.focus) ?? selected[0];
   const [previewId, setPreviewId] = useState('');
+  const [comparing, setComparing] = useState(false);
+  const compare =
+    selected.length === 2 && selected.every((a) => !isVideo(a.ext))
+      ? () => setComparing(true)
+      : undefined;
   const previewIndex = previewId ? items.findIndex((a) => a.id === previewId) : -1;
   const [modal, show] = useState<ModalRequest | null>(null);
   const [notice, setNotice] = useState<Notice>();
@@ -161,6 +174,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
       });
   }
   function select(ids: string[], primary?: string) {
+    setComparing(false);
     setSelection({ ids: new Set(ids), focus: primary ?? ids.at(-1) ?? '' });
     if (!ids.length) setShowEmptyDetails(false);
   }
@@ -425,7 +439,13 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
       }
     };
     const paste = (event: ClipboardEvent) => {
-      if (modal || previewId || isEditable(event.target) || !event.clipboardData?.files.length)
+      if (
+        modal ||
+        previewId ||
+        comparing ||
+        isEditable(event.target) ||
+        !event.clipboardData?.files.length
+      )
         return;
       event.preventDefault();
       void importInputs(fromFiles(event.clipboardData.files));
@@ -433,6 +453,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     const keydown = (e: KeyboardEvent) => {
       if (
         modal ||
+        comparing ||
         previewId ||
         e.defaultPrevented ||
         e.isComposing ||
@@ -480,7 +501,8 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
       else if (key === ' ' || key === 'enter') {
         if (e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible')) return;
         preview(focus);
-      } else if (key === 'delete') trash(selected);
+      } else if (key === 'c' && compare) compare();
+      else if (key === 'delete') trash(selected);
       else if (focus.removed) return;
       else if (key === 'f') favorite(selected);
       else if (key === 't') tag(selected);
@@ -521,6 +543,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     toast,
     run,
     preview,
+    compare,
     rename,
     favorite,
     trash,
@@ -721,6 +744,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
             <IconButton title="关闭提示" icon={X} size={14} onClick={() => setNotice(undefined)} />
           </div>
         )}
+        {comparing && compare && <Compare close={() => setComparing(false)} />}
         {previewIndex >= 0 && (
           <Preview
             item={items[previewIndex]}

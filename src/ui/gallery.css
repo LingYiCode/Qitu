@@ -643,3 +643,99 @@
     margin-right: 0;
   }
 }
+.compare .preview-head b {
+  color: #f5f5fb;
+}
+.compare .segmented {
+  margin: auto;
+}
+.compare .segmented button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 13px;
+  gap: 6px;
+  height: 28px;
+}
+.compare-stage {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+}
+.compare-stage:active {
+  cursor: grabbing;
+}
+.compare-half {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+.compare-stage:not(.overlap) .compare-half + .compare-half {
+  border-left: 1px solid #ffffff33;
+}
+.overlap .compare-half,
+.compare-picture,
+.compare-picture img {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+}
+.compare-picture img {
+  object-fit: contain;
+  pointer-events: none;
+}
+.compare .divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: white;
+  cursor: ew-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 4px #0008;
+}
+.compare .divider svg {
+  color: #161722;
+  background: #fff;
+  box-sizing: content-box;
+  border-radius: 14px;
+  padding: 10px 3px;
+  box-shadow: 0 2px 8px #0004;
+}
+.compare .preview-base > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+  color: white;
+}
+.compare .preview-base small {
+  display: block;
+  margin-top: 3px;
+}
+.compare .preview-base > span:last-child {
+  text-align: right;
+}
+@media (max-width: 540px) {
+  .compare .preview-head b {
+    display: none;
+  }
+  .compare .zoom-controls {
+    min-width: 0;
+  }
+  .compare .preview-base small {
+    font-size: 9px;
+  }
+}

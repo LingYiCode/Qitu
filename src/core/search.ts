@@ -291,7 +291,8 @@ export class SearchIndex {
     const color = filters.color ? toLab(filters.color) : null;
     const folders = scope === 'folder' ? descendantIds(catalog.folders, filters.folder) : null;
     const seed = similar ? this.rows.get(similar) : undefined;
-    const score = new Map<string, number>();
+    const scores: number[] = [];
+    const primary = seed ? colors(seed)[0] : null;
     const result: Asset[] = [];
     const sort = scope === 'trash' && order.key === 'created' ? 'removed' : order.key;
     const key = sort + order.desc;
@@ -341,16 +342,27 @@ export class SearchIndex {
       if (color && !nearColor(row, color, tolerance * tolerance)) continue;
       if (seed) {
         if (a.id === similar) continue;
-        const first = colors(seed)[0],
-          other = colors(row)[0];
-        const chroma = first && other ? Math.sqrt(distance(first, other)) : 20;
-        score.set(a.id, hamming(seed.item.fingerprint, a.fingerprint) + chroma * 0.4);
-      }
-      result.push(a);
-    }
-    if (seed) {
-      result.sort((a, b) => score.get(a.id)! - score.get(b.id)!);
-      return result.slice(0, 100);
+        const weight = hamming(seed.item.fingerprint, a.fingerprint);
+        if (scores.length === 100 && weight >= scores[99]) continue;
+        const other = colors(row)[0];
+        const chroma = primary && other ? Math.sqrt(distance(primary, other)) : 20;
+        const score = weight + chroma * 0.4;
+        if (scores.length === 100 && score >= scores[99]) continue;
+        // The inspector needs at most 100 matches. Equal scores retain the current sort order.
+        let lo = 0,
+          hi = scores.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (scores[mid] <= score) lo = mid + 1;
+          else hi = mid;
+        }
+        result.splice(lo, 0, a);
+        scores.splice(lo, 0, score);
+        if (result.length > 100) {
+          result.pop();
+          scores.pop();
+        }
+      } else result.push(a);
     }
     return result;
   }

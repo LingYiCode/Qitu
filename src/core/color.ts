@@ -3,12 +3,14 @@
 type Point = [number, number, number];
 const linear = (x: number) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
 
+const channels = Float64Array.from({ length: 256 }, (_, v) => linear(v / 255));
+
 // Oklab coordinates scaled to keep the tolerance slider readable.
 export function toLab(hex: string): Point {
   const value = parseInt(hex.slice(1), 16);
-  const r = linear((value >>> 16) / 255),
-    g = linear(((value >>> 8) & 255) / 255),
-    b = linear((value & 255) / 255);
+  const r = channels[value >>> 16],
+    g = channels[(value >>> 8) & 255],
+    b = channels[value & 255];
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
   const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
@@ -71,9 +73,10 @@ export function differenceHash(data: Uint8ClampedArray) {
   return result;
 }
 const weights = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
+const hexDigit = new Uint8Array(128);
+for (let i = 0; i < 16; i++) hexDigit[i.toString(16).charCodeAt(0)] = i;
 export function hamming(a: string, b: string) {
   let d = 0;
-  for (let i = 0; i < 16; i++)
-    if (a[i] !== b[i]) d += weights[parseInt(a[i], 16) ^ parseInt(b[i], 16)];
+  for (let i = 0; i < 16; i++) d += weights[hexDigit[a.charCodeAt(i)] ^ hexDigit[b.charCodeAt(i)]];
   return d;
 }

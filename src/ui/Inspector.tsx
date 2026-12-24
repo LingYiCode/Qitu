@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Check,
   ChevronRight,
+  Columns2,
   Download,
   ExternalLink,
   FolderClosed,
@@ -489,11 +490,12 @@ export function Inspector({ close }: { close?: () => void } = {}) {
 }
 
 export function SelectionBar() {
-  const { selected, lib, select, tag, favorite, trash } = useDesk();
+  const { selected, lib, select, tag, favorite, trash, compare } = useDesk();
   if (selected.length < 2) return null;
   return (
     <div className="selection-bar">
       <b>已选 {selected.length}</b>
+      {compare && <IconButton icon={Columns2} title="双图对比 (C)" onClick={compare} />}
       {!selected[0].removed && (
         <>
           <IconButton icon={Heart} title="批量收藏" onClick={() => favorite(selected)} />

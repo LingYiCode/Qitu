@@ -227,3 +227,35 @@ test('queued reads skip discarded thumbnails and cap parallel disk requests', as
     29,
   );
 });
+
+test('bounded similarity ranking returns exactly the same 100 images as a stable full sort', () => {
+  const c = newCatalog();
+  for (let n = 0; n < 2200; n++) {
+    const item = sample(n);
+    item.fingerprint = item.id.slice(0, 16);
+    item.colors = n % 41 ? ['#' + item.id.slice(16, 22)] : [];
+    c.assets.set(item.id, item);
+  }
+  const items = [...c.assets.values()];
+  const target = items[5];
+  const score = (a) => {
+    let d = 0;
+    for (let i = 0; i < 16; i++)
+      d += (parseInt(a.fingerprint[i], 16) ^ parseInt(target.fingerprint[i], 16))
+        .toString(2)
+        .replaceAll('0', '').length;
+    return (
+      d +
+      0.4 *
+        (a.colors.length ? Math.sqrt(distance(toLab(target.colors[0]), toLab(a.colors[0]))) : 20)
+    );
+  };
+  const expected = items
+    .filter((item) => item !== target)
+    .map((item) => ({ item, value: score(item) }))
+    .sort((a, b) => a.value - b.value)
+    .slice(0, 100)
+    .map((x) => x.item);
+  const index = new SearchIndex(items);
+  assert.deepEqual(index.query({ ...emptyFilters, similar: target.id }, c), expected);
+});

@@ -84,11 +84,16 @@ try {
   await button('瀑布流').click();
   await page.locator('.masonry').waitFor();
   await shot('library');
+  await first.click();
   await page.keyboard.press('Space');
   await page.locator('dialog.preview[open]').waitFor();
   await page.keyboard.press('ArrowRight');
   await page.getByText('2 / 16', { exact: true }).waitFor();
   await shot('preview');
+  await page.keyboard.press('i');
+  await page.locator('dialog.preview .inspector').waitFor();
+  await page.keyboard.press('i');
+  await page.locator('dialog.preview .inspector').waitFor({ state: 'hidden' });
   await page.keyboard.press('Escape');
   await page.locator('dialog.preview').waitFor({ state: 'hidden' });
   const search = page.getByRole('searchbox');
@@ -135,6 +140,13 @@ try {
   await count(2);
   await page.keyboard.press('Control+a');
   await page.locator('.selection-bar').waitFor();
+  await page.keyboard.press('c');
+  await page.locator('.compare-stage').waitFor();
+  await page.keyboard.press('Space');
+  await page.locator('.compare-stage.overlap').waitFor();
+  await button('交换两张图片').click();
+  await page.keyboard.press('Escape');
+  await page.locator('.compare-stage').waitFor({ state: 'hidden' });
   await page.keyboard.press('Escape');
   if (await page.locator('.storage-status').getByText('浏览器素材库').count()) {
     await page.reload();

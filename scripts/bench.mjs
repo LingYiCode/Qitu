@@ -39,6 +39,7 @@ for (let i = 0; i < count; i++) {
     note: n % 11 === 0 ? '版式参考' : '',
     favorite: n % 9 === 1,
   });
+  a.fingerprint = a.id.slice(0, 16);
   library.assets.set(a.id, a);
 }
 function timed(fn) {
@@ -93,12 +94,32 @@ measure(
       library,
     ).length,
 );
+console.log(
+  '首次色彩检索 ' +
+    timed(() => search.query({ ...emptyFilters, color: '#5792ed' }, library)).ms.toFixed(2) +
+    ' ms',
+);
 measure(
   '色彩检索',
   (i) =>
     search.query({ ...emptyFilters, color: i % 2 ? '#5792ed' : '#de9811', tolerance: 12 }, library)
       .length,
 );
+measure(
+  '相似图检索',
+  (i) => search.query({ ...emptyFilters, similar: first.result[i % count].id }, library).length,
+  24,
+);
+const byName = { key: 'name', desc: false };
+const named = timed(() => search.query(emptyFilters, library, byName));
+console.log('首次名称排序 ' + named.ms.toFixed(2) + ' ms（浏览器大库在后台线程执行）');
+measure('名称排序后修改收藏', (i) => {
+  const old = library.assets.get(named.result[(i * 3507) % count].id);
+  const updated = { ...old, favorite: !old.favorite, modified: Date.now() };
+  library.assets.set(old.id, updated);
+  search.update([updated]);
+  return search.query(emptyFilters, library, byName).length;
+});
 measure('侧栏统计', () => summarize(library).total, 10);
 for (const mode of ['grid', 'masonry', 'list']) {
   const { ms, result: grid } = timed(() => layout(first.result, 1336, 210, mode, true));
