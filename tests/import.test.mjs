@@ -110,6 +110,60 @@ test('drop reads all batches of a directory and skips library internals', async 
   assert.deepEqual(inputs[0].path, ['参考']);
 });
 
+test('nested folder scans preserve file order, cap pending reads and stop before import', async () => {
+  let active = 0,
+    peak = 0,
+    opened = 0;
+  function source() {
+    const file = (n) => ({
+      isFile: true,
+      file(resolve) {
+        opened++;
+        peak = Math.max(peak, ++active);
+        const finish = () => {
+          active--;
+          resolve(new File(['photo'], n + '.png'));
+        };
+        if (n % 4) setImmediate(finish);
+        else setTimeout(finish, 3);
+      },
+    });
+    const dir = (name, children) => ({
+      name,
+      isDirectory: true,
+      createReader() {
+        const chunks = [children.slice(0, 10), children.slice(10)];
+        return {
+          readEntries(resolve) {
+            resolve(chunks.shift() || []);
+          },
+        };
+      },
+    });
+    const folders = Array.from({ length: 12 }, (_, i) =>
+      dir(
+        '子目录' + i,
+        Array.from({ length: 30 }, (_, j) => file(i * 30 + j)),
+      ),
+    );
+    return { items: [{ webkitGetAsEntry: () => dir('根目录', folders) }] };
+  }
+  const files = await fromDrop(source());
+  assert.equal(files.length, 360);
+  assert.equal(peak, 24);
+  assert.deepEqual(files[143].path, ['根目录', '子目录4']);
+  assert(files.every((entry, index) => entry.file.name === index + '.png'));
+  const control = new AbortController();
+  opened = 0;
+  const cancelled = await fromDrop(source(), control.signal, (n) => {
+    assert.equal(n, 64);
+    control.abort();
+  });
+  assert.deepEqual(cancelled, []);
+  assert(opened >= 64 && opened < 88);
+  assert.equal(active, 0);
+});
+
 test('Eagle migration reads source files only, maps every folder and skips deleted items and thumbnails', async () => {
   const { readEagle, looksLikeEagle } = await import('../src/core/eagle.ts');
   const { folderPath } = await import('../src/core/model.ts');

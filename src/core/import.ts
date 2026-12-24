@@ -9,7 +9,7 @@ import {
 } from './model.ts';
 import { analyzeFrame, fileId, type Analysis } from './media.ts';
 import type { Incoming, Library, ImportStats } from '../storage/library.ts';
-import type { Media } from '../storage/store.ts';
+import { eachLimit, type Media } from '../storage/store.ts';
 
 export type InputFile = ImportTarget & { file: File };
 export type Progress = ImportStats & {
@@ -26,37 +26,54 @@ export function fromFiles(files: Iterable<File>): InputFile[] {
   }));
 }
 
-async function traverse(entry: FileSystemEntry, path: string[], output: InputFile[]) {
-  if (entry.isFile) {
-    const file = await new Promise<File>((resolve, reject) =>
-      (entry as FileSystemFileEntry).file(resolve, reject),
-    );
-    output.push({ file, path });
-  } else if (entry.isDirectory && !skipFolder(entry.name)) {
-    const reader = (entry as FileSystemDirectoryEntry).createReader();
-    for (;;) {
-      const entries = await new Promise<FileSystemEntry[]>((resolve, reject) =>
-        reader.readEntries(resolve, reject),
-      );
-      if (!entries.length) break;
-      for (let i = 0; i < entries.length; i += 24) {
-        await Promise.all(
-          entries.slice(i, i + 24).map((e) => traverse(e, [...path, entry.name], output)),
-        );
-      }
-    }
-  }
-}
 function skipFolder(name: string) {
   return name.toLowerCase() === 'qitu.library' || name.startsWith('.');
 }
-export async function fromDrop(data: DataTransfer) {
+type ScanEntry = { entry: FileSystemEntry; path: string[] };
+export async function fromDrop(
+  data: DataTransfer,
+  signal?: AbortSignal,
+  onScan?: (count: number) => void,
+) {
+  if (signal?.aborted) return [];
   const entries = Array.from(data.items)
     .map((i) => i.webkitGetAsEntry?.())
     .filter((e): e is FileSystemEntry => !!e);
   if (!entries.some((e) => e.isDirectory)) return fromFiles(data.files);
   const output: InputFile[] = [];
-  for (const entry of entries) await traverse(entry, [], output);
+  // One global limit for each level prevents nested directories multiplying file reads.
+  // Merge by position, never completion order, for deterministic duplicate handling.
+  let level: ScanEntry[] = entries.map((entry) => ({ entry, path: [] }));
+  let count = 0;
+  while (level.length) {
+    const files: InputFile[] = [];
+    const children: ScanEntry[][] = [];
+    await eachLimit(level, 24, async ({ entry, path }, index) => {
+      if (signal?.aborted) return;
+      if (entry.isFile) {
+        const file = await new Promise<File>((resolve, reject) =>
+          (entry as FileSystemFileEntry).file(resolve, reject),
+        );
+        files[index] = { file, path };
+        if (++count % 64 === 0 && !signal?.aborted) onScan?.(count);
+      } else if (entry.isDirectory && !skipFolder(entry.name)) {
+        const reader = (entry as FileSystemDirectoryEntry).createReader();
+        const nextPath = [...path, entry.name];
+        const next: ScanEntry[] = [];
+        children[index] = next;
+        while (!signal?.aborted) {
+          const group = await new Promise<FileSystemEntry[]>((resolve, reject) =>
+            reader.readEntries(resolve, reject),
+          );
+          if (!group.length) break;
+          for (const child of group) next.push({ entry: child, path: nextPath });
+        }
+      }
+    });
+    if (signal?.aborted) return [];
+    for (const input of files) if (input) output.push(input);
+    level = children.flat();
+  }
   return output;
 }
 

@@ -149,7 +149,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   const [notice, setNotice] = useState<Notice>();
   const [progress, setProgress] = useState<Progress>();
   const [migration, setMigration] = useState('');
-  const [scanning, setScanning] = useState(false);
+  const [scanning, setScanning] = useState<number>();
   const [dragging, setDragging] = useState<Destination>();
   const drags = useRef(0);
   const job = useRef<AbortController | null>(null);
@@ -158,7 +158,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   const dirRef = useRef<HTMLInputElement>(null);
   const eagleRef = useRef<HTMLInputElement>(null);
   const gallery = useRef<GalleryControl>(null);
-  const busy = !!progress || scanning || !!migration;
+  const busy = !!progress || scanning !== undefined || !!migration;
   const right = details && (showEmptyDetails || (!narrow && items.length > 0));
   const noticeTimer = useRef(0);
   function toast(message: string, undo = false) {
@@ -441,16 +441,31 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     e.preventDefault();
     drags.current = 0;
     setDragging(undefined);
-    if (busy || e.dataTransfer.types.includes(dragType)) return;
+    if (
+      busy ||
+      job.current ||
+      !e.dataTransfer.types.includes('Files') ||
+      e.dataTransfer.types.includes(dragType)
+    )
+      return;
     const target = destination(e.target);
-    setScanning(true);
+    const controller = new AbortController();
+    job.current = controller;
+    setScanning(0);
     try {
-      const files = await fromDrop(e.dataTransfer);
+      const files = await fromDrop(e.dataTransfer, controller.signal, setScanning);
+      setScanning(undefined);
+      job.current = null;
+      if (controller.signal.aborted) {
+        toast('已停止扫描，没有导入文件');
+        return;
+      }
       await importInputs(files, false, target);
     } catch (err) {
       toast(messageOf(err));
     } finally {
-      setScanning(false);
+      if (job.current === controller) job.current = null;
+      setScanning(undefined);
     }
   }
   useEffect(() => {
@@ -755,12 +770,10 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
         {busy && (
           <div className="progress-card" role="status">
             <div className="line">
-              <b>{migration || (progress ? '正在导入' : '正在扫描文件夹…')}</b>
-              {(progress || migration) && (
-                <button className="quiet-link" onClick={() => job.current?.abort()}>
-                  停止
-                </button>
-              )}
+              <b>{migration || (progress ? '正在导入' : '正在扫描文件夹 · ' + scanning + ' 项')}</b>
+              <button className="quiet-link" onClick={() => job.current?.abort()}>
+                停止
+              </button>
             </div>
             {progress && (
               <>
