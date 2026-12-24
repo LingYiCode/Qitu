@@ -327,6 +327,15 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     select([item.id]);
     setPreviewId(item.id);
   }
+  function firstResult(openPreview: boolean) {
+    // A keypress can arrive before React finishes painting a deferred query.
+    const current = filters === deferred ? items : lib.index.query(filters, lib.catalog, effective);
+    if (!current.length) return;
+    searchRef.current?.blur();
+    if (openPreview) preview(current[0]);
+    else select([current[0].id]);
+    gallery.current?.scrollTo(0);
+  }
   function move(index: number) {
     const item = items[index];
     if (!item) return;
@@ -477,6 +486,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
       const key = e.key.toLowerCase();
       if (mod && key === 'k') {
         e.preventDefault();
+        searchRef.current?.focus();
         searchRef.current?.select();
         return;
       }
@@ -642,6 +652,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
             back={history.at > 0 ? () => travel(-1) : undefined}
             forward={history.at < history.places.length - 1 ? () => travel(1) : undefined}
             searchRef={searchRef}
+            firstResult={firstResult}
           />
           {lib.store.kind === 'demo' ? (
             <div className="banner">

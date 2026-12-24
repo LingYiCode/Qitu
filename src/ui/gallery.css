@@ -480,6 +480,22 @@
 .preview-head .rating {
   color: #737582;
 }
+.preview-head .advance {
+  display: flex;
+  align-items: center;
+  padding: 5px 8px;
+  gap: 5px;
+  font-size: 12px;
+  white-space: nowrap;
+  border-radius: 6px;
+}
+.preview-head .advance:hover {
+  background: #ffffff15;
+}
+.preview-head .advance[aria-pressed='true'] {
+  color: white;
+  background: var(--primary);
+}
 .preview-stage {
   flex: 1;
   min-height: 0;
@@ -590,7 +606,8 @@
     gap: 6px;
     padding: 0 9px;
   }
-  .preview-head .rating {
+  .preview-head .rating,
+  .preview-head .advance span {
     display: none;
   }
 }

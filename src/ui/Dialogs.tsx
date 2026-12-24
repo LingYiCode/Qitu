@@ -18,6 +18,7 @@ import { messageOf, useDesk, type ModalRequest, type StorageAction } from './des
 
 const keys = [
   ['搜索', 'Ctrl / ⌘ + K  或  /'],
+  ['搜索后预览 / 选中第一项', 'Enter  /  ↓'],
   ['导入文件', 'Ctrl / ⌘ + O'],
   ['粘贴图片', 'Ctrl / ⌘ + V'],
   ['多选 / 连选', 'Ctrl / ⌘  或  Shift + 点击'],
@@ -30,6 +31,7 @@ const keys = [
   ['放大 / 缩小 / 适应', '+   −   0'],
   ['收藏', 'F'],
   ['评分', '1 – 5，0 清除'],
+  ['连续评分', '预览时按 A 开关'],
   ['编辑标签', 'T'],
   ['重命名', 'F2'],
   ['显示详情', 'I'],

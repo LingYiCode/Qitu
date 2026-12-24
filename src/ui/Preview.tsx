@@ -10,6 +10,7 @@ import {
   Minus,
   PanelRight,
   Plus,
+  StepForward,
   X,
 } from 'lucide-react';
 import { formatBytes, isVideo, type Asset } from '../core/model.ts';
@@ -35,6 +36,7 @@ export function Preview({
 }) {
   const { lib, items, run, favorite, trash, undo } = useDesk();
   const [details, setDetails] = useState(false);
+  const [advance, setAdvance] = useState(false);
   const [loaded, setLoaded] = useState('');
   const openTags = () => {
     setDetails(true);
@@ -52,6 +54,15 @@ export function Preview({
   const video = isVideo(item.ext);
   const scale = pos.scale || fit;
   const dialog = useRef<HTMLDialogElement>(null);
+  function rate(rating: number) {
+    const step = advance && rating > 0 && index + 1 < items.length;
+    run(
+      lib.edit([item.id], '评分', () => ({ rating })),
+      step ? item.name + ' · 已评为 ' + rating + ' 星' : undefined,
+      true,
+    );
+    if (step) move(index + 1);
+  }
   useLayoutEffect(() => {
     const node = dialog.current!;
     node.showModal();
@@ -132,10 +143,11 @@ export function Preview({
       else if (event.key === '-') zoom(0.8);
       else if (event.key.toLowerCase() === 'f' && !item.removed) favorite([item]);
       else if (event.key.toLowerCase() === 'i') setDetails((open) => !open);
+      else if (event.key.toLowerCase() === 'a' && !item.removed && !event.repeat)
+        setAdvance((on) => !on);
       else if (event.key.toLowerCase() === 't' && !item.removed) openTags();
       else if (event.key === 'Delete') trash([item]);
-      else if (/^[1-5]$/.test(event.key) && !item.removed)
-        run(lib.edit([item.id], '评分', () => ({ rating: Number(event.key) })));
+      else if (/^[1-5]$/.test(event.key) && !item.removed && !event.repeat) rate(Number(event.key));
       else return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -164,10 +176,16 @@ export function Preview({
         </strong>
         {!item.removed && (
           <>
-            <Rating
-              value={item.rating}
-              set={(rating) => run(lib.edit([item.id], '评分', () => ({ rating })))}
-            />
+            <button
+              className="advance"
+              title="评分后自动切换到下一项 (A)"
+              aria-pressed={advance}
+              onClick={() => setAdvance(!advance)}
+            >
+              <StepForward size={15} />
+              <span>连续评分</span>
+            </button>
+            <Rating value={item.rating} set={rate} />
             <button
               className={'heart icon-button' + (item.favorite ? ' liked' : '')}
               aria-label="切换收藏"

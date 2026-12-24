@@ -280,6 +280,7 @@ type ToolbarProps = {
   back?: () => void;
   forward?: () => void;
   searchRef: RefObject<HTMLInputElement | null>;
+  firstResult: (preview: boolean) => void;
 };
 export function Toolbar({
   sidebar,
@@ -289,6 +290,7 @@ export function Toolbar({
   back,
   forward,
   searchRef,
+  firstResult,
 }: ToolbarProps) {
   const { filters, filter, choose, busy, show, lib } = useDesk();
   return (
@@ -313,11 +315,19 @@ export function Toolbar({
           type="search"
           ref={searchRef}
           aria-label="搜索素材"
+          title="回车预览第一项，按 ↓ 选中第一项"
           spellCheck={false}
           placeholder="搜索名称、标签、备注…"
           value={filters.text}
           onChange={(e) => filter({ text: e.target.value })}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Enter' || e.key === 'ArrowDown') {
+              e.preventDefault();
+              e.stopPropagation();
+              firstResult(e.key === 'Enter');
+              return;
+            }
             if (e.key === 'Escape') {
               filter({ text: '' });
               e.currentTarget.blur();

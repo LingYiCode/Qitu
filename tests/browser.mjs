@@ -99,6 +99,18 @@ try {
   const search = page.getByRole('searchbox');
   await search.fill('海报');
   await count(2);
+  await search.press('Enter');
+  await page.locator('dialog.preview[open]').waitFor();
+  await page.keyboard.press('a');
+  await page.locator('.advance[aria-pressed="true"]').waitFor();
+  await page.keyboard.press('4');
+  await page.getByText('2 / 2', { exact: true }).waitFor();
+  await page.locator('dialog.preview .toast').waitFor();
+  await page.keyboard.press('Control+z');
+  await page.locator('dialog.preview .toast').filter({ hasText: '已撤销' }).waitFor();
+  await page.keyboard.press('Escape');
+  await search.press('ArrowDown');
+  await page.locator('.asset[aria-selected="true"][aria-posinset="1"]').waitFor();
   await search.clear();
   await count(16);
   await button('筛选').click();
