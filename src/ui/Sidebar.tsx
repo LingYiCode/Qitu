@@ -98,9 +98,13 @@ function Folders() {
               'nav-row' + (active ? ' selected' : '') + (over === f.id ? ' drop-target' : '')
             }
             key={f.id}
+            data-import-folder={f.id}
             style={{ paddingLeft: Math.min(depth, 5) * 13 }}
             onDragOver={(e) => {
-              if (e.dataTransfer.types.includes(dragType)) {
+              if (
+                e.dataTransfer.types.includes(dragType) ||
+                e.dataTransfer.types.includes('Files')
+              ) {
                 e.preventDefault();
                 e.dataTransfer.dropEffect = 'copy';
                 setOver(f.id);
@@ -276,8 +280,9 @@ function SmartFolders() {
 }
 
 function TagGroup() {
-  const { summary, filters, filter, lib, show } = useDesk();
+  const { summary, filters, filter, lib, show, run } = useDesk();
   const [expanded, setExpanded] = useState(false);
+  const [over, setOver] = useState('');
   const tags = useMemo(() => [...summary.tags.entries()].sort((a, b) => b[1] - a[1]), [summary]);
   if (!tags.length) return null;
   return (
@@ -339,8 +344,29 @@ function TagGroup() {
           const on = filters.tags.includes(name);
           return (
             <button
-              className={'tag' + (on ? ' active' : '')}
+              className={'tag' + (on ? ' active' : '') + (over === name ? ' drop-target' : '')}
               key={name}
+              data-import-tag={name}
+              onDragOver={(e) => {
+                if (
+                  e.dataTransfer.types.includes(dragType) ||
+                  e.dataTransfer.types.includes('Files')
+                ) {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'copy';
+                  setOver(name);
+                }
+              }}
+              onDragLeave={() => setOver('')}
+              onDrop={(e) => {
+                setOver('');
+                const raw = e.dataTransfer.getData(dragType);
+                if (!raw) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const ids = raw.split(',').filter((id) => lib.get(id) && !lib.get(id)!.removed);
+                if (ids.length) run(lib.tag(ids, [name]), '已添加「' + name + '」标签', true);
+              }}
               title={name + ' · ' + n}
               onClick={() =>
                 filter({

@@ -27,6 +27,7 @@ import {
   formatBytes,
   type Asset,
   type Filters,
+  type Folder,
 } from '../core/model.ts';
 import { defaultOrder, type Order } from '../core/search.ts';
 import type { View } from '../core/layout.ts';
@@ -63,6 +64,7 @@ type Props = {
 };
 type Place = { filters: Filters; smart: string };
 type Notice = { message: string; undo?: boolean };
+type Destination = { folder?: Folder; tag?: string };
 function usePreference<T>(
   key: string,
   initial: T,
@@ -148,7 +150,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   const [progress, setProgress] = useState<Progress>();
   const [migration, setMigration] = useState('');
   const [scanning, setScanning] = useState(false);
-  const [dragging, setDragging] = useState(false);
+  const [dragging, setDragging] = useState<Destination>();
   const drags = useRef(0);
   const job = useRef<AbortController | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -343,7 +345,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     }
     (directory === 'eagle' ? eagleRef : directory ? dirRef : filesRef).current?.click();
   }
-  async function importInputs(files: InputFile[], migrate = false) {
+  async function importInputs(files: InputFile[], migrate = false, target: Destination = {}) {
     if (job.current) {
       toast('已有导入任务正在运行');
       return;
@@ -358,9 +360,17 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     }
     const controller = new AbortController();
     job.current = controller;
-    const folder = filters.scope === 'folder' ? filters.folder : '';
-    const assigned = filters.tags;
-    if (filters.scope === 'trash') navigate({});
+    let folder = filters.scope === 'folder' ? filters.folder : '';
+    let assigned = filters.tags;
+    if (target.folder) {
+      folder = target.folder.id;
+      assigned = [];
+      navigate({ scope: 'folder', folder });
+    } else if (target.tag) {
+      folder = '';
+      assigned = [target.tag];
+      navigate({ tags: assigned });
+    } else if (filters.scope === 'trash') navigate({});
     try {
       const plan =
         migrate || looksLikeEagle(files)
@@ -410,15 +420,24 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     e.currentTarget.value = '';
     if (files.length) void importInputs(files, e.currentTarget === eagleRef.current);
   }
+  function destination(target: EventTarget): Destination {
+    if (!(target instanceof Element)) return {};
+    const row = target.closest<HTMLElement>('[data-import-folder], [data-import-tag]')?.dataset;
+    if (row?.importFolder)
+      return { folder: lib.catalog.folders.find((f) => f.id === row.importFolder) };
+    if (row?.importTag && summary.tags.has(row.importTag)) return { tag: row.importTag };
+    return {};
+  }
   async function drop(e: DragEvent) {
     e.preventDefault();
     drags.current = 0;
-    setDragging(false);
+    setDragging(undefined);
     if (busy || e.dataTransfer.types.includes(dragType)) return;
+    const target = destination(e.target);
     setScanning(true);
     try {
       const files = await fromDrop(e.dataTransfer);
-      await importInputs(files);
+      await importInputs(files, false, target);
     } catch (err) {
       toast(messageOf(err));
     } finally {
@@ -566,13 +585,13 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
           if (e.dataTransfer.types.includes('Files')) {
             e.preventDefault();
             drags.current++;
-            setDragging(true);
+            setDragging(destination(e.target));
           }
         }}
         onDragLeave={() => {
           if (--drags.current <= 0) {
             drags.current = 0;
-            setDragging(false);
+            setDragging(undefined);
           }
         }}
         onDragOver={(e) => {
@@ -708,14 +727,20 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
               </div>
             )}
           </footer>
+          {dragging && (
+            <div className="drop-overlay">
+              <ImagePlus size={42} />
+              <b>
+                {dragging.folder
+                  ? '导入到「' + dragging.folder.name + '」'
+                  : dragging.tag
+                    ? '导入并添加「' + dragging.tag + '」标签'
+                    : '松开以导入素材'}
+              </b>
+              <span>保留原图和目录层级，也可拖到左侧文件夹或标签</span>
+            </div>
+          )}
         </main>
-        {dragging && (
-          <div className="drop-overlay">
-            <ImagePlus size={42} />
-            <b>松开以导入素材</b>
-            <span>保留原图和目录层级</span>
-          </div>
-        )}
         {busy && (
           <div className="progress-card" role="status">
             <div className="line">

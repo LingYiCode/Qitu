@@ -163,13 +163,13 @@ class Processor {
   }
 }
 
-async function prepare(
+function prepare(
   file: File,
   id: string,
-  processor: Processor,
-): Promise<{ asset: Asset; media: Media }> {
-  const { thumbnail, ...metadata } = await processor.image(file);
-  const now = Date.now();
+  analysis: Analysis,
+  now: number,
+): { asset: Asset; media: Media } {
+  const { thumbnail, ...metadata } = analysis;
   return {
     asset: {
       id,
@@ -230,7 +230,10 @@ export async function importFiles(
       ) {
         bytes += inputs[end++].file.size;
       }
-      const prepared = new Map<string, ReturnType<typeof prepare>>();
+      // Share decoded pixels only. Worker completion order must not decide which
+      // of several identical files supplies the displayed name and extension.
+      const prepared = new Map<string, Promise<Analysis>>();
+      const created = Date.now();
       const output: (Incoming | undefined)[] = [];
       let next = start;
       await Promise.all(
@@ -254,8 +257,9 @@ export async function importFiles(
                 output[i - start] = { id, ...target };
                 continue;
               }
-              if (!prepared.has(id)) prepared.set(id, prepare(file, id, lane));
-              output[i - start] = { id, ...target, ...(await prepared.get(id)!) };
+              if (!prepared.has(id)) prepared.set(id, lane.image(file));
+              const metadata = await prepared.get(id)!;
+              output[i - start] = { id, ...target, ...prepare(file, id, metadata, created) };
             } catch (err) {
               progress.failed++;
               if (progress.errors.length < 5)

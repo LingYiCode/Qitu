@@ -48,10 +48,32 @@ test('import uses content hashes and only decodes new images once', async () => 
   assert(stats.disposed > 0);
   assert.equal(lib.catalog.assets.size, 2);
   const first = lib.get(await fileId(files[0].file));
+  assert.equal(first.name, 'a');
   assert.deepEqual(first.tags, ['网页']);
   assert.equal(await (await lib.read(first)).text(), 'abc');
   await importFiles(lib, files.slice(0, 3), '', [], signal, () => {}, factory);
   assert.equal(stats.decoded, 3);
+});
+test('duplicate imports keep the first selected filename even when a later hash finishes first', async () => {
+  const lib = new Library(new MemoryStore());
+  const files = fromFiles([new File(['xyz'], '第一份.jpg'), new File(['xyz'], '第二份.jpeg')]);
+  files[0].path = ['首选'];
+  files[1].path = ['备选'];
+  const { factory, stats } = processors();
+  const delayed = () => ({
+    ...factory(),
+    async hash(file) {
+      if (file === files[0].file) await new Promise((resolve) => setTimeout(resolve, 20));
+      return fileId(file);
+    },
+  });
+  await importFiles(lib, files, '', [], new AbortController().signal, () => {}, delayed);
+  const item = lib.get(await fileId(files[0].file));
+  assert.equal(item.name, '第一份');
+  assert.equal(item.ext, 'jpg');
+  assert.equal(item.folders.length, 2);
+  assert.equal((await lib.read(item)).name, '第一份.jpg');
+  assert.equal(stats.decoded, 1);
 });
 test('import can be cancelled between batches without losing committed files', async () => {
   const lib = new Library(new MemoryStore());

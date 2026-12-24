@@ -148,6 +148,34 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('.compare-stage').waitFor({ state: 'hidden' });
   await page.keyboard.press('Escape');
+  // Import the same bytes directly to a folder, then to a tag. The originals stay deduplicated.
+  await page.locator('.group-heading button[aria-label="新建文件夹"]').click();
+  await page.locator('dialog input').fill('工作区');
+  await button('确定').click();
+  async function dropFile(selector, file) {
+    await page.locator(selector).evaluate(
+      (target, bytes) => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(
+          new File([new Uint8Array(bytes)], '拖入.png', { type: 'image/png' }),
+        );
+        for (const type of ['dragenter', 'dragover', 'drop']) {
+          target.dispatchEvent(
+            new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }),
+          );
+        }
+      },
+      [...file.buffer],
+    );
+    await page.locator('.progress-card').waitFor({ state: 'hidden' });
+  }
+  await dropFile('[data-import-folder]', green);
+  await count(1);
+  await leaf.waitFor();
+  await dropFile('[data-import-tag="植物"]', blue);
+  await count(2);
+  await page.locator('.sidebar .nav-link').filter({ hasText: '全部素材' }).first().click();
+  await count(2);
   if (await page.locator('.storage-status').getByText('浏览器素材库').count()) {
     await page.reload();
     await count(2);
