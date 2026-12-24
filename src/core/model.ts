@@ -21,6 +21,11 @@ export type Asset = {
   removed: number;
 };
 
+export type ImportTarget = {
+  path: string[];
+  morePaths?: string[][];
+  fields?: Pick<Asset, 'name' | 'rating' | 'tags' | 'note' | 'source'>;
+};
 export type Folder = { id: string; name: string; parent: string };
 export type Scope = 'all' | 'recent' | 'starred' | 'loose' | 'untagged' | 'trash' | 'folder';
 export type SortKey = 'created' | 'modified' | 'name' | 'size' | 'rating' | 'area';

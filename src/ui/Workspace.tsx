@@ -23,6 +23,7 @@ import {
 import { emptyFilters, extensions, formatBytes, type Asset, type Filters } from '../core/model.ts';
 import { defaultOrder, type Order } from '../core/search.ts';
 import type { View } from '../core/layout.ts';
+import { looksLikeEagle, readEagle } from '../core/eagle.ts';
 import { fromDrop, fromFiles, importFiles, type InputFile, type Progress } from '../core/import.ts';
 import type { Library } from '../storage/library.ts';
 import {
@@ -132,6 +133,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   const [modal, show] = useState<ModalRequest | null>(null);
   const [notice, setNotice] = useState<Notice>();
   const [progress, setProgress] = useState<Progress>();
+  const [migration, setMigration] = useState('');
   const [scanning, setScanning] = useState(false);
   const [dragging, setDragging] = useState(false);
   const drags = useRef(0);
@@ -139,9 +141,10 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   const searchRef = useRef<HTMLInputElement>(null);
   const filesRef = useRef<HTMLInputElement>(null);
   const dirRef = useRef<HTMLInputElement>(null);
+  const eagleRef = useRef<HTMLInputElement>(null);
   const gallery = useRef<GalleryControl>(null);
-  const busy = !!progress || scanning;
-  const right = details && (!!focus || showEmptyDetails || (!narrow && items.length > 0));
+  const busy = !!progress || scanning || !!migration;
+  const right = details && (showEmptyDetails || (!narrow && items.length > 0));
   const noticeTimer = useRef(0);
   function toast(message: string, undo = false) {
     setNotice({ message, undo });
@@ -198,6 +201,15 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
       toast('请等导入完成后再切换素材库');
       return;
     }
+    if (
+      lib.store.kind === 'memory' &&
+      lib.catalog.assets.size &&
+      action !== 'copy' &&
+      action !== 'demo'
+    ) {
+      toast('请先复制临时库到本地文件夹，以免切换时丢失素材');
+      return;
+    }
     changeStorage(action);
   }
   useLayoutEffect(() => {
@@ -207,6 +219,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     const onResize = () => setWidth(window.innerWidth);
     window.addEventListener('resize', onResize);
     dirRef.current?.setAttribute('webkitdirectory', '');
+    eagleRef.current?.setAttribute('webkitdirectory', '');
     return () => {
       window.removeEventListener('resize', onResize);
       clearTimeout(noticeTimer.current);
@@ -224,7 +237,10 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   }, [filters, lib, revision]);
   useEffect(() => {
     if (!selection.ids.size) return;
-    const visible = items.filter((a) => selection.ids.has(a.id));
+    const visible =
+      selection.ids.size <= 8
+        ? selected.filter((a) => items.includes(a))
+        : items.filter((a) => selection.ids.has(a.id));
     if (visible.length !== selection.ids.size)
       select(
         idList(visible),
@@ -308,7 +324,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     gallery.current?.scrollTo(index);
     if (previewId) setPreviewId(item.id);
   }
-  function choose(directory: boolean) {
+  function choose(directory: boolean | 'eagle') {
     if (lib.store.kind === 'demo') {
       toast('请先返回自己的素材库，再导入个人文件');
       return;
@@ -317,9 +333,9 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
       toast('正在导入，请稍候');
       return;
     }
-    (directory ? dirRef : filesRef).current?.click();
+    (directory === 'eagle' ? eagleRef : directory ? dirRef : filesRef).current?.click();
   }
-  async function importInputs(files: InputFile[]) {
+  async function importInputs(files: InputFile[], migrate = false) {
     if (job.current) {
       toast('已有导入任务正在运行');
       return;
@@ -338,7 +354,30 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     const assigned = filters.tags;
     if (filters.scope === 'trash') navigate({});
     try {
-      const stats = await importFiles(lib, files, folder, assigned, controller.signal, setProgress);
+      const plan =
+        migrate || looksLikeEagle(files)
+          ? await readEagle(files, controller.signal, (done, total) => {
+              setMigration('正在读取 Eagle 元数据 ' + done + ' / ' + total);
+            })
+          : undefined;
+      setMigration('');
+      if (controller.signal.aborted) {
+        toast('已停止迁入');
+        return;
+      }
+      const stats = await importFiles(
+        lib,
+        plan?.files ?? files,
+        folder,
+        assigned,
+        controller.signal,
+        setProgress,
+      );
+      if (plan) {
+        stats.failed += plan.failed;
+        stats.ignored += plan.ignored;
+        stats.errors = [...plan.errors, ...stats.errors].slice(0, 5);
+      }
       const parts = [
         controller.signal.aborted
           ? '已停止，保留 ' + stats.added + ' 项'
@@ -355,12 +394,13 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     } finally {
       job.current = null;
       setProgress(undefined);
+      setMigration('');
     }
   }
   function inputChange(e: ChangeEvent<HTMLInputElement>) {
     const files = fromFiles(e.currentTarget.files ?? []);
     e.currentTarget.value = '';
-    if (files.length) void importInputs(files);
+    if (files.length) void importInputs(files, e.currentTarget === eagleRef.current);
   }
   async function drop(e: DragEvent) {
     e.preventDefault();
@@ -533,6 +573,14 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
           ref={dirRef}
           onChange={inputChange}
         />
+        <input
+          type="file"
+          multiple
+          hidden
+          aria-label="选择 Eagle 资源库目录"
+          ref={eagleRef}
+          onChange={inputChange}
+        />
         {sidebar && <Sidebar />}
         {narrow && sidebar && (
           <button
@@ -646,8 +694,8 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
         {busy && (
           <div className="progress-card" role="status">
             <div className="line">
-              <b>{progress ? '正在导入' : '正在扫描文件夹…'}</b>
-              {progress && (
+              <b>{migration || (progress ? '正在导入' : '正在扫描文件夹…')}</b>
+              {(progress || migration) && (
                 <button className="quiet-link" onClick={() => job.current?.abort()}>
                   停止
                 </button>

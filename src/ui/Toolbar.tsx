@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Columns3,
   FolderOpen,
+  FolderInput,
   Grid2X2,
   ImagePlus,
   List,
@@ -368,6 +369,15 @@ export function Toolbar({
                 }}
               >
                 导入整个文件夹
+              </MenuItem>
+              <MenuItem
+                icon={FolderInput}
+                onClick={() => {
+                  close();
+                  choose('eagle');
+                }}
+              >
+                从 Eagle 资源库迁入
               </MenuItem>
               <hr />
               <MenuItem

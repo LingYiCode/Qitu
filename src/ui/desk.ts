@@ -42,7 +42,7 @@ export type Desk = {
   trash: (items: Asset[]) => void;
   purge: (items: Asset[]) => void;
   tag: (items: Asset[]) => void;
-  choose: (directory: boolean) => void;
+  choose: (directory: boolean | 'eagle') => void;
   storage: (action: StorageAction) => void;
   busy: boolean;
   dark: boolean;

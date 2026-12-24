@@ -87,3 +87,77 @@ test('drop reads all batches of a directory and skips library internals', async 
   );
   assert.deepEqual(inputs[0].path, ['参考']);
 });
+
+test('Eagle migration reads source files only, maps every folder and skips deleted items and thumbnails', async () => {
+  const { readEagle, looksLikeEagle } = await import('../src/core/eagle.ts');
+  const { folderPath } = await import('../src/core/model.ts');
+  const root = '灵感.library';
+  const sub = (id, name, contents) => ({
+    path: [root, 'images', id + '.info'],
+    file: new File([contents], name),
+  });
+  const meta = (id, info) => sub(id, 'metadata.json', JSON.stringify(info));
+  const source = [
+    {
+      path: [root],
+      file: new File(
+        [
+          JSON.stringify({
+            folders: [
+              { id: 'parent', name: '设计', children: [{ id: 'a', name: '海报' }] },
+              { id: 'b', name: '插画' },
+            ],
+          }),
+        ],
+        'metadata.json',
+      ),
+    },
+    meta('IL1', {
+      name: '月色',
+      ext: 'jpg',
+      url: 'https://example.org/1',
+      tags: ['月亮', '海边'],
+      star: 4,
+      folders: ['a', 'b'],
+      annotation: '旧库笔记',
+    }),
+    sub('IL1', 'thumbnail_01.jpg', 'oversized duplicate'),
+    sub('IL1', '月色_thumbnail.jpg', 'oversized duplicate'),
+    sub('IL1', 'renamed.JPG', 'image'),
+    meta('IL2', { name: '删除', ext: 'png', isDeleted: true }),
+    sub('IL2', '删除.png', 'discard'),
+    meta('IL3', { name: '书签', ext: 'url' }),
+    sub('IL3', '书签_thumbnail.png', 'bookmark'),
+    sub('IL4', 'metadata.json', 'not JSON'),
+  ];
+  assert(looksLikeEagle(source));
+  const controller = new AbortController();
+  const plan = await readEagle(source, controller.signal, () => {});
+  assert.equal(plan.files.length, 1);
+  assert.equal(plan.ignored, 2);
+  assert.equal(plan.failed, 1);
+  assert.equal(await plan.files[0].file.text(), 'image');
+  const lib = new Library(new MemoryStore());
+  const { factory } = processors();
+  await importFiles(lib, plan.files, '', [], controller.signal, () => {}, factory);
+  const a = [...lib.catalog.assets.values()][0];
+  assert.equal(a.name, '月色');
+  assert.equal(a.rating, 4);
+  assert.equal(a.source, 'https://example.org/1');
+  assert.equal(a.note, '旧库笔记');
+  assert.deepEqual(a.tags, ['月亮', '海边']);
+  assert.deepEqual(
+    a.folders.map((id) => folderPath(lib.catalog.folders, id)),
+    ['灵感 (Eagle) / 设计 / 海报', '灵感 (Eagle) / 插画'],
+  );
+  await lib.edit([a.id], '修改备注', () => ({ note: '当前备注' }));
+  const result = await importFiles(lib, plan.files, '', [], controller.signal, () => {}, factory);
+  assert.equal(result.duplicates, 1);
+  assert.equal(lib.get(a.id).note, '当前备注');
+  assert.equal(lib.catalog.folders.length, 4);
+  assert.equal(await source[4].file.text(), 'image');
+  await assert.rejects(
+    readEagle(source.slice(1), controller.signal, () => {}),
+    /根目录/,
+  );
+});

@@ -140,3 +140,11 @@ test('malformed data and unrelated existing files are protected', async (t) => {
   assert.throws(() => validateChange({ folders: [{ id: 'a', name: '循环', parent: 'a' }] }));
   assert.throws(() => validateChange({ remove: ['../'] }));
 });
+
+test('opening a foreign Eagle directory as a writable Qitu library refuses without modifying it', async (t) => {
+  const dir = await temporary(t);
+  dir.name = 'Example.library';
+  await writeFile(join(dir.path, 'metadata.json'), '{"folders":[]}');
+  await assert.rejects(open(dir), /Eagle/);
+  assert.deepEqual(await readdir(dir.path), ['metadata.json']);
+});

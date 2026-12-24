@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { baseName, extensionOf, extensions, isVideo, type Asset } from './model.ts';
+import {
+  baseName,
+  extensionOf,
+  extensions,
+  isVideo,
+  type Asset,
+  type ImportTarget,
+} from './model.ts';
 import { analyzeFrame, fileId, type Analysis } from './media.ts';
 import type { Incoming, Library, ImportStats } from '../storage/library.ts';
 import type { Media } from '../storage/store.ts';
 
-export type InputFile = { file: File; path: string[] };
+export type InputFile = ImportTarget & { file: File };
 export type Progress = ImportStats & {
   done: number;
   total: number;
@@ -230,11 +237,11 @@ export async function importFiles(
         lanes.map(async (lane) => {
           while (next < end && !signal.aborted) {
             const i = next++,
-              { file, path } = inputs[i];
+              { file, ...target } = inputs[i];
             try {
               if (
                 !extensions.includes(extensionOf(file.name)) ||
-                path.some(skipFolder) ||
+                (!target.fields && target.path.some(skipFolder)) ||
                 file.name.startsWith('.')
               ) {
                 progress.ignored++;
@@ -244,11 +251,11 @@ export async function importFiles(
               if (!file.size) throw new Error('文件为空');
               const id = await lane.hash(file);
               if (lib.get(id)) {
-                output[i - start] = { id, path };
+                output[i - start] = { id, ...target };
                 continue;
               }
               if (!prepared.has(id)) prepared.set(id, prepare(file, id, lane));
-              output[i - start] = { id, path, ...(await prepared.get(id)!) };
+              output[i - start] = { id, ...target, ...(await prepared.get(id)!) };
             } catch (err) {
               progress.failed++;
               if (progress.errors.length < 5)

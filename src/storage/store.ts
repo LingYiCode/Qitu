@@ -198,6 +198,14 @@ export class FolderStore implements Store {
   static async open(parent: Directory, kind: 'browser' | 'disk' = 'disk') {
     return locked('open', async () => {
       const direct = await readHeader(parent);
+      if (
+        !direct &&
+        kind === 'disk' &&
+        parent.name.toLowerCase().endsWith('.library') &&
+        (await optionalFile(parent, 'metadata.json'))
+      ) {
+        throw new Error('这是其他应用的资源库。请使用「导入 → 从 Eagle 资源库迁入」。');
+      }
       const dir = direct ? parent : await parent.getDirectoryHandle(folderName, { create: true });
       let header = direct ?? (await readHeader(dir));
       if (!header) {

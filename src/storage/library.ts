@@ -8,6 +8,7 @@ import {
   uniqueNames,
   validateChange,
   type Asset,
+  type ImportTarget,
   type Catalog,
   type Change,
   type Filters,
@@ -16,7 +17,7 @@ import {
 import { Counts, SearchIndex } from '../core/search.ts';
 import type { Media, Store } from './store.ts';
 
-export type Incoming = { id: string; asset?: Asset; media?: Media; path: string[] };
+export type Incoming = ImportTarget & { id: string; asset?: Asset; media?: Media };
 export type ImportStats = { added: number; duplicates: number; restored: number };
 type Task = { change: Change; label?: string; media?: Map<string, Media>; undo?: boolean };
 type History = { label: string; inverse: Change };
@@ -217,9 +218,9 @@ export class Library {
       const folderMap = new Map(folders.map((f) => [f.parent + '|' + normalize(f.name), f.id]));
       const puts = new Map<string, Asset>(),
         media = new Map<string, Media>();
-      for (const entry of items) {
+      function resolvePath(path: string[]) {
         let parent = folder;
-        for (const part of entry.path) {
+        for (const part of path) {
           const name = part.trim().slice(0, 120);
           if (!name) continue;
           const key = parent + '|' + normalize(name);
@@ -231,6 +232,11 @@ export class Library {
           }
           parent = id;
         }
+        return parent;
+      }
+      for (const entry of items) {
+        const parents = [entry.path, ...(entry.morePaths ?? [])].map(resolvePath).filter(Boolean);
+        const additions = [...tags, ...(entry.fields?.tags ?? [])];
         const old = puts.get(entry.id) ?? c.assets.get(entry.id);
         const item = old ?? entry.asset;
         if (!item || item.id !== entry.id) throw new Error('无法找到导入素材');
@@ -239,8 +245,8 @@ export class Library {
           else stats.duplicates++;
           if (
             !old.removed &&
-            (!parent || old.folders.includes(parent)) &&
-            tags.every((tag) => old.tags.includes(tag))
+            parents.every((parent) => old.folders.includes(parent)) &&
+            additions.every((tag) => old.tags.includes(tag))
           )
             continue;
         } else {
@@ -250,9 +256,10 @@ export class Library {
         }
         puts.set(item.id, {
           ...item,
+          ...(!old ? entry.fields : undefined),
           removed: 0,
-          tags: uniqueNames([...item.tags, ...tags]),
-          folders: parent ? [...new Set([...item.folders, parent])] : item.folders,
+          tags: uniqueNames([...item.tags, ...additions]),
+          folders: parents.length ? [...new Set([...item.folders, ...parents])] : item.folders,
         });
       }
       const change: Change = { put: [...puts.values()] };
