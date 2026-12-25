@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Decode off the UI thread. Reclaim both the CPU buffer and GPUI's GPU allocation.
 use crate::{app::Viewer, frame::Frame};
-use gpui::{App, Context, Task, Window};
+use gpui::{App, Context, FutureExt, Task, Window};
 use qitu_view::{
     decode::{self, Failure, THUMB_EDGE},
     model::Entry,
 };
 use std::{
     collections::HashMap,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -66,7 +67,17 @@ struct Slot {
     job: Job,
 }
 
+// A release can precede the next render. Keep the signal with its exact selection
+// so replacing the held key cannot wake an earlier picture.
+struct HeldArrow {
+    key: String,
+    id: usize,
+    wake: async_channel::Sender<()>,
+    wait: async_channel::Receiver<()>,
+}
+
 pub struct Images {
+    held: Option<Rc<HeldArrow>>,
     slots: HashMap<(usize, u32), Slot>,
     upgrading: Option<(usize, Load)>,
     tick: u64,
@@ -76,11 +87,35 @@ pub struct Images {
 impl Images {
     pub fn new() -> Self {
         Self {
+            held: None,
             slots: HashMap::new(),
             tick: 0,
             upgrading: None,
             decoder: Limit::new(1),
         }
+    }
+
+    pub fn hold_arrow(&mut self, key: &str, id: usize) {
+        let (wake, wait) = async_channel::bounded(1);
+        self.held = Some(Rc::new(HeldArrow {
+            key: key.to_owned(),
+            id,
+            wake,
+            wait,
+        }));
+    }
+
+    pub fn release_arrow(&self, key: &str, id: usize) {
+        if let Some(held) = &self.held
+            && held.id == id
+            && held.key == key
+        {
+            held.wake.close();
+        }
+    }
+
+    pub fn reset_hold(&mut self) {
+        self.held = None;
     }
 
     fn finish_upgrade(&mut self, cx: &mut App) {
@@ -176,9 +211,19 @@ impl Images {
         let thumb = entry.thumb.clone();
         let limit = self.decoder.clone();
         let executor = cx.background_executor().clone();
+        let held = if settling {
+            self.held.as_ref().filter(|hold| hold.id == id).cloned()
+        } else {
+            None
+        };
         let task = cx.spawn(async move |weak, cx| {
             if settling {
-                executor.timer(std::time::Duration::from_millis(105)).await;
+                let delay = std::time::Duration::from_millis(105);
+                if let Some(held) = held {
+                    let _ = held.wait.recv().with_timeout(delay, &executor).await;
+                } else {
+                    executor.timer(delay).await;
+                }
             }
             let permit = limit.enter().await;
             let read = token.clone();

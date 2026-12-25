@@ -556,6 +556,7 @@ impl Render for Viewer {
             .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .on_key_up(cx.listener(Self::key_up))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
                 if !s.help
                     && let Some(path) = paths.paths().first()

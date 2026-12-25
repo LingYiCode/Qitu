@@ -4,9 +4,9 @@ use crate::{
     media::{Images, Job, Limit},
 };
 use gpui::{
-    App, Application, Bounds, Context, FocusHandle, KeyDownEvent, PathPromptOptions, QuitMode,
-    ScrollStrategy, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
-    point, prelude::*, px, size,
+    App, Application, Bounds, Context, FocusHandle, KeyDownEvent, KeyUpEvent, PathPromptOptions,
+    QuitMode, ScrollStrategy, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds,
+    WindowOptions, point, prelude::*, px, size,
 };
 use qitu_view::model::{self, Catalog};
 use std::{
@@ -276,6 +276,7 @@ impl Viewer {
     }
 
     fn reset_zoom(&mut self) {
+        self.images.reset_hold();
         self.pan = point(0., 0.);
         self.zoom = 1.;
         self.actual = false;
@@ -349,7 +350,25 @@ impl Viewer {
             }
             _ => return,
         }
+        if event.is_held
+            && self.preview
+            && index != self.catalog.selected
+            && matches!(key, "left" | "right" | "up" | "down")
+        {
+            self.rapid = true;
+            self.images
+                .hold_arrow(key, self.catalog.visible[self.catalog.selected]);
+        }
         cx.stop_propagation();
         cx.notify();
+    }
+
+    fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        if self.preview
+            && !self.help
+            && let Some(&id) = self.catalog.visible.get(self.catalog.selected)
+        {
+            self.images.release_arrow(&event.keystroke.key, id);
+        }
     }
 }
