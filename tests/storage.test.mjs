@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile, readFile, readdir } from 'node:fs/promises';
+import { writeFile, readFile, readdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FolderStore, MemoryStore, mediaName } from '../src/storage/store.ts';
 import { Library } from '../src/storage/library.ts';
@@ -250,4 +250,101 @@ test('opening a foreign Eagle directory as a writable Qitu library refuses witho
   await writeFile(join(dir.path, 'metadata.json'), '{"folders":[]}');
   await assert.rejects(open(dir), /Eagle/);
   assert.deepEqual(await readdir(dir.path), ['metadata.json']);
+});
+
+test('missing configuration never causes a nested library, even after renaming', async (t) => {
+  const parent = await temporary(t);
+  const lib = await open(parent);
+  const row = incoming(185);
+  await lib.ingest([row]);
+  const dir = await parent.getDirectoryHandle('Qitu.library');
+  const marker = join(dir.path, 'qitu.json');
+  const backup = join(parent.path, 'qitu-backup');
+  await rename(marker, backup);
+  const before = await readdir(dir.path, { recursive: true });
+  await assert.rejects(open(dir), /qitu\.json/);
+  await assert.rejects(open(parent), /qitu\.json/);
+  await assert.rejects(lib.addFolder('误写'), /qitu\.json/);
+  dir.name = '改名后';
+  await assert.rejects(open(dir), /qitu\.json/);
+  assert.deepEqual(await readdir(dir.path, { recursive: true }), before);
+  await rename(backup, marker);
+  assert.equal((await open(dir)).get(row.id).name, row.asset.name);
+});
+
+test('missing index records protect remaining originals or thumbnails until restored', async (t) => {
+  const parent = await temporary(t);
+  const lib = await open(parent);
+  const row = incoming(186);
+  await lib.ingest([row]);
+  const dir = await parent.getDirectoryHandle('Qitu.library');
+  const index = join(dir.path, 'index', 'delta-0000000001.json');
+  const backup = join(parent.path, 'delta-backup');
+  await rename(index, backup);
+  const original = join(dir.path, 'originals');
+  await assert.rejects(open(dir), /没有可用索引/);
+  await rename(original, join(parent.path, 'originals-backup'));
+  const before = await readdir(dir.path, { recursive: true });
+  await assert.rejects(open(parent), /恢复 index/);
+  assert.deepEqual(await readdir(dir.path, { recursive: true }), before);
+  await rename(join(parent.path, 'originals-backup'), original);
+  await rename(backup, index);
+  assert.equal((await open(parent)).catalog.assets.size, 1);
+});
+
+test('an interrupted first import protects committed media and explains recovery', async (t) => {
+  const parent = await temporary(t);
+  const lib = await open(parent);
+  const row = incoming(187);
+  parent.options.fail = (path) => path.includes('delta-');
+  await assert.rejects(lib.ingest([row]), /首次导入中断.*originals/);
+  parent.options.fail = undefined;
+  const before = await readdir(parent.path, { recursive: true });
+  await assert.rejects(open(parent), /保留原目录/);
+  await assert.rejects(lib.addFolder('误写'), /保留原目录/);
+  const recovered = await open(await temporary(t));
+  const original = await readFile(
+    join(parent.path, 'Qitu.library', 'originals', row.id.slice(0, 2), mediaName(row.asset, false)),
+  );
+  await recovered.ingest([{ ...row, media: { ...row.media, original: new Blob([original]) } }]);
+  assert.equal(await (await recovered.read(row.asset)).text(), 'qitu-187');
+  assert.deepEqual(await readdir(parent.path, { recursive: true }), before);
+});
+
+test('old empty, zero-byte failed and successfully purged libraries stay writable', async (t) => {
+  const parent = await temporary(t);
+  const dir = await parent.getDirectoryHandle('Qitu.library', { create: true });
+  await open(dir);
+  assert.deepEqual((await readdir(dir.path)).sort(), ['index', 'qitu.json']);
+  const row = incoming(188);
+  const area = await dir.getDirectoryHandle('originals', { create: true });
+  const shard = await area.getDirectoryHandle(row.id.slice(0, 2), { create: true });
+  await writeFile(join(shard.path, mediaName(row.asset, false)), '');
+  await writeFile(join(dir.path, 'index', 'delta-0000000001.json'), '');
+  const lib = await open(parent);
+  assert.equal(lib.hasContents, false);
+  await lib.ingest([row]);
+  await lib.trash([row.id]);
+  await lib.purge([row.id]);
+  const empty = await open(dir);
+  assert.equal(empty.hasContents, false);
+  await empty.ingest([row]);
+  assert.equal((await open(parent)).catalog.assets.size, 1);
+});
+
+test('Eagle structure without a suffix is protected, ordinary parents remain selectable', async (t) => {
+  const parent = await temporary(t);
+  const eagle = await parent.getDirectoryHandle('灵感库', { create: true });
+  await writeFile(join(eagle.path, 'metadata.json'), '{"folders":[]}');
+  const images = await eagle.getDirectoryHandle('images', { create: true });
+  await images.getDirectoryHandle('XY.info', { create: true });
+  const before = await readdir(eagle.path, { recursive: true });
+  await assert.rejects(open(eagle), /Eagle/);
+  await writeFile(join(parent.path, 'metadata.json'), '{"project":true}');
+  const ordinary = await parent.getDirectoryHandle('images', { create: true });
+  await writeFile(join(ordinary.path, 'photo.png'), 'kept');
+  await parent.getDirectoryHandle('index', { create: true });
+  await open(parent);
+  assert.deepEqual(await readdir(eagle.path, { recursive: true }), before);
+  assert.equal(await readFile(join(ordinary.path, 'photo.png'), 'utf8'), 'kept');
 });

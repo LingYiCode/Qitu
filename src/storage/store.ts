@@ -51,15 +51,73 @@ type RecordInfo = { rev: number; name: string; full: boolean };
 type RecordFile = { rev: number; change: Change };
 const marker = 'qitu.json';
 const folderName = 'Qitu.library';
+const recordName = /^(full|delta)-(\d{10})\.json$/;
 const consolidateEvery = 64;
 export const isMissing = (err: unknown) => err instanceof Error && err.name === 'NotFoundError';
 const conflict = () => new Error('素材库已在其他窗口更新，请重新打开该库');
+const missingHeader = () => new Error('素材库缺少 qitu.json，请从备份恢复配置。');
 async function optionalFile(dir: Directory, name: string) {
   try {
     return await (await dir.getFileHandle(name)).getFile();
   } catch (err) {
     if (isMissing(err)) return null;
     throw err;
+  }
+}
+async function optionalDirectory(dir: Directory, name: string) {
+  try {
+    return await dir.getDirectoryHandle(name);
+  } catch (err) {
+    if (isMissing(err) || (err instanceof Error && err.name === 'TypeMismatchError')) return;
+    throw err;
+  }
+}
+async function eagleLibrary(dir: Directory) {
+  if (!(await optionalFile(dir, 'metadata.json'))) return false;
+  if (dir.name.toLowerCase().endsWith('.library')) return true;
+  const images = await optionalDirectory(dir, 'images');
+  if (images) {
+    for await (const name of images.keys()) if (/\.info$/i.test(name)) return true;
+  }
+  return false;
+}
+// An aborted first import can leave zero-byte placeholders. Never mistake
+// nonempty media for a clean, writable library when every index is missing.
+async function hasMedia(dir: Directory) {
+  for (const area of ['originals', 'thumbnails']) {
+    const root = await optionalDirectory(dir, area);
+    if (!root) continue;
+    for await (const part of root.keys()) {
+      if (!/^[\da-f]{2}$/i.test(part)) {
+        if (
+          extensions.includes(part.split('.').at(-1)!.toLowerCase()) &&
+          (await optionalFile(root, part))?.size
+        )
+          return true;
+        continue;
+      }
+      const shard = await optionalDirectory(root, part);
+      if (!shard) continue;
+      for await (const name of shard.keys()) {
+        if ((await optionalFile(shard, name))?.size) return true;
+      }
+    }
+  }
+  return false;
+}
+async function requireEmptyMedia(dir: Directory) {
+  if (await hasMedia(dir))
+    throw new Error(
+      '素材库仍有文件，但没有可用索引。请保留原目录并从备份恢复 index。若首次导入中断，请在其他位置新建库，重新导入 originals 中的原件。',
+    );
+}
+async function checkParent(dir: Directory) {
+  if (await eagleLibrary(dir))
+    throw new Error('这是其他应用的资源库。请使用「导入 → 从 Eagle 资源库迁入」。');
+  const index = await optionalDirectory(dir, 'index');
+  if (index) {
+    for await (const name of index.keys()) if (recordName.test(name)) throw missingHeader();
+    if (await hasMedia(dir)) throw missingHeader();
   }
 }
 async function isEmpty(dir: Directory) {
@@ -111,7 +169,7 @@ async function readHeader(dir: Directory) {
 async function listRecords(dir: Directory) {
   const records: RecordInfo[] = [];
   for await (const name of dir.keys()) {
-    const match = /^(full|delta)-(\d{10})\.json$/.exec(name);
+    const match = recordName.exec(name);
     if (match) records.push({ rev: Number(match[2]), name, full: match[1] === 'full' });
   }
   records.sort((a, b) => a.rev - b.rev);
@@ -202,7 +260,7 @@ async function loadCatalog(dir: Directory) {
       revision = record.rev;
     }
   }
-  return { catalog, revision };
+  return { catalog, revision, published: records.length > 0 };
 }
 
 // Limit concurrent file handles even for a large drag-and-drop batch.
@@ -267,22 +325,19 @@ export class FolderStore implements Store {
   static async open(parent: Directory, kind: 'browser' | 'disk' = 'disk', existing = false) {
     return locked('open', async () => {
       const direct = await readHeader(parent);
-      if (
-        !direct &&
-        kind === 'disk' &&
-        parent.name.toLowerCase().endsWith('.library') &&
-        (await optionalFile(parent, 'metadata.json'))
-      ) {
-        throw new Error('这是其他应用的资源库。请使用「导入 → 从 Eagle 资源库迁入」。');
+      if (!direct) await checkParent(parent);
+      const selected = !!direct || parent.name.toLowerCase() === folderName.toLowerCase();
+      let dir = selected ? parent : await optionalDirectory(parent, folderName);
+      if (!dir) {
+        if (existing) throw new Error('找不到上次的浏览器素材库，请检查备份。');
+        dir = await parent.getDirectoryHandle(folderName, { create: true });
       }
-      const dir = direct
-        ? parent
-        : await parent.getDirectoryHandle(folderName, { create: !existing });
       let header = direct ?? (await readHeader(dir));
       if (!header) {
         if (existing) throw new Error('浏览器素材库缺少配置文件，请检查备份');
+        if (dir !== parent) await checkParent(dir);
         if (!(await isEmpty(dir)))
-          throw new Error('Qitu.library 已有其他内容，请选择一个不同的文件夹');
+          throw new Error('Qitu.library 已有其他内容且缺少 qitu.json，请检查备份或选择其他文件夹');
         header = {
           version: 1,
           id: newId(),
@@ -291,9 +346,11 @@ export class FolderStore implements Store {
         await writeFile(dir, marker, JSON.stringify(header));
         await dir.getDirectoryHandle('index', { create: true });
       }
-      const index = await dir.getDirectoryHandle('index');
+      const index = await optionalDirectory(dir, 'index');
+      if (!index) throw new Error('素材库缺少 index 文件夹，请从备份恢复索引。');
       return locked(header.id, async () => {
-        const { catalog, revision } = await loadCatalog(index);
+        const { catalog, revision, published } = await loadCatalog(index);
+        if (!published) await requireEmptyMedia(dir);
         return new FolderStore(dir, index, kind, header, catalog, revision);
       });
     });
@@ -345,8 +402,10 @@ export class FolderStore implements Store {
 
   async persist(change: Change, media: Map<string, Media>, catalog: Catalog) {
     return locked(this.id, async () => {
-      const records = await listRecords(this.index);
-      if ((records.at(-1)?.rev ?? 0) !== this.revision) throw conflict();
+      const [header, records] = await Promise.all([readHeader(this.dir), listRecords(this.index)]);
+      if (!header) throw missingHeader();
+      if (header.id !== this.id || (records.at(-1)?.rev ?? 0) !== this.revision) throw conflict();
+      if (!records.length) await requireEmptyMedia(this.dir);
       const put = change.put ?? [];
       if (media.size)
         await eachLimit(put, 4, async (asset) => {
@@ -363,7 +422,12 @@ export class FolderStore implements Store {
       }
       const name = (full ? 'full-' : 'delta-') + String(rev).padStart(10, '0') + '.json';
       // Publish metadata only after both blobs exist. Remove old files only after commit.
-      await writeFile(this.index, name, encodeRecord(rev, saved));
+      try {
+        await writeFile(this.index, name, encodeRecord(rev, saved));
+      } catch (err) {
+        if (!records.length && media.size) await requireEmptyMedia(this.dir);
+        throw err;
+      }
       this.revision = rev;
       let warnings = 0;
       if (full)
