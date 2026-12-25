@@ -1,0 +1,142 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-settle: cubic-bezier(0.24, 1.35, 0.42, 1);
+  }
+
+  /* Keep popup anchors and small hit targets fixed while pressing their icons. */
+  .btn:not([aria-expanded], .full, .scan-pick),
+  .segmented button {
+    transition:
+      scale 150ms var(--ease-settle),
+      background-color 120ms,
+      border-color 120ms,
+      color 120ms,
+      box-shadow 120ms;
+  }
+  .btn:not([aria-expanded], .full, .scan-pick):enabled:active,
+  .segmented button:enabled:active {
+    scale: 0.975;
+    transition-duration: 55ms;
+    transition-timing-function: ease-out;
+  }
+  :is(.icon-button, .rating button, .btn[aria-expanded], .menu-item):not(.asset *, .preview-stage *)
+    > svg {
+    transition:
+      scale 155ms var(--ease-settle),
+      rotate 140ms var(--ease-out);
+  }
+  :is(.icon-button, .rating button, .btn[aria-expanded], .menu-item):not(
+      .asset *,
+      .preview-stage *
+    ):enabled:active
+    > svg {
+    scale: 0.88;
+    transition-duration: 60ms;
+    transition-timing-function: ease-out;
+  }
+  button[aria-expanded='true'] > .lucide-chevron-down {
+    rotate: 180deg;
+  }
+  :is(.group-heading, .folder-toggle) .lucide-chevron-right {
+    transition: transform 135ms var(--ease-out);
+  }
+
+  :is(.search, .field, .tag-box, .jump-input) {
+    transition:
+      border-color 110ms,
+      box-shadow 140ms var(--ease-out);
+  }
+  :is(button, a):focus-visible:not(.asset *, .preview-stage *) {
+    animation: qitu-focus 145ms var(--ease-out);
+  }
+
+  /* Position menus at full size before scaling about the point of invocation. */
+  .floating[data-positioned='true'] {
+    animation: qitu-menu 135ms var(--ease-out);
+  }
+  .dialog[open] {
+    animation: qitu-dialog 160ms var(--ease-out);
+  }
+  /* A persistent, inert shade can fade on dismissal without holding the
+     dialog open or delaying restored keyboard focus. Nested dialogs keep
+     their native backdrop above the containing top layer. */
+  .workspace::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    pointer-events: none;
+    background: #1518275c;
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 110ms ease-out,
+      visibility 110ms;
+  }
+  .workspace:not(:has(> dialog[open]:not(.dialog))):has(> .dialog[open])::after {
+    visibility: visible;
+    opacity: 1;
+  }
+  .workspace:not(:has(> dialog[open]:not(.dialog))) > .dialog::backdrop {
+    background: transparent;
+    backdrop-filter: none;
+  }
+  .sidebar,
+  .inspector {
+    --panel-offset: 9px;
+    animation: qitu-panel 165ms var(--ease-out);
+  }
+  .sidebar {
+    --panel-offset: -9px;
+  }
+  .toast,
+  .progress-card {
+    animation: qitu-notice 165ms var(--ease-out);
+  }
+  .scan-pick.picked .lucide-check path,
+  .scan-success .lucide-circle-check path {
+    animation: qitu-check 175ms ease-out;
+  }
+}
+@keyframes qitu-focus {
+  from {
+    outline-offset: 4px;
+  }
+}
+@keyframes qitu-menu {
+  from {
+    opacity: 0;
+    scale: 0.975;
+  }
+}
+@keyframes qitu-dialog {
+  from {
+    opacity: 0;
+    scale: 0.98;
+    translate: 0 5px;
+  }
+}
+@keyframes qitu-panel {
+  from {
+    translate: var(--panel-offset) 0;
+    opacity: 0.55;
+  }
+}
+@keyframes qitu-notice {
+  from {
+    translate: 0 8px;
+    opacity: 0;
+  }
+}
+@keyframes qitu-check {
+  from {
+    stroke-dasharray: 26;
+    stroke-dashoffset: 26;
+  }
+  to {
+    stroke-dasharray: 26;
+    stroke-dashoffset: 0;
+  }
+}

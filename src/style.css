@@ -3,6 +3,7 @@
 @import './ui/gallery.css';
 @import './ui/panels.css';
 @import './ui/scan.css';
+@import './ui/motion.css';
 
 :root {
   color-scheme: light;
@@ -380,7 +381,8 @@ hr {
   *,
   *::before,
   *::after {
-    animation-duration: 0.001ms !important;
-    transition-duration: 0.001ms !important;
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
   }
 }

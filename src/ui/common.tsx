@@ -90,9 +90,18 @@ export function Floating({
     let top = point?.y ?? anchor!.bottom + 6;
     if (top + h > innerHeight - 10 && anchor && anchor.top > h + 12) top = anchor.top - h - 6;
     const left = point?.x ?? (anchor!.left > innerWidth / 2 ? anchor!.right - w : anchor!.left);
+    const x = Math.max(8, Math.min(innerWidth - w - 8, left));
+    const y = Math.max(8, Math.min(innerHeight - h - 8, top));
+    const originX = point?.x ?? anchor!.left + anchor!.width / 2;
+    const originY = point?.y ?? anchor!.top + anchor!.height / 2;
     setCoords({
-      top: Math.max(8, Math.min(innerHeight - h - 8, top)),
-      left: Math.max(8, Math.min(innerWidth - w - 8, left)),
+      top: y,
+      left: x,
+      transformOrigin:
+        Math.max(0, Math.min(w, originX - x)) +
+        'px ' +
+        Math.max(0, Math.min(h, originY - y)) +
+        'px',
     });
   }, [anchor, point]);
   useEffect(() => {
@@ -119,6 +128,7 @@ export function Floating({
     <div
       ref={box}
       className={'floating ' + className}
+      data-positioned={coords.top !== undefined}
       style={{ width, ...coords }}
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
