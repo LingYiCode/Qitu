@@ -237,6 +237,59 @@ try {
   await verifySelected('目录1304');
   await row(1304).locator('.nav-link').click();
   await nav.waitFor({ state: 'detached' });
+
+  const bar = page.locator('.selection-bar');
+  async function checkActions(expected, sixDigits = false) {
+    assert.equal(await bar.locator('button').count(), expected);
+    for (const width of [460, 361, 360, 320]) {
+      await page.setViewportSize({ width, height: 650 });
+      assert(
+        await bar.evaluate((node, sixDigits) => {
+          // Exercise the six-digit counter width without seeding 100k assets in CI.
+          const counter = node.querySelector('b').lastChild;
+          const original = counter.nodeValue;
+          if (sixDigits) counter.nodeValue = '100000';
+          const box = node.getBoundingClientRect();
+          const visible = [...node.querySelectorAll('button')].every((button) => {
+            const r = button.getBoundingClientRect();
+            return (
+              r.width >= 28 &&
+              r.left >= box.left &&
+              r.right <= box.right &&
+              button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+            );
+          });
+          if (sixDigits) counter.nodeValue = original;
+          return visible && box.left >= 0 && box.right <= innerWidth;
+        }, sixDigits),
+        'selection controls clipped at ' + width + 'px',
+      );
+    }
+  }
+  await jump('全部素材');
+  await page.locator('.item-count').getByText('100', { exact: true }).waitFor();
+  await page.locator('.asset').first().click();
+  await page.keyboard.press('Control+a');
+  await bar.getByText('已选 100', { exact: true }).waitFor();
+  await checkActions(6, true);
+  await button('取消选择', bar).click();
+  await page.locator('.asset').first().click();
+  await page.keyboard.press('Shift+ArrowRight');
+  await button('双图对比 (C)', bar).waitFor();
+  await checkActions(7);
+  await button('批量移入回收站', bar).focus();
+  await page.keyboard.press('Tab');
+  assert(await button('取消选择', bar).evaluate((el) => el.matches(':focus-visible')));
+  await button('批量移入回收站', bar).click();
+  await bar.waitFor({ state: 'detached' });
+  await jump('回收站');
+  await page.locator('.item-count').getByText('2', { exact: true }).waitFor();
+  await page.locator('.asset').first().click();
+  await page.keyboard.press('Control+a');
+  await button('批量恢复', bar).waitFor();
+  await checkActions(4);
+  await button('批量恢复', bar).click();
+  await bar.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
   console.log('Offline folder windowing, jumps, drag, paged choices and compact screens passed.');
 } finally {

@@ -529,6 +529,21 @@
   white-space: nowrap;
   margin-right: 3px;
 }
+@container (max-width: 360px) {
+  .selection-bar {
+    gap: 3px;
+    padding-inline: 10px 6px;
+  }
+  .selection-bar b {
+    font-size: 12px;
+    padding-right: 8px;
+    margin-right: 0;
+  }
+  .selection-bar .icon-button {
+    flex-shrink: 1;
+    min-width: 28px;
+  }
+}
 .workspace .selection-bar .icon-button,
 .workspace .toast .icon-button,
 .preview .icon-button {
