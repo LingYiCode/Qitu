@@ -39,6 +39,7 @@ export class Library {
   private pending = Promise.resolve();
   private revision = 0;
   private listeners = new Set<() => void>();
+  private saveListeners = new Set<(saving: boolean) => void>();
   saving = 0;
   warnings = 0;
   constructor(store: Store, prepared?: { counts: Counts; index: SearchIndex }) {
@@ -80,6 +81,11 @@ export class Library {
       this.listeners.delete(fn);
     };
   };
+  watchSaving(fn: (saving: boolean) => void) {
+    this.saveListeners.add(fn);
+    fn(this.saving > 0);
+    return () => this.saveListeners.delete(fn);
+  }
   snapshot = () => this.revision;
   get undoLabel() {
     return this.history.at(-1)?.label;
@@ -100,7 +106,7 @@ export class Library {
 
   // Compute edits inside the queue so a slow write cannot overwrite a more recent edit.
   private run(makeTask: (catalog: Catalog) => Task | undefined) {
-    this.saving++;
+    if (++this.saving === 1) this.saveListeners.forEach((fn) => fn(true));
     const job = this.pending
       .then(async () => {
         const catalog = this.catalog;
@@ -128,7 +134,7 @@ export class Library {
         this.listeners.forEach((fn) => fn());
       })
       .finally(() => {
-        this.saving--;
+        if (--this.saving === 0) this.saveListeners.forEach((fn) => fn(false));
       });
     this.pending = job.catch(() => {});
     return job;

@@ -15,6 +15,7 @@ import {
   ChevronRight,
   FolderOpen,
   ImagePlus,
+  LoaderCircle,
   Minus,
   Plus,
   Undo2,
@@ -95,6 +96,50 @@ function usePreference<T>(
   }, [name, value]);
   return [value, setValue] as const;
 }
+function StorageStatus({ lib, open }: { lib: Library; open: () => void }) {
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    let timer: number;
+    const stop = lib.watchSaving((pending) => {
+      if (pending) timer = window.setTimeout(() => setSaving(true), 180);
+      else {
+        clearTimeout(timer);
+        setSaving(false);
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
+  }, [lib]);
+  const status = saving ? '正在保存…' : '';
+  return (
+    <>
+      <button
+        className={'storage-status' + (saving ? ' saving' : '')}
+        onClick={open}
+        title="管理素材库"
+      >
+        {saving ? (
+          <>
+            <LoaderCircle size={14} className="spinning" />
+            {status}
+          </>
+        ) : (
+          <>
+            {lib.store.kind === 'disk' ? <FolderOpen size={14} /> : <CheckCircle2 size={14} />}
+            <span>{lib.store.name}</span>
+            <span> · {formatBytes(lib.summary.size)}</span>
+          </>
+        )}
+      </button>
+      <span className="sr-only" role="status">
+        {status}
+      </span>
+    </>
+  );
+}
+
 export function Workspace({
   lib,
   storage: changeStorage,
@@ -187,7 +232,7 @@ export function Workspace({
         if (message) toast(message, undo);
       })
       .catch((err) => {
-        if (!(err instanceof Error && err.name === 'AbortError')) toast(messageOf(err));
+        toast('操作失败，' + (messageOf(err) || '请检查素材库权限和剩余空间'));
       });
   }
   function undo() {
@@ -561,6 +606,10 @@ export function Workspace({
         return;
       }
       if (isEditable(e.target)) return;
+      if (e.repeat && !mod && !e.altKey && /^(f|[0-5]|delete)$/.test(key)) {
+        e.preventDefault();
+        return;
+      }
       if (mod) {
         if (key === 'a') select(idList(items));
         else if (key === 'z' && !e.shiftKey) undo();
@@ -789,15 +838,7 @@ export function Workspace({
             {right && <Inspector />}
           </div>
           <footer>
-            <button
-              className="storage-status"
-              onClick={() => show({ type: 'library' })}
-              title="管理素材库"
-            >
-              {lib.store.kind === 'disk' ? <FolderOpen size={14} /> : <CheckCircle2 size={14} />}
-              <span>{lib.store.name}</span>
-              <span> · {formatBytes(summary.size)}</span>
-            </button>
+            <StorageStatus lib={lib} open={() => show({ type: 'library' })} />
             {canUndo && (
               <IconButton
                 icon={Undo2}

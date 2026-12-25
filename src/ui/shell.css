@@ -480,6 +480,14 @@ nav > .nav-link {
 .storage-status svg {
   color: #36ac81;
 }
+.storage-status.saving {
+  flex: none;
+  max-width: none;
+  color: var(--primary-text);
+}
+.storage-status.saving svg {
+  color: currentColor;
+}
 .storage-status span:last-child {
   flex: none;
 }

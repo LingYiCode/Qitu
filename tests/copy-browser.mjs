@@ -195,6 +195,93 @@ export async function copyBrowser(context, local, original) {
   await select('新建或打开本地库');
   await manager.filter({ hasText: '本地文件夹' }).waitFor();
   assert.equal(await asset.count(), 2);
+  await savingFeedback(page);
   await page.close();
   console.log('临时库切换、取消、复制失败与恢复、快捷键、粘贴、拖放、焦点和重新授权通过');
+}
+
+async function savingFeedback(page) {
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(() => {
+    window.writes = 0;
+    window.timeline = [];
+    const create = FileSystemFileHandle.prototype.createWritable;
+    FileSystemFileHandle.prototype.createWritable = async function (...args) {
+      if (/^(delta|full)-/.test(this.name)) {
+        window.writes++;
+        await new Promise((resolve, reject) => {
+          window.nextWrite = (success) => {
+            delete window.nextWrite;
+            if (success) resolve();
+            else reject(new Error('模拟磁盘空间不足'));
+          };
+        });
+      }
+      return create.apply(this, args);
+    };
+    const button = document.querySelector('.storage-status');
+    new MutationObserver(() =>
+      window.timeline.push([
+        button.classList.contains('saving'),
+        performance.now() - window.started,
+      ]),
+    ).observe(button, { attributeFilter: ['class'] });
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key === 'f' && !e.repeat) window.started = performance.now();
+      },
+      true,
+    );
+  });
+  const saving = page.locator('.storage-status.saving');
+  const release = async (success = true) => {
+    await page.waitForFunction(() => Boolean(window.nextWrite));
+    await page.evaluate((value) => window.nextWrite(value), success);
+  };
+  await page.keyboard.press('Control+a');
+  await page.keyboard.down('f');
+  await page.keyboard.down('f');
+  await page.keyboard.up('f');
+  await saving.waitFor();
+  assert.equal(await saving.innerText(), '正在保存…');
+  assert.equal(
+    await saving.locator('svg').evaluate((el) => getComputedStyle(el).animationName),
+    'none',
+  );
+  assert(
+    await saving.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && el.scrollWidth <= el.clientWidth;
+    }),
+  );
+  await page.keyboard.press('4');
+  await page.keyboard.press('Control+z');
+  await release();
+  await release();
+  await release();
+  await saving.waitFor({ state: 'detached' });
+  const { writes, timeline } = await page.evaluate(() => ({
+    writes: window.writes,
+    timeline: window.timeline,
+  }));
+  assert.equal(writes, 3);
+  assert.deepEqual(
+    timeline.map(([on]) => on),
+    [true, false],
+  );
+  assert(timeline[0][1] >= 165);
+  assert.equal(await page.locator('.asset[aria-selected=true] .asset-like.on').count(), 2);
+  assert.equal(await page.locator('.asset .score').count(), 0);
+  await page.keyboard.press('f');
+  await saving.waitFor();
+  await release(false);
+  await saving.waitFor({ state: 'detached' });
+  await page.locator('.toast').filter({ hasText: '模拟磁盘空间不足' }).waitFor();
+  assert.equal(await page.locator('.asset-like.on').count(), 2);
+  await page.keyboard.press('Control+z');
+  await release();
+  await page.locator('.asset-like.on').first().waitFor({ state: 'detached' });
+  console.log('延时保存提示、长按去重、连续评分、排队撤销、异常恢复、窄屏和减弱动态通过');
 }
