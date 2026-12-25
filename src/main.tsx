@@ -33,7 +33,7 @@ function App() {
         try {
           const stored = await resume(last, false);
           if (stored) {
-            load(new Library(stored));
+            load(await Library.open(stored));
             return;
           }
           setRecent(last);
@@ -42,7 +42,7 @@ function App() {
         }
       }
       try {
-        load(new Library(await browserStore()));
+        load(await Library.open(await browserStore()));
         if (skip) setError(skip);
       } catch (err) {
         load(new Library(new MemoryStore()));
@@ -105,11 +105,11 @@ function App() {
         previous.current?.store.close?.();
         previous.current = null;
         setRecent(undefined);
-        load(new Library(store));
+        load(await Library.open(store));
         return;
       }
       const store = action === 'browser' ? await browserStore() : await pickStore();
-      const next = new Library(store);
+      const next = await Library.open(store);
       if (action === 'copy') {
         setLoading('正在复制素材库…');
         await lib.copyTo(next, (n) =>

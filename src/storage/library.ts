@@ -19,6 +19,7 @@ import {
 import type { RenamePlan } from '../core/rename.ts';
 import { renameFilterTag } from '../core/rules.ts';
 import { Counts, SearchIndex } from '../core/search.ts';
+import { yieldToBrowser } from './schedule.ts';
 import type { Media, Store } from './store.ts';
 
 export type Incoming = ImportTarget & { id: string; asset?: Asset; media?: Media };
@@ -40,11 +41,38 @@ export class Library {
   private listeners = new Set<() => void>();
   saving = 0;
   warnings = 0;
-  constructor(store: Store) {
+  constructor(store: Store, prepared?: { counts: Counts; index: SearchIndex }) {
     this.store = store;
     this.catalog = store.initial;
-    this.counts = new Counts(this.catalog);
-    this.index = new SearchIndex(this.catalog.assets.values());
+    this.counts = prepared?.counts ?? new Counts(this.catalog);
+    this.index = prepared?.index ?? new SearchIndex(this.catalog.assets.values());
+  }
+  // Publish only a complete library. Build the same search rows and counts in
+  // short slices while the opening screen is still interactive.
+  static async open(store: Store) {
+    const { assets } = store.initial;
+    if (assets.size < 8192) return new Library(store);
+    const empty = { ...store.initial, assets: new Map<string, Asset>() };
+    const now = Date.now();
+    const counts = new Counts(empty, now);
+    const index = new SearchIndex([]);
+    let batch: Asset[] = [];
+    let start = performance.now();
+    for (const item of assets.values()) {
+      batch.push(item);
+      if (batch.length === 2048) {
+        counts.update(empty, { put: batch }, now);
+        index.update(batch);
+        batch = [];
+        if (performance.now() - start >= 6) {
+          await yieldToBrowser();
+          start = performance.now();
+        }
+      }
+    }
+    counts.update(empty, { put: batch }, now);
+    index.update(batch);
+    return new Library(store, { counts, index });
   }
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);

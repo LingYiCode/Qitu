@@ -8,6 +8,7 @@ import {
   type Catalog,
   type Change,
 } from '../core/model.ts';
+import { AssetPages, completed, read, type Header, type Manifest } from './pages.ts';
 import type { Media, Store } from './store.ts';
 
 const database = 'qitu-browser-library';
@@ -19,7 +20,6 @@ const tables = [metadata, assets, originals, thumbnails];
 const missing = () => new Error('找不到上次的浏览器素材库，请检查浏览器配置或恢复备份');
 const invalid = () => new Error('浏览器素材库的索引不完整，请检查备份');
 
-type Header = { id: string; revision: number; count: number };
 function validHeader(h: Header) {
   return (
     !!h &&
@@ -69,13 +69,6 @@ function connect(existing: boolean): Promise<IDBDatabase> {
   });
 }
 
-function completed(tx: IDBTransaction) {
-  return new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onabort = () => reject(tx.error ?? new Error('浏览器素材库事务已取消'));
-  });
-}
-
 // Chromium can deny OPFS to file:// documents even when IndexedDB accepts
 // persistent blobs. Keep those blobs in separate stores for on-demand reads.
 export class IndexedStore implements Store {
@@ -84,10 +77,12 @@ export class IndexedStore implements Store {
   readonly initial = newCatalog();
   private db: IDBDatabase;
   private header: Header;
+  private pages: AssetPages;
 
   private constructor(db: IDBDatabase, header: Header) {
     this.db = db;
     this.header = header;
+    this.pages = new AssetPages(db, this.initial);
   }
 
   static async exists() {
@@ -102,23 +97,9 @@ export class IndexedStore implements Store {
     const db = await connect(existing);
     try {
       const tx = db.transaction([metadata, assets], 'readonly');
-      const meta = tx.objectStore(metadata);
-      const header = meta.get('header'),
-        folders = meta.get('folders'),
-        smart = meta.get('smart');
-      const records = tx.objectStore(assets).getAll();
-      await completed(tx);
-      if (
-        !validHeader(header.result) ||
-        records.result.length !== header.result.count ||
-        !Array.isArray(folders.result) ||
-        !Array.isArray(smart.result)
-      )
-        throw invalid();
-      const snapshot = { put: records.result, folders: folders.result, smart: smart.result };
-      validateChange(snapshot);
-      const store = new IndexedStore(db, header.result);
-      applyChange(store.initial, snapshot);
+      const [store] = await Promise.all([IndexedStore.snapshot(db, tx), completed(tx)]);
+      db.onversionchange = () => store.close();
+      store.pages.refresh(store.header);
       return store;
     } catch (err) {
       db.close();
@@ -126,7 +107,30 @@ export class IndexedStore implements Store {
     }
   }
 
+  private static async snapshot(db: IDBDatabase, tx: IDBTransaction) {
+    const meta = tx.objectStore(metadata);
+    const [header, folders, smart, count] = await Promise.all([
+      read(meta.get('header')),
+      read(meta.get('folders')),
+      read(meta.get('smart')),
+      read(tx.objectStore(assets).count()),
+    ]);
+    if (
+      !validHeader(header) ||
+      header.count !== count ||
+      !Array.isArray(folders) ||
+      !Array.isArray(smart)
+    )
+      throw invalid();
+    validateChange({ folders, smart });
+    const store = new IndexedStore(db, header);
+    applyChange(store.initial, { folders, smart });
+    await store.pages.load(tx, header);
+    return store;
+  }
+
   close() {
+    this.pages.stop();
     this.db.close();
   }
 
@@ -140,6 +144,27 @@ export class IndexedStore implements Store {
   }
 
   async persist(change: Change, media: Map<string, Media>, catalog: Catalog) {
+    this.pages.stop();
+    try {
+      await this.write(change, media, catalog);
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'QuotaExceededError')) throw err;
+      // Give the user write priority over any previously stored cache.
+      const tx = this.db.transaction(metadata, 'readwrite');
+      this.pages.clear(tx.objectStore(metadata));
+      await completed(tx);
+      try {
+        await this.write(change, media, catalog);
+      } catch (retry) {
+        if (retry instanceof DOMException && retry.name === 'QuotaExceededError')
+          throw new Error('浏览器存储空间不足，请复制素材库到本地文件夹');
+        throw retry;
+      }
+    }
+    return 0;
+  }
+
+  private async write(change: Change, media: Map<string, Media>, catalog: Catalog) {
     const remove = change.remove ?? [];
     // Check the revision and enqueue all writes while the same read-write
     // transaction is active. No partial media or metadata survives an abort.
@@ -153,6 +178,7 @@ export class IndexedStore implements Store {
     const current = settings.get('header');
     const next = { ...this.header, revision: this.header.revision + 1 };
     let failure: unknown;
+    let manifest: Manifest | undefined;
     current.onsuccess = () => {
       try {
         const header: Header = current.result;
@@ -181,6 +207,8 @@ export class IndexedStore implements Store {
           tx.objectStore(originals).delete(id);
           tx.objectStore(thumbnails).delete(id);
         }
+        if (remove.length) this.pages.clear(settings);
+        else manifest = this.pages.edits(settings, next, change);
         if (change.folders) settings.put(change.folders, 'folders');
         if (change.smart) settings.put(change.smart, 'smart');
         settings.put(next, 'header');
@@ -192,12 +220,9 @@ export class IndexedStore implements Store {
     try {
       await completed(tx);
     } catch (err) {
-      if (failure) throw failure;
-      if (err instanceof DOMException && err.name === 'QuotaExceededError')
-        throw new Error('浏览器存储空间不足，请复制素材库到本地文件夹');
-      throw err;
+      throw failure ?? err;
     }
     this.header = next;
-    return 0;
+    this.pages.refresh(next, 1200, manifest);
   }
 }

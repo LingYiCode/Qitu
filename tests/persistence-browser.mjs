@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import { chromiumOptions } from './chromium.mjs';
+import { pagesBrowser } from './pages-browser.mjs';
 import { localServer } from '../scripts/serve.mjs';
 
 // Use a fresh profile. All mutations (including deliberate corruption) are
@@ -215,6 +216,7 @@ async function transactionChecks(context) {
     folder: '样本',
     smart: '测试',
   });
+  await pagesBrowser(page);
   await page.close();
   console.log('IndexedDB 整批回滚、复制到目录库、彻底删除与重开通过');
 }
