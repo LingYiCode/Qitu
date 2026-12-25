@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { descendantIds, folderPath, formatBytes } from '../core/model.ts';
 import { visualModule } from '../core/visual.ts';
+import { Rename } from './Rename.tsx';
 import { Jump } from './Jump.tsx';
 import { MarkEditor } from './Marks.tsx';
 import { Rules } from './Rules.tsx';
@@ -250,6 +251,8 @@ export function Dialogs({ request }: { request: ModalRequest }) {
     case 'confirm':
     case 'folder':
       return <EditorDialog request={request} close={close} />;
+    case 'rename':
+      return <Rename items={request.items} close={close} />;
     case 'jump':
       return <Jump assign={request.assign} close={close} />;
     case 'mark':

@@ -278,18 +278,16 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     );
   }
   function rename(list: Asset[]) {
-    const many = list.length > 1;
+    if (list.length > 1) {
+      show({ type: 'rename', items: list });
+      return;
+    }
     show({
       type: 'text',
-      title: many ? '批量重命名' : '重命名',
-      value: many ? '' : list[0].name,
-      placeholder: many ? '输入名称前缀' : '素材名称',
-      hint: many ? '按选中顺序添加序号，例如「旅行-001」。磁盘上的源文件名保持不变。' : '',
-      submit: (name) =>
-        lib.edit(idList(list), '重命名', (a, i) => ({
-          name: many ? name + '-' + String(i + 1).padStart(3, '0') : name,
-          id: a.id,
-        })),
+      title: '重命名',
+      value: list[0].name,
+      placeholder: '素材名称',
+      submit: (name) => lib.edit(idList(list), '重命名', () => ({ name })),
     });
   }
   function tag(list: Asset[]) {

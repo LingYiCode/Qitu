@@ -15,6 +15,7 @@ import {
   type Filters,
   type Folder,
 } from '../core/model.ts';
+import type { RenamePlan } from '../core/rename.ts';
 import { renameFilterTag } from '../core/rules.ts';
 import { Counts, SearchIndex } from '../core/search.ts';
 import type { Media, Store } from './store.ts';
@@ -123,6 +124,19 @@ export class Library {
         put.push({ ...item, ...updates, id: item.id, ext: item.ext, modified: Date.now() });
       }
       return { change: { put }, label };
+    });
+  }
+  renameMany(changes: RenamePlan['changes']) {
+    return this.run((catalog) => {
+      const put: Asset[] = [];
+      const modified = Date.now();
+      for (const [id, { before, after }] of changes) {
+        const a = catalog.assets.get(id);
+        if (!a || a.removed || a.name !== before) throw new Error('素材已变动，请重新选择后预览');
+        if (!after.trim() || after.length > 240) throw new Error('名称须为 1 至 240 个字符');
+        put.push({ ...a, name: after, modified });
+      }
+      return { change: { put }, label: '批量重命名' };
     });
   }
   saveMark(id: string, mark: Mark) {
