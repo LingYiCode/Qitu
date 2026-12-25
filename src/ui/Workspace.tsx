@@ -60,9 +60,9 @@ import { Dialogs } from './Dialogs.tsx';
 
 type Props = {
   lib: Library;
-  storage: (action: StorageAction) => void;
+  switching: boolean;
+  storage: (action: StorageAction | 'resume') => void;
   recent?: string;
-  resume: () => void;
   dismissRecent: () => void;
 };
 type Place = { filters: Filters; smart: string };
@@ -95,7 +95,13 @@ function usePreference<T>(
   }, [name, value]);
   return [value, setValue] as const;
 }
-export function Workspace({ lib, storage: changeStorage, recent, resume, dismissRecent }: Props) {
+export function Workspace({
+  lib,
+  storage: changeStorage,
+  recent,
+  switching,
+  dismissRecent,
+}: Props) {
   const revision = useSyncExternalStore(lib.subscribe, lib.snapshot, lib.snapshot);
   const summary = lib.summary;
   const [history, setHistory] = useState<{ places: Place[]; at: number }>({
@@ -160,6 +166,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   const [dragging, setDragging] = useState<Destination>();
   const drags = useRef(0);
   const job = useRef<AbortController | null>(null);
+  const lastFocus = useRef<HTMLElement | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const filesRef = useRef<HTMLInputElement>(null);
   const dirRef = useRef<HTMLInputElement>(null);
@@ -224,13 +231,18 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
       at: Math.min(current.places.length - 1, Math.max(0, current.at + step)),
     }));
   }
-  function storage(action: StorageAction) {
-    if (busy) {
+  function storage(action: StorageAction | 'resume') {
+    if (busy || job.current) {
       toast('请等文件处理完成后再切换素材库');
       return;
     }
     changeStorage(action);
   }
+  useLayoutEffect(() => {
+    // The original workspace survives canceled pickers and failed copies.
+    if (!switching && document.activeElement === document.body)
+      lastFocus.current?.focus({ preventScroll: true });
+  }, [switching]);
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   }, [dark]);
@@ -662,6 +674,11 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     <Context.Provider value={context}>
       <div
         className={'workspace' + (sidebar ? ' with-sidebar' : '')}
+        inert={switching}
+        aria-busy={switching}
+        onFocusCapture={(e) => {
+          if (!e.target.closest('dialog, .floating')) lastFocus.current = e.target;
+        }}
         onDragEnter={(e) => {
           if (e.dataTransfer.types.includes('Files')) {
             e.preventDefault();
@@ -738,7 +755,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
           ) : recent ? (
             <div className="banner">
               <span>上次打开的素材库需要重新授权</span>
-              <button onClick={resume} disabled={busy}>
+              <button onClick={() => storage('resume')} disabled={busy}>
                 继续打开「{recent}」 <ChevronRight size={14} />
               </button>
               <IconButton icon={X} title="忘记此库" onClick={dismissRecent} />

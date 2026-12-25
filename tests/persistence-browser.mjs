@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import { chromiumOptions } from './chromium.mjs';
+import { copyBrowser } from './copy-browser.mjs';
 import { pagesBrowser } from './pages-browser.mjs';
 import { localServer } from '../scripts/serve.mjs';
 
@@ -280,6 +281,7 @@ try {
   await transactionChecks(context);
   for (const [i, page] of pages.entries()) await damaged(page, choices[i]);
   await unavailable(context);
+  await copyBrowser(context, local, original);
   assert.deepEqual(errors, []);
   console.log('损坏库保护和浏览器存储不可用提示通过');
 } finally {
