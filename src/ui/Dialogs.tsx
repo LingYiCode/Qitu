@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { descendantIds, folderPath, formatBytes } from '../core/model.ts';
 import { visualModule } from '../core/visual.ts';
+import { Jump } from './Jump.tsx';
 import { MarkEditor } from './Marks.tsx';
 import { Rules } from './Rules.tsx';
 import { Logo, Modal } from './common.tsx';
@@ -22,6 +23,7 @@ import { messageOf, useDesk, type ModalRequest, type StorageAction } from './des
 const keys = [
   ['搜索', 'Ctrl / ⌘ + K  或  /'],
   ['搜索后预览 / 选中第一项', 'Enter  /  ↓'],
+  ['快速切换 / 快速归类', 'J 或 Ctrl + J / Shift + J'],
   ['导入文件', 'Ctrl / ⌘ + O'],
   ['粘贴图片', 'Ctrl / ⌘ + V'],
   ['多选 / 连选', 'Ctrl / ⌘  或  Shift + 点击'],
@@ -248,6 +250,8 @@ export function Dialogs({ request }: { request: ModalRequest }) {
     case 'confirm':
     case 'folder':
       return <EditorDialog request={request} close={close} />;
+    case 'jump':
+      return <Jump assign={request.assign} close={close} />;
     case 'mark':
       return <MarkEditor request={request} close={close} />;
     case 'rules':

@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns3,
+  FolderSearch,
   FolderOpen,
   FolderInput,
   Grid2X2,
@@ -419,6 +420,17 @@ export function Toolbar({
         >
           {(close) => (
             <>
+              <MenuItem
+                icon={FolderSearch}
+                shortcut="J"
+                onClick={() => {
+                  close();
+                  show({ type: 'jump' });
+                }}
+              >
+                快速切换分类
+              </MenuItem>
+              <hr />
               <h4>搜索范围</h4>
               {Object.entries(fieldLabels).map(([id, label]) => (
                 <MenuItem
@@ -498,6 +510,12 @@ export function Toolbar({
           <kbd>Ctrl K</kbd>
         )}
       </div>
+      <IconButton
+        title="快速切换 (J)"
+        className="jump-button"
+        icon={FolderSearch}
+        onClick={() => show({ type: 'jump' })}
+      />
       <div className="toolbar-space" />
       <div className="import-button">
         <button

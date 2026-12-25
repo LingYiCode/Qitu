@@ -96,6 +96,7 @@ export function ItemMenu({ items, close }: { items: Asset[]; close: () => void }
     trash,
     purge,
     tag,
+    show,
     rename,
     navigate,
     run,
@@ -140,6 +141,13 @@ export function ItemMenu({ items, close }: { items: Asset[]; close: () => void }
           </MenuItem>
           <MenuItem icon={Tag} shortcut="T" onClick={() => go(() => tag(items))}>
             添加标签
+          </MenuItem>
+          <MenuItem
+            icon={FolderPlus}
+            shortcut="Shift J"
+            onClick={() => go(() => show({ type: 'jump', assign: idList(items) }))}
+          >
+            快速归类
           </MenuItem>
           <MenuItem icon={FolderPlus} onClick={() => setSub(true)}>
             加入文件夹 <ChevronRight size={13} />

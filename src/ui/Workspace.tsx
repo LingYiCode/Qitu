@@ -537,6 +537,11 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
         return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+      if (mod && key === 'j') {
+        e.preventDefault();
+        show({ type: 'jump' });
+        return;
+      }
       if (mod && key === 'k') {
         e.preventDefault();
         searchRef.current?.focus();
@@ -559,6 +564,12 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
       } else if (key === '/') searchRef.current?.focus();
       else if (key === 'tab' && !e.shiftKey && e.target === document.body && focus && !narrow)
         setFocusMode((on) => !on);
+      else if (key === 'j')
+        show({
+          type: 'jump',
+          assign:
+            e.shiftKey && selected.length && !selected[0].removed ? idList(selected) : undefined,
+        });
       else if (key === '?') show({ type: 'keys' });
       else if (key === 'i') inspect(!right);
       else if (key === 'escape') {
