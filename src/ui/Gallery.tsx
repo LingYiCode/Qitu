@@ -23,7 +23,7 @@ import {
 import { covers } from '../art.ts';
 import { emptyFilters, formatBytes, formatDuration, isVideo, type Asset } from '../core/model.ts';
 import { useMarquee } from './useMarquee.ts';
-import { layout, anchoredTop, type View } from '../core/layout.ts';
+import { layout, anchoredTop, verticalNeighbor, type View } from '../core/layout.ts';
 import { Floating, Rating } from './common.tsx';
 import { dragType, formatDate, useDesk } from './desk.ts';
 import { ItemMenu, SelectionBar } from './Inspector.tsx';
@@ -92,15 +92,19 @@ function Empty() {
   );
 }
 
-export type GalleryControl = { columns: number; scrollTo: (index: number) => void };
+export type GalleryControl = {
+  vertical: (index: number, direction: -1 | 1) => number;
+  scrollTo: (index: number) => void;
+};
 type Props = {
   ref: Ref<GalleryControl>;
   view: View;
   size: number;
+  setSize: (size: number) => void;
   labels: boolean;
   reset: unknown;
 };
-export function Gallery({ ref, view, size, labels, reset }: Props) {
+export function Gallery({ ref, view, size, setSize, labels, reset }: Props) {
   const { lib, items, selected, focus, ids, select, preview, favorite } = useDesk();
   const viewport = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
@@ -108,9 +112,10 @@ export function Gallery({ ref, view, size, labels, reset }: Props) {
   const [top, setTop] = useState(0);
   const raf = useRef(0);
   const anchor = useRef('');
+  const pointer = useRef<{ index: number; y: number; fraction: number } | undefined>(undefined);
   const [menu, setMenu] = useState<{ x: number; y: number; items: Asset[] }>();
   const grid = useMemo(
-    () => layout(items, area.width, size, view, labels),
+    () => layout(area.width ? items : [], area.width, size, view, labels),
     [items, area.width, size, view, labels],
   );
   const { rect, handlers } = useMarquee(grid, surface);
@@ -118,17 +123,47 @@ export function Gallery({ ref, view, size, labels, reset }: Props) {
   useLayoutEffect(() => {
     const before = lastGrid.current;
     lastGrid.current = { grid, items };
-    if (!viewport.current || before.items !== items || before.grid === grid || top === 0) return;
+    const zoom = pointer.current;
+    pointer.current = undefined;
+    if (!viewport.current || before.items !== items || before.grid === grid || (!top && !zoom))
+      return;
     const next = anchoredTop(
       before.grid,
       grid,
       top,
       area.height,
       focus ? items.indexOf(focus) : -1,
+      zoom,
     );
     viewport.current.scrollTop = next;
     setTop(viewport.current.scrollTop);
   }, [grid, items]);
+  useEffect(() => {
+    const box = viewport.current!;
+    if (view === 'list') return;
+    let pending = size;
+    function zoom(event: WheelEvent) {
+      if (!event.altKey || !event.deltaY) return;
+      event.preventDefault();
+      const next = Math.max(110, Math.min(360, pending - Math.sign(event.deltaY) * 15));
+      if (next === pending) return;
+      const card = event.target instanceof Element ? event.target.closest('.asset') : null;
+      const index = Number(card?.getAttribute('aria-posinset')) - 1;
+      pointer.current = undefined;
+      if (card && index >= 0 && index < items.length) {
+        const rect = card.getBoundingClientRect();
+        pointer.current = {
+          index,
+          y: event.clientY - box.getBoundingClientRect().top - 2,
+          fraction: (event.clientY - rect.top) / Math.max(1, rect.height),
+        };
+      }
+      pending = next;
+      setSize(next);
+    }
+    box.addEventListener('wheel', zoom, { passive: false });
+    return () => box.removeEventListener('wheel', zoom);
+  }, [view, size, setSize, items.length]);
   useLayoutEffect(() => {
     const observer = new ResizeObserver(() => {
       if (!surface.current || !viewport.current) return;
@@ -156,9 +191,10 @@ export function Gallery({ ref, view, size, labels, reset }: Props) {
   useImperativeHandle(
     ref,
     () => ({
-      columns: grid.columns,
+      vertical: (index, direction) =>
+        area.width ? verticalNeighbor(grid, index, direction) : index,
       scrollTo(index: number) {
-        if (index < 0 || index >= items.length) return;
+        if (index < 0 || index >= items.length || !area.width) return;
         const box = viewport.current!,
           cell = grid.tile(index);
         if (cell.y < box.scrollTop) box.scrollTop = cell.y;

@@ -81,6 +81,19 @@ try {
   await first.locator('img').waitFor();
   await first.click();
   await page.locator('.inspector .name-input').waitFor();
+  await button('自适应').click();
+  await page.locator('.justified .asset').first().waitFor();
+  await first.hover();
+  const slider = page.getByRole('slider', { name: '缩略图大小' });
+  const originalSize = Number(await slider.inputValue());
+  await page.keyboard.down('Alt');
+  await page.mouse.wheel(0, -120);
+  await page.keyboard.up('Alt');
+  await page.waitForFunction(
+    (prev) => Number(document.querySelector('[aria-label="缩略图大小"]').value) > prev,
+    originalSize,
+  );
+  await shot('justified');
   await button('瀑布流').click();
   await page.locator('.masonry').waitFor();
   await shot('library');

@@ -116,7 +116,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     [lib, deferred, revision, effective],
   );
   const [view, setView] = usePreference<View>('view', 'grid', (v) =>
-    ['grid', 'masonry', 'list'].includes(v),
+    ['grid', 'justified', 'masonry', 'list'].includes(v),
   );
   const [labels, setLabels] = usePreference('labels', true);
   const [size, setSize] = usePreference(
@@ -127,7 +127,9 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   const [dark, setDark] = usePreference('dark', false);
   const [width, setWidth] = useState(() => window.innerWidth);
   const narrow = width < 880;
-  const [sidebar, setSidebar] = useState(() => !narrow);
+  const [leftPanel, setSidebar] = useState(() => !narrow);
+  const [focusMode, setFocusMode] = useState(false);
+  const sidebar = leftPanel && !focusMode;
   const [details, setDetails] = usePreference('inspector', true);
   const [showEmptyDetails, setShowEmptyDetails] = useState(false);
   const [selection, setSelection] = useState<{ ids: Set<string>; focus: string }>({
@@ -161,7 +163,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   const eagleRef = useRef<HTMLInputElement>(null);
   const gallery = useRef<GalleryControl>(null);
   const busy = !!progress || scanning !== undefined || !!migration || !!exporting;
-  const right = details && (showEmptyDetails || (!narrow && items.length > 0));
+  const right = !focusMode && details && (showEmptyDetails || (!narrow && items.length > 0));
   const noticeTimer = useRef(0);
   function toast(message: string, undo = false) {
     setNotice({ message, undo });
@@ -186,6 +188,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     if (!ids.length) setShowEmptyDetails(false);
   }
   function inspect(show: boolean) {
+    setFocusMode(false);
     setDetails(show);
     setShowEmptyDetails(show);
   }
@@ -551,6 +554,8 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
         else if (e.key === 'ArrowRight') travel(1);
         else return;
       } else if (key === '/') searchRef.current?.focus();
+      else if (key === 'tab' && !e.shiftKey && e.target === document.body && focus && !narrow)
+        setFocusMode((on) => !on);
       else if (key === '?') show({ type: 'keys' });
       else if (key === 'i') inspect(!right);
       else if (key === 'escape') {
@@ -558,10 +563,14 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
         if (narrow) setSidebar(false);
       } else if (key.startsWith('arrow') && items.length) {
         const i = focus ? items.findIndex((item) => item.id === focus.id) : -1;
-        const cols = gallery.current?.columns ?? 1;
-        const step =
-          key === 'arrowright' ? 1 : key === 'arrowleft' ? -1 : key === 'arrowup' ? -cols : cols;
-        const next = Math.max(0, Math.min(items.length - 1, i < 0 ? 0 : i + step));
+        const next =
+          i < 0
+            ? 0
+            : key === 'arrowright'
+              ? Math.min(i + 1, items.length - 1)
+              : key === 'arrowleft'
+                ? Math.max(i - 1, 0)
+                : (gallery.current?.vertical(i, key === 'arrowup' ? -1 : 1) ?? i);
         if (e.shiftKey) {
           const between = items.slice(Math.min(Math.max(i, 0), next), Math.max(i, next) + 1);
           select([...selection.ids, ...idList(between)], items[next].id);
@@ -695,7 +704,10 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
           <Toolbar
             sidebar={sidebar}
             right={right}
-            toggleSidebar={() => setSidebar(!sidebar)}
+            toggleSidebar={() => {
+              setFocusMode(false);
+              setSidebar(!sidebar);
+            }}
             toggleRight={() => inspect(!right)}
             back={history.at > 0 ? () => travel(-1) : undefined}
             forward={history.at < history.places.length - 1 ? () => travel(1) : undefined}
@@ -734,7 +746,14 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
                 setLabels={setLabels}
               />
               <FilterChips />
-              <Gallery ref={gallery} view={view} size={size} labels={labels} reset={deferred} />
+              <Gallery
+                ref={gallery}
+                view={view}
+                size={size}
+                setSize={setSize}
+                labels={labels}
+                reset={deferred}
+              />
             </div>
             {right && <Inspector />}
           </div>

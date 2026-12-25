@@ -63,6 +63,12 @@
     0 0 0 2px var(--bg),
     0 0 0 4px var(--primary);
 }
+.justified .asset-thumb img {
+  object-fit: contain;
+}
+.justified .asset-caption small {
+  overflow: hidden;
+}
 .asset-caption {
   display: flex;
   flex-direction: column;

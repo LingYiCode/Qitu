@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-export type View = 'grid' | 'masonry' | 'list';
+export type View = 'grid' | 'justified' | 'masonry' | 'list';
 export type Tile = { index: number; x: number; y: number; w: number; h: number };
 export interface Layout {
   height: number;
   columns: number;
+  variableColumns?: boolean;
   tile: (i: number) => Tile;
   visible: (top: number, height: number) => Tile[];
 }
@@ -24,6 +25,7 @@ export function layout(
   const row = list ? 68 : Math.round(w * 0.78) + extra + gap;
   const overscan = 320;
   const count = items.length;
+  if (view === 'justified') return justified(items, width, size, extra, gap, overscan);
   if (view !== 'masonry') {
     const tile = (i: number) => ({
       index: i,
@@ -91,6 +93,108 @@ export function layout(
   };
 }
 
+// Pack complete rows edge to edge. The last row never stretches a single
+// portrait to fill a wide monitor. Narrow panoramas use contain in the UI.
+function justified(
+  items: ReadonlyArray<{ width: number; height: number }>,
+  width: number,
+  size: number,
+  extra: number,
+  gap: number,
+  overscan: number,
+): Layout {
+  const count = items.length;
+  const target = size * 0.88;
+  const geometry = new Uint32Array(count * 4);
+  const aspect = (i: number) => Math.max(0.44, Math.min(3.4, items[i].width / items[i].height));
+  let y = 0,
+    largest = 0,
+    rows = 0;
+  for (let start = 0; start < count; ) {
+    let end = start + 1,
+      sum = aspect(start);
+    while (end < count) {
+      const room = width - gap * (end - start - 1);
+      const here = room / sum;
+      if (here <= target || room <= gap + 1) break;
+      const next = aspect(end);
+      const withNext = (room - gap) / (sum + next);
+      if (withNext < target && target - withNext >= here - target) break;
+      sum += next;
+      end++;
+    }
+    const room = width - gap * (end - start - 1);
+    const fullHeight = room / sum;
+    const height = end === count && fullHeight > target * 1.12 ? target : fullHeight;
+    const h = Math.max(1, Math.round(height)) + extra;
+    let x = 0;
+    for (let i = start; i < end; i++) {
+      const left = Math.round(x);
+      x += aspect(i) * height;
+      geometry[i * 4] = left;
+      geometry[i * 4 + 1] = y;
+      geometry[i * 4 + 2] = Math.max(1, Math.round(x) - left);
+      geometry[i * 4 + 3] = h;
+      x += gap;
+    }
+    y += h + gap;
+    largest = Math.max(largest, h);
+    rows++;
+    start = end;
+  }
+  const tile = (index: number) => ({
+    index,
+    x: geometry[index * 4],
+    y: geometry[index * 4 + 1],
+    w: geometry[index * 4 + 2],
+    h: geometry[index * 4 + 3],
+  });
+  return {
+    height: y,
+    columns: rows ? Math.round(count / rows) : 1,
+    variableColumns: true,
+    tile,
+    visible(top, height) {
+      let lo = 0,
+        hi = count;
+      const first = top - overscan - largest;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (geometry[mid * 4 + 1] < first) lo = mid + 1;
+        else hi = mid;
+      }
+      const parts: Tile[] = [];
+      while (lo < count && geometry[lo * 4 + 1] <= top + height + overscan) {
+        const t = tile(lo++);
+        if (t.y + t.h >= top - overscan) parts.push(t);
+      }
+      return parts;
+    },
+  };
+}
+
+// Arrows follow the card above/below the cursor, even in variable-width rows.
+export function verticalNeighbor(grid: Layout, index: number, direction: -1 | 1) {
+  const current = grid.tile(index);
+  const cx = current.x + current.w / 2;
+  let best = index,
+    distance = Infinity,
+    offset = Infinity;
+  const edge = direction === 1 ? current.y + current.h : current.y;
+  for (const t of grid.visible(Math.max(0, edge - 2), 4)) {
+    if (!grid.variableColumns && t.x !== current.x) continue;
+    const d = direction === 1 ? t.y - edge : edge - t.y - t.h;
+    if (d < 0 || d > distance) continue;
+    const dx = Math.abs(t.x + t.w / 2 - cx);
+    if (d < distance || dx < offset) {
+      best = t.index;
+      distance = d;
+      offset = dx;
+    }
+  }
+  return best;
+}
+
 export type Rect = { left: number; top: number; width: number; height: number };
 export function intersecting(grid: Layout, rect: Rect) {
   const right = rect.left + rect.width,
@@ -107,7 +211,12 @@ export function anchoredTop(
   top: number,
   height: number,
   focus = -1,
+  pointer?: { index: number; y: number; fraction: number },
 ) {
+  if (pointer) {
+    const t = after.tile(pointer.index);
+    return Math.max(0, Math.min(after.height - height, t.y + pointer.fraction * t.h - pointer.y));
+  }
   if (!top) return 0;
   const visible = before.visible(top, height).filter((t) => t.y + t.h > top && t.y < top + height);
   const anchor =

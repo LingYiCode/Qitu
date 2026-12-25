@@ -14,6 +14,7 @@ import {
   Grid2X2,
   ImagePlus,
   List,
+  PanelsTopLeft,
   PanelLeft,
   PanelRight,
   Plus,
@@ -62,6 +63,7 @@ const sortLabels: Record<SortKey, string> = {
 };
 const modes = [
   ['grid', Grid2X2, '网格'],
+  ['justified', PanelsTopLeft, '自适应'],
   ['masonry', Columns3, '瀑布流'],
   ['list', List, '列表'],
 ] as const;

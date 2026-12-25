@@ -95,7 +95,7 @@ test('virtual windows cover every intersecting card while bounding the rendered 
     width: 200 + (i % 97),
     height: 150 + (i % 311),
   }));
-  for (const view of ['grid', 'masonry', 'list']) {
+  for (const view of ['grid', 'masonry', 'justified', 'list']) {
     const grid = layout(items, 1100, 190, view, true);
     for (const top of [0, grid.height / 2, grid.height - 800]) {
       const visible = new Set(grid.visible(top, 800).map((t) => t.index));

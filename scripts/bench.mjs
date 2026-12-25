@@ -121,7 +121,7 @@ measure('名称排序后修改收藏', (i) => {
   return search.query(emptyFilters, library, byName).length;
 });
 measure('侧栏统计', () => summarize(library).total, 10);
-for (const mode of ['grid', 'masonry', 'list']) {
+for (const mode of ['grid', 'masonry', 'justified', 'list']) {
   const { ms, result: grid } = timed(() => layout(first.result, 1336, 210, mode, true));
   console.log(mode + ' 布局 ' + ms.toFixed(2) + ' ms');
   measure(mode + ' 可见区计算', (i) => grid.visible((i * grid.height) / 1000, 864).length, 1000);
