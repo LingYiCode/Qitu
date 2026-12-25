@@ -20,12 +20,14 @@ const required = process.argv.includes('--require-rust');
 const rust =
   !required && process.argv.includes('--no-rust') ? undefined : await buildRust(required);
 const worker = await build({ ...shared, entryPoints: ['src/worker.ts'] });
+const scanner = await build({ ...shared, entryPoints: ['src/scan-worker.ts'] });
 const sorter = await build({ ...shared, entryPoints: ['src/order-worker.ts'] });
 const app = await build({
   ...shared,
   entryPoints: ['src/main.tsx'],
   outdir: 'dist',
   define: {
+    __SCAN_WORKER__: JSON.stringify(scanner.outputFiles[0].text),
     __ORDER_WORKER__: JSON.stringify(sorter.outputFiles[0].text),
     __WORKER_SOURCE__: JSON.stringify(worker.outputFiles[0].text),
     __VERSION__: JSON.stringify(pkg.version),

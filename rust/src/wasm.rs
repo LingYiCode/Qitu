@@ -41,3 +41,29 @@ pub extern "C" fn matches() -> *const u32 {
 pub extern "C" fn rank(seed: usize, mask: u8) -> usize {
     TABLE.with_borrow_mut(|table| nearest(&table.rows, &table.flags, mask, seed, &mut table.result))
 }
+
+use super::scan::{Scan, ScanRow};
+
+thread_local! {
+    static SCAN_INPUT: RefCell<Vec<ScanRow>> = const { RefCell::new(Vec::new()) };
+    static SCANNER: RefCell<Option<Scan>> = const { RefCell::new(None) };
+}
+
+#[no_mangle]
+pub extern "C" fn allocate_scan(length: usize) -> *mut ScanRow {
+    SCANNER.set(None);
+    SCAN_INPUT.with_borrow_mut(|rows| {
+        rows.resize(length, ScanRow::default());
+        rows.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn scan_groups(bits: u32, color: f64, aspect: f64, end: usize) -> *const u32 {
+    SCAN_INPUT.with_borrow(|rows| {
+        SCANNER.with_borrow_mut(|scanner| {
+            let index = scanner.get_or_insert_with(|| Scan::new(rows, bits, color, aspect));
+            index.advance(rows, end).as_ptr()
+        })
+    })
+}

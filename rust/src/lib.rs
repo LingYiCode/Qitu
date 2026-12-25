@@ -2,6 +2,8 @@
 //! Offline image comparison. The gallery supplies rows in the user's sort order.
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod scan;
+
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 

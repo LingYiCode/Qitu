@@ -30,12 +30,12 @@ const limit = 100;
 const stride = 32;
 const hex = new Uint8Array(128);
 for (let n = 0; n < 16; n++) hex[n.toString(16).charCodeAt(0)] = n;
-function word(hash: string, offset: number) {
+export function word(hash: string, offset: number) {
   let value = 0;
   for (let j = offset; j < offset + 8; j++) value = (value << 4) | hex[hash.charCodeAt(j)];
   return value;
 }
-function popcount(x: number) {
+export function popcount(x: number) {
   x -= (x >>> 1) & 0x55555555;
   x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
   return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;

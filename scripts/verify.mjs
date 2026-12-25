@@ -50,6 +50,8 @@ if (rust) {
   assert.equal(WebAssembly.Module.imports(mod).length, 0);
   const instance = new WebAssembly.Instance(mod);
   assert.equal(typeof instance.exports.rank, 'function');
+  assert.equal(typeof instance.exports.allocate_scan, 'function');
+  assert.equal(typeof instance.exports.scan_groups, 'function');
 }
 assert(html.includes("default-src 'none'"));
 assert.doesNotMatch(html, /<(?:script|img|link)\b[^>]*(?:src|href)="https?:/i);
@@ -71,6 +73,9 @@ for (const path of [
   'rust/Cargo.toml',
   'rust/src/lib.rs',
   'rust/src/wasm.rs',
+  'rust/src/scan.rs',
+  'src/core/scan.ts',
+  'src/scan-worker.ts',
   'src/core/visual.ts',
   'package-lock.json',
   'src/main.tsx',
