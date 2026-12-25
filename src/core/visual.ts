@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { toLab } from './color.ts';
+import { distance, toLab } from './color.ts';
 import type { Asset } from './model.ts';
 
-type Row = { item: Asset; colors?: ReturnType<typeof toLab>[] };
+type Row = { item: Asset };
+type Point = ReturnType<typeof toLab>;
 type Kernel = {
   memory: WebAssembly.Memory;
   allocate: (n: number) => number;
@@ -75,22 +76,29 @@ export class VisualIndex {
   // Warm part of the table while idle. A foreground request only has to
   // finish the unfilled tail before reading flags or submitting a query.
   fill(amount = Infinity) {
-    const { rows } = this;
-    const end = Math.min(this.packed + amount, rows.length);
-    for (let i = this.packed; i < end; i++) {
-      const { item, colors } = rows[i];
-      this.flags[i] = item.removed ? 0 : 1;
-      this.bits[i * 8] = word(item.fingerprint, 8);
-      this.bits[i * 8 + 1] = word(item.fingerprint, 0);
-      const color = colors?.[0] ?? (item.colors.length ? toLab(item.colors[0]) : null);
-      this.lab[i * 4 + 1] = color ? color[0] : -1;
-      if (color) {
-        this.lab[i * 4 + 2] = color[1];
-        this.lab[i * 4 + 3] = color[2];
-      }
-    }
+    const end = Math.min(this.packed + amount, this.rows.length);
+    for (let i = this.packed; i < end; i++) this.write(i);
     this.packed = end;
-    return end === rows.length;
+    return end === this.rows.length;
+  }
+
+  write(i: number) {
+    const { item } = this.rows[i];
+    this.flags[i] = item.removed ? 0 : 1;
+    this.bits[i * 8] = word(item.fingerprint, 8);
+    this.bits[i * 8 + 1] = word(item.fingerprint, 0);
+    const color = item.colors.length ? toLab(item.colors[0]) : null;
+    this.lab[i * 4 + 1] = color ? color[0] : -1;
+    if (color) {
+      this.lab[i * 4 + 2] = color[1];
+      this.lab[i * 4 + 3] = color[2];
+    }
+  }
+
+  copyPrimary(i: number, target: Float64Array, offset: number) {
+    target[offset] = this.lab[i * 4 + 1];
+    target[offset + 1] = this.lab[i * 4 + 2];
+    target[offset + 2] = this.lab[i * 4 + 3];
   }
 
   beginFilter() {
@@ -148,5 +156,80 @@ export class VisualIndex {
       count = end + 1;
     }
     return count;
+  }
+}
+
+export function nearColor(colors: string[], point: Point, threshold: number) {
+  for (const hex of colors) if (distance(point, toLab(hex)) <= threshold) return true;
+  return false;
+}
+
+// Generated palettes have at most six swatches. A block never exceeds 9,216
+// doubles, so two bytes per row suffice for exact, variable-length offsets.
+const blockSize = 512;
+type Block = { offsets: Uint16Array; lab: Float64Array };
+
+export class ColorIndex {
+  readonly rows: Row[];
+  private blocks: (Block | undefined)[] = [];
+  private next = 0;
+  constructor(rows: Row[]) {
+    this.rows = rows;
+  }
+  invalidate(index: number) {
+    const block = Math.floor(index / blockSize);
+    this.blocks[block] = undefined;
+    this.next = Math.min(this.next, block);
+  }
+  private pack(block: number, primary?: VisualIndex) {
+    const start = block * blockSize;
+    const length = Math.min(this.rows.length - start, blockSize);
+    const offsets = new Uint16Array(length + 1);
+    for (let i = 0; i < length; i++) {
+      const count = this.rows[start + i].item.colors.length;
+      offsets[i + 1] = offsets[i] + (count <= 6 ? count * 3 : 0);
+    }
+    const lab = new Float64Array(offsets[length]);
+    for (let i = 0; i < length; i++) {
+      let at = offsets[i];
+      if (at === offsets[i + 1]) continue;
+      const colors = this.rows[start + i].item.colors;
+      if (primary) {
+        primary.copyPrimary(start + i, lab, at);
+        at += 3;
+      }
+      for (let j = primary ? 1 : 0; j < colors.length; j++) {
+        const point = toLab(colors[j]);
+        lab[at++] = point[0];
+        lab[at++] = point[1];
+        lab[at++] = point[2];
+      }
+    }
+    return (this.blocks[block] = { offsets, lab });
+  }
+  warm(primary: VisualIndex) {
+    while (this.blocks[this.next]) this.next++;
+    if (this.next * blockSize >= this.rows.length) return true;
+    this.pack(this.next++, primary);
+    return this.next * blockSize >= this.rows.length;
+  }
+  matches(index: number, point: Point, threshold: number, populate: boolean) {
+    const block = Math.floor(index / blockSize);
+    // A selective query can touch just one row of an unprepared block.
+    if (!populate && !this.blocks[block])
+      return nearColor(this.rows[index].item.colors, point, threshold);
+    const { offsets, lab } = this.blocks[block] ?? this.pack(block);
+    const i = index % blockSize;
+    const start = offsets[i],
+      end = offsets[i + 1];
+    // Empty and oversized palettes don't consume any packed color slots.
+    if (start === end) return nearColor(this.rows[index].item.colors, point, threshold);
+    for (let j = start; j < end; j += 3) {
+      const dl = point[0] - lab[j],
+        da = point[1] - lab[j + 1],
+        db = point[2] - lab[j + 2];
+      if (dl * dl + da * da + db * db <= threshold) return true;
+    }
+    return false;
   }
 }

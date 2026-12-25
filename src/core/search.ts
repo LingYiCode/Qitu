@@ -10,8 +10,8 @@ import {
   type Filters,
   type SortKey,
 } from './model.ts';
-import { distance, toLab } from './color.ts';
-import { VisualIndex } from './visual.ts';
+import { toLab } from './color.ts';
+import { ColorIndex, nearColor, VisualIndex } from './visual.ts';
 import { compileQuery } from './query.ts';
 import { compileRules, type SearchField } from './rules.ts';
 export { parseQuery } from './query.ts';
@@ -116,7 +116,6 @@ type Entry = {
   seq: number;
   field?: SearchField;
   part?: string;
-  colors?: ReturnType<typeof toLab>[];
 };
 type Sorted = {
   key: Key;
@@ -125,9 +124,8 @@ type Sorted = {
   active?: Asset[];
   last?: { term: string; field: SearchField; ordinals: number[] };
 };
-// The active sort keeps 13 bytes of hints and 33 of visual data per row.
-// Limit the opportunistic pass to about 11.5 MiB of packed records.
-// Larger libraries still have the same on-demand search path.
+// Bound the active sort's hints, visual ranking and palette cache. At most
+// 13 + 33 + 2 + 6 × 24 bytes per row, or about 48 MiB of packed data.
 const batch = 1024;
 const maxWarmRows = 262144;
 const removed = 8,
@@ -251,14 +249,6 @@ function matchesShape(item: Asset, shape: string) {
   if (shape === 'wide') return aspect >= 2;
   return aspect === 1;
 }
-function colors(row: Entry) {
-  return (row.colors ??= row.item.colors.map(toLab));
-}
-function nearColor(row: Entry, point: ReturnType<typeof toLab>, threshold: number) {
-  for (const swatch of colors(row)) if (distance(point, swatch) <= threshold) return true;
-  return false;
-}
-
 export type SortRequest = { names: string[]; dates: Float64Array; desc: boolean };
 export function sortNames({ names, dates, desc }: SortRequest) {
   const indexes = Uint32Array.from({ length: names.length }, (_, i) => i);
@@ -305,6 +295,7 @@ export class SearchIndex {
   private next = 0;
   private namesVersion = 0;
   private visual?: VisualIndex;
+  private palette?: ColorIndex;
   private hints?: Hints;
   private kernel?: WebAssembly.Module | null;
   constructor(items: Iterable<Asset>, module?: WebAssembly.Module | null) {
@@ -319,6 +310,7 @@ export class SearchIndex {
     if (this.views.size > 4) {
       const oldest = this.views.keys().next().value!;
       if (this.visual?.rows === this.views.get(oldest)?.rows) this.visual = undefined;
+      if (this.palette?.rows === this.views.get(oldest)?.rows) this.palette = undefined;
       if (this.hints?.rows === this.views.get(oldest)?.rows) this.hints = undefined;
       this.views.delete(oldest);
     }
@@ -337,7 +329,9 @@ export class SearchIndex {
       return false;
     }
     if (this.visual?.rows !== view.rows) this.visual = new VisualIndex(view.rows, this.kernel);
-    return this.visual.fill(batch);
+    if (!this.visual.fill(batch)) return false;
+    if (this.palette?.rows !== view.rows) this.palette = new ColorIndex(view.rows);
+    return this.palette.warm(this.visual);
   }
   hasNames(desc: boolean) {
     return this.views.has('name' + desc);
@@ -357,6 +351,8 @@ export class SearchIndex {
     if (!put.length && !remove.length) return;
     const changes = new Map<Entry, Asset | undefined>();
     const deleted = new Set<Entry>();
+    let recolored = false,
+      visualChange = false;
     for (const item of put) {
       const existing = this.rows.get(item.id);
       if (existing) {
@@ -380,8 +376,8 @@ export class SearchIndex {
           old.fingerprint !== item.fingerprint ||
           old.removed !== item.removed
         )
-          this.visual = undefined;
-        if (old.colors !== item.colors) existing.colors = undefined;
+          visualChange = true;
+        if (old.colors !== item.colors) recolored = true;
         existing.item = item;
       } else {
         const row = { item, text: searchText(item), seq: this.next++ };
@@ -429,10 +425,21 @@ export class SearchIndex {
         }
         if (view.active) view.active = next;
       }
-      if ((del.size || add.length) && this.visual?.rows === view.rows) this.visual = undefined;
-      if (this.hints?.rows === view.rows) {
-        if (del.size || add.length || changes.size > 8) this.hints = undefined;
-        else for (const row of changes.keys()) this.hints.write(view.rows.indexOf(row));
+      const reordered = del.size || add.length;
+      const hints = this.hints?.rows === view.rows ? this.hints : undefined;
+      const palette = this.palette?.rows === view.rows ? this.palette : undefined;
+      const visual = this.visual?.rows === view.rows ? this.visual : undefined;
+      if (reordered || changes.size > 8) {
+        if (hints) this.hints = undefined;
+        if (palette && (reordered || recolored)) this.palette = undefined;
+        if (visual && (reordered || visualChange)) this.visual = undefined;
+      } else if (hints || (palette && recolored) || (visual && visualChange)) {
+        for (const [row, old] of changes) {
+          const i = view.rows.indexOf(row);
+          hints?.write(i);
+          if (old?.colors !== row.item.colors) palette?.invalidate(i);
+          if (visualChange) visual?.write(i);
+        }
       }
       reinsert(view, add, del);
     }
@@ -463,17 +470,17 @@ export class SearchIndex {
       this.visual = new VisualIndex(view.rows, this.kernel);
     const ranking = seed ? this.visual : undefined;
     const hints = this.hints?.rows === view.rows && this.hints.ready ? this.hints : undefined;
-    const plain =
+    const simple =
       scope === 'all' &&
       !ext &&
       !shape &&
       !rating &&
       !minWidth &&
       !minHeight &&
-      !color &&
       !tags.length &&
       !omitTags.length &&
       !conditions;
+    const plain = simple && !color;
     if (plain && seed && !test) return ranking!.nearest(seed);
     if (plain && !seed && (!test || literal)) {
       if (literal) {
@@ -509,6 +516,17 @@ export class SearchIndex {
       view.active = result;
       return result;
     }
+    const populate = simple && !test && !seed;
+    if (color && populate && view.rows.length <= maxWarmRows && this.palette?.rows !== view.rows)
+      this.palette = new ColorIndex(view.rows);
+    const palette = this.palette?.rows === view.rows ? this.palette : undefined;
+    const threshold = tolerance * tolerance;
+    const testColor = color
+      ? (i: number) =>
+          palette
+            ? palette.matches(i, color, threshold, populate)
+            : nearColor(view.rows[i].item.colors, color, threshold)
+      : undefined;
     const since = now - 7 * 86400000;
     ranking?.beginFilter();
     const bits = hints && tags.length ? hints.mask(tags) : 0;
@@ -541,7 +559,7 @@ export class SearchIndex {
         const state = hints.states[i];
         if ((state & stateMask) !== required || (state & 7) < rating) continue;
         if (bits && !matchTags(hints.tags[i], bits, tagMode === 'any')) continue;
-        if (color && !nearColor(view.rows[i], color, tolerance * tolerance)) continue;
+        if (testColor && !testColor(i)) continue;
         result.push(view.rows[i].item);
       }
       return result;
@@ -587,7 +605,7 @@ export class SearchIndex {
       for (const tag of omitTags) if (a.tags.includes(tag)) continue outer;
       if (test && !test(fieldText(row, field))) continue;
       if (conditions && !conditions(a)) continue;
-      if (color && !nearColor(row, color, tolerance * tolerance)) continue;
+      if (testColor && !testColor(i)) continue;
       if (ranking) ranking.flags[i] |= 2;
       else result.push(a);
     }

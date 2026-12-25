@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { distance, toLab } from '../src/core/color.ts';
 import { emptyFilters, newCatalog } from '../src/core/model.ts';
 import { defaultOrder, SearchIndex } from '../src/core/search.ts';
 import { sample } from './fixtures.mjs';
@@ -46,7 +47,7 @@ function fixture() {
     for (const a of put) catalog.assets.set(a.id, a);
     for (const id of remove) catalog.assets.delete(id);
   }
-  return { hot, rows, compare, prepare, update };
+  return { hot, rows, catalog, compare, prepare, update };
 }
 
 test('idle signatures retain literal matches, long text, all fields and uncommon tags', () => {
@@ -134,4 +135,58 @@ test('queries between idle slices finish the visual tail and never publish stale
   const tiny = new SearchIndex(rows.slice(0, 100));
   assert(!tiny.canWarm);
   assert(tiny.warm());
+});
+
+test('packed palettes match full precision scans across interrupted warmup, edits and sorts', () => {
+  const { catalog, hot, rows, compare, prepare, update } = fixture();
+  const blue = '#5348fc';
+  const near = '#5377fa';
+  const boundary = Math.sqrt(distance(toLab(blue), toLab(near)));
+  const six = ['#003387', '#703312', '#cd6677', '#6aa7ca', '#dedede', blue];
+  const long = [...Array(700).fill('#000000'), blue];
+  update([
+    { ...rows[1], colors: [blue] },
+    { ...rows[511], colors: six },
+    { ...rows[512], colors: [near] },
+    { ...rows[1024], colors: long },
+  ]);
+  function check(tolerance, filters = {}, order = defaultOrder) {
+    const point = toLab(blue);
+    const options = { ...emptyFilters, ...filters };
+    const expected = hot
+      .query(options, catalog, order)
+      .filter((item) =>
+        item.colors.some((c) => distance(point, toLab(c)) <= tolerance * tolerance),
+      );
+    const actual = hot.query({ ...options, color: blue, tolerance }, catalog, order);
+    assert.deepEqual(
+      actual.map((a) => a.id),
+      expected.map((a) => a.id),
+    );
+    return actual.length;
+  }
+  check(0, { rating: 1 });
+  for (let i = 0; i < 10; i++) assert.equal(hot.warm(), false);
+  check(0, { tags: ['Photo'] });
+  assert.equal(check(0), 3);
+  prepare();
+  for (const tolerance of [boundary - 1e-9, boundary, boundary + 1e-9, 20]) check(tolerance);
+  compare({ similar: rows[11].id, color: blue, tolerance: 29 });
+  update([
+    { ...rows[1], colors: [], removed: 2 },
+    { ...rows[511], colors: [near] },
+    { ...rows[512], colors: [blue] },
+  ]);
+  prepare();
+  assert.equal(check(0), 2);
+  check(0, { scope: 'starred' });
+  compare({ similar: rows[512].id, color: blue, tolerance: 30 });
+  const sorted = { key: 'rating', desc: false };
+  prepare(sorted);
+  check(9, {}, sorted);
+  update([sample(10000, { colors: six })], [rows[1024].id]);
+  check(0, { rating: 2 }, sorted);
+  assert.equal(check(0), 2);
+  prepare();
+  check(19);
 });
