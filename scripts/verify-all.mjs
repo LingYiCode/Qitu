@@ -13,6 +13,7 @@ const suites = [
   'tests/controls-browser.mjs',
   'tests/motion-browser.mjs',
   'tests/sidebar-browser.mjs',
+  'tests/peek-browser.mjs',
 ];
 for (const file of suites) await access(file);
 

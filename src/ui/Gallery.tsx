@@ -19,6 +19,7 @@ import {
   Play,
   Star,
   Trash2,
+  ZoomIn,
 } from 'lucide-react';
 import { covers } from '../art.ts';
 import { emptyFilters, formatBytes, formatDuration, isVideo, type Asset } from '../core/model.ts';
@@ -29,6 +30,7 @@ import { Floating, Rating } from './common.tsx';
 import { dragType, formatDate, useDesk } from './desk.ts';
 import { ItemMenu, SelectionBar } from './Inspector.tsx';
 import { Thumbnail } from './media.tsx';
+import { Peek } from './Peek.tsx';
 
 function Empty() {
   const { lib, choose, busy, navigate, filters, storage } = useDesk();
@@ -333,6 +335,17 @@ export function Gallery({ ref, view, size, setSize, labels, reset }: Props) {
                       <Heart size={15} />
                     </button>
                   )}
+                  {view !== 'list' && tile.w >= 104 && tile.h >= 94 && !isVideo(a.ext) && (
+                    <button
+                      className="asset-peek"
+                      aria-label="速览图片"
+                      title="速览图片 · 按住 Z 滑过多张图片"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                    >
+                      <ZoomIn size={15} />
+                    </button>
+                  )}
                   {isVideo(a.ext) && (
                     <span className="video-flag">
                       <Play size={11} />
@@ -370,6 +383,7 @@ export function Gallery({ ref, view, size, setSize, labels, reset }: Props) {
           })}
         </div>
       </div>
+      {items.length > 0 && <Peek lib={lib} viewport={viewport} grid={grid} />}
       {menu && (
         <Floating point={menu} width={222} close={() => setMenu(undefined)}>
           <ItemMenu items={menu.items} close={() => setMenu(undefined)} />
