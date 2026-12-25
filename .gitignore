@@ -11,3 +11,4 @@ Thumbs.db
 .qitu-git/
 
 rust/target/
+viewer/target/

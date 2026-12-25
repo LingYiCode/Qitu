@@ -14,6 +14,20 @@ const roots = [
   'rust/Cargo.lock',
   'rust/RUNTIME-LICENSE',
   'rust/Cargo.toml',
+  'viewer/Cargo.lock',
+  'viewer/Cargo.toml',
+  'viewer/README.md',
+  'viewer/build.rs',
+  'viewer/src/logo.svg',
+  'viewer/src/QituView.ico',
+  'viewer/src/QituView.rc',
+  'viewer/licenses/README.md',
+  'viewer/licenses/Apache-2.0.txt',
+  'viewer/licenses/GPL-3.0.txt',
+  'viewer/licenses/gcc-runtime-exception.txt',
+  'viewer/licenses/mingw-w64.txt',
+  'viewer/licenses/seahash-MIT.txt',
+  'viewer/licenses/taffy-MIT.txt',
   '.prettierrc.json',
   '.editorconfig',
   '.gitattributes',
@@ -27,7 +41,7 @@ export async function sources() {
     try {
       entries = await readdir(dir, { withFileTypes: true });
     } catch (err) {
-      if (dir === 'docs' && err.code === 'ENOENT') return;
+      if ((dir === 'docs' || dir === 'viewer/tests') && err.code === 'ENOENT') return;
       throw err;
     }
     for (const entry of entries) {
@@ -41,12 +55,15 @@ export async function sources() {
       if (entry.isDirectory()) await include(path);
       else if (
         entry.isFile() &&
-        (/\.(?:tsx?|m?js|rs|css|svg|html|md)$/i.test(path) ||
-          (path.startsWith('docs/') && /\.(?:png|webp|jpe?g)$/i.test(path)))
+        (path.startsWith('viewer/')
+          ? path.endsWith('.rs')
+          : /\.(?:tsx?|m?js|rs|css|svg|html|md)$/i.test(path) ||
+            (path.startsWith('docs/') && /\.(?:png|webp|jpe?g)$/i.test(path)))
       )
         files.push(path);
     }
   }
-  for (const dir of ['src', 'scripts', 'tests', 'rust/src', 'docs']) await include(dir);
+  for (const dir of ['src', 'scripts', 'tests', 'rust/src', 'viewer/src', 'viewer/tests', 'docs'])
+    await include(dir);
   return files.sort();
 }
