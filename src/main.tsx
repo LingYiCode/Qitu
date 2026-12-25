@@ -19,6 +19,7 @@ function App() {
   const previous = useRef<Library | null>(null);
   const counter = useRef(0);
   function load(next: Library) {
+    if (lib && lib !== previous.current && lib !== next) lib.store.close?.();
     counter.current++;
     setLib(next);
     setError('');
@@ -43,9 +44,18 @@ function App() {
       try {
         load(new Library(await browserStore()));
         if (skip) setError(skip);
-      } catch {
+      } catch (err) {
         load(new Library(new MemoryStore()));
-        setError('浏览器存储不可用。当前仅临时保存，请使用「管理素材库」选择本地文件夹。');
+        const reason =
+          err instanceof DOMException || err instanceof TypeError
+            ? '浏览器存储不可用'
+            : messageOf(err);
+        setError(
+          skip +
+            '无法打开浏览器素材库。' +
+            reason +
+            '。当前仅临时保存，请使用「管理素材库」选择本地文件夹。',
+        );
       }
     }
     void open();
@@ -92,11 +102,13 @@ function App() {
       if (action === 'resume' && recent) {
         const store = await resume(recent, true);
         if (!store) throw new Error('需要读写授权才能打开上次素材库');
+        previous.current?.store.close?.();
+        previous.current = null;
         setRecent(undefined);
         load(new Library(store));
         return;
       }
-      const store: FolderStore = action === 'browser' ? await browserStore() : await pickStore();
+      const store = action === 'browser' ? await browserStore() : await pickStore();
       const next = new Library(store);
       if (action === 'copy') {
         setLoading('正在复制素材库…');
@@ -104,7 +116,8 @@ function App() {
           setLoading('正在复制 ' + n + ' / ' + lib.catalog.assets.size),
         );
       }
-      await remember(action === 'browser' ? null : store);
+      await remember(store instanceof FolderStore && store.kind === 'disk' ? store : null);
+      previous.current?.store.close?.();
       previous.current = null;
       setRecent(undefined);
       load(next);

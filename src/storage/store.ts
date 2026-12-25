@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { IndexedStore } from './indexed.ts';
 import {
   applyChange,
   extensions,
@@ -17,6 +18,7 @@ export interface Store {
   kind: StorageKind;
   name: string;
   initial: Catalog;
+  close?(): void;
   get(asset: Asset, thumbnail: boolean): Promise<Blob>;
   persist(change: Change, media: Map<string, Media>, catalog: Catalog): Promise<number>;
 }
@@ -206,7 +208,7 @@ export class FolderStore implements Store {
     return FolderStore.open(root);
   }
 
-  static async open(parent: Directory, kind: 'browser' | 'disk' = 'disk') {
+  static async open(parent: Directory, kind: 'browser' | 'disk' = 'disk', existing = false) {
     return locked('open', async () => {
       const direct = await readHeader(parent);
       if (
@@ -217,9 +219,12 @@ export class FolderStore implements Store {
       ) {
         throw new Error('这是其他应用的资源库。请使用「导入 → 从 Eagle 资源库迁入」。');
       }
-      const dir = direct ? parent : await parent.getDirectoryHandle(folderName, { create: true });
+      const dir = direct
+        ? parent
+        : await parent.getDirectoryHandle(folderName, { create: !existing });
       let header = direct ?? (await readHeader(dir));
       if (!header) {
+        if (existing) throw new Error('浏览器素材库缺少配置文件，请检查备份');
         if (!(await isEmpty(dir)))
           throw new Error('Qitu.library 已有其他内容，请选择一个不同的文件夹');
         header = {
@@ -327,8 +332,45 @@ export class FolderStore implements Store {
   }
 }
 
-export async function browserStore() {
-  return navigator.storage.getDirectory().then((root) => FolderStore.open(root, 'browser'));
+const browserChoice = 'qitu.browser.storage';
+export async function browserStore(): Promise<Store> {
+  let preferred: string | null = null;
+  try {
+    preferred = localStorage.getItem(browserChoice);
+  } catch {
+    /* Some private contexts disallow localStorage. */
+  }
+  let root: Directory | undefined;
+  if (preferred !== 'indexeddb') {
+    try {
+      root = await navigator.storage?.getDirectory?.();
+    } catch {
+      /* Only an unavailable OPFS root permits a new IndexedDB library. */
+    }
+    if (!root && preferred === 'opfs')
+      throw new Error('无法访问上次的浏览器目录，请恢复浏览器存储权限');
+  }
+  // localStorage may have been cleared independently. If OPFS has become
+  // available since the last visit, prefer existing data to a new empty library.
+  if (root && !preferred && (await IndexedStore.exists())) {
+    let directory;
+    try {
+      directory = await root.getDirectoryHandle(folderName);
+    } catch (err) {
+      if (!isMissing(err)) throw err;
+    }
+    if (!directory && !(await optionalFile(root, marker))) preferred = 'indexeddb';
+  }
+  const store =
+    root && preferred !== 'indexeddb'
+      ? await FolderStore.open(root, 'browser', preferred === 'opfs')
+      : await IndexedStore.open(preferred === 'indexeddb');
+  try {
+    localStorage.setItem(browserChoice, store instanceof FolderStore ? 'opfs' : 'indexeddb');
+  } catch {
+    /* Storage itself can still work. */
+  }
+  return store;
 }
 export async function pickStore() {
   const picker = (
