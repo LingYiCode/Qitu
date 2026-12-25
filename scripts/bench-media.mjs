@@ -218,6 +218,18 @@ try {
   await walk(0, 16, 150);
   await walk(16, 32, 24);
   await walk(32, 64, 24);
+  // Repeated down events without a keyup model holding the navigation key.
+  for (let i = 63; i >= 32; i--) {
+    await page.keyboard.down('ArrowLeft');
+    if (i > 32) await page.waitForTimeout(24);
+  }
+  // Measure from issuing keyup until Playwright observes the matching visible original.
+  const released = performance.now();
+  await page.keyboard.up('ArrowLeft');
+  await visible(32);
+  const releaseToVisibleMs = Math.round(performance.now() - released);
+  await page.waitForTimeout(180);
+  await sample('长按 64→32', { releaseToVisibleMs });
   await page.keyboard.press('Escape');
   await page.locator('.preview-canvas').waitFor({ state: 'detached' });
   const closed = await sample('关闭预览');
