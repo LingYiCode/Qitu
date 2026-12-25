@@ -117,7 +117,7 @@ export function ItemMenu({ items, close }: { items: Asset[]; close: () => void }
     );
   return (
     <>
-      {items.length > 1 && <h4>已选 {items.length} 项</h4>}
+      {items.length > 1 && <h4>已选 {items.length.toLocaleString()} 项</h4>}
       {items.length === 1 && (
         <MenuItem icon={Maximize} shortcut="空格" onClick={() => go(() => preview(first))}>
           预览
@@ -358,7 +358,7 @@ export function Inspector({
     ? []
     : many
       ? [
-          ['素材', selected.length + ' 项'],
+          ['素材', selected.length.toLocaleString() + ' 项'],
           ['合计大小', formatBytes(selected.reduce((n, a) => n + a.size, 0))],
         ]
       : [
@@ -372,7 +372,7 @@ export function Inspector({
   return (
     <aside className="inspector">
       <div className="inspector-head">
-        <b>{many ? '已选 ' + selected.length + ' 项' : '素材详情'}</b>
+        <b>{many ? '已选 ' + selected.length.toLocaleString() + ' 项' : '素材详情'}</b>
         <IconButton
           title="收起详情"
           icon={PanelRightClose}
@@ -529,7 +529,7 @@ export function SelectionBar() {
   if (selected.length < 2) return null;
   return (
     <div className="selection-bar">
-      <b>已选 {selected.length}</b>
+      <b>已选 {selected.length.toLocaleString()}</b>
       {compare && <IconButton icon={Columns2} title="双图对比 (C)" onClick={compare} />}
       {!selected[0].removed && (
         <>

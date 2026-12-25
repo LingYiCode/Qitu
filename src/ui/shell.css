@@ -493,6 +493,12 @@ nav > .nav-link {
 }
 .summary-count {
   margin-left: auto;
+  white-space: nowrap;
+}
+.summary-count > [aria-hidden='true'] {
+  display: flex;
+  align-items: center;
+  gap: 3px;
 }
 .size-controls {
   margin-left: 8px;
@@ -625,6 +631,24 @@ nav > .nav-link {
   }
   .storage-status {
     max-width: 28%;
+    min-width: 28px;
+    min-height: 26px;
+  }
+}
+@media (max-width: 360px) {
+  .workspace footer {
+    gap: 4px;
+    padding-inline: 6px;
+    font-size: 11px;
+  }
+  .storage-status.saving {
+    gap: 4px;
+  }
+  .size-controls {
+    min-width: 80px;
+  }
+  .size-controls input {
+    min-width: 32px;
   }
 }
 

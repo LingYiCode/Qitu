@@ -193,6 +193,12 @@ export function Workspace({
     () => Array.from(selection.ids, (id) => lib.get(id)).filter((a): a is Asset => !!a),
     [selection, lib, revision],
   );
+  const counts =
+    (selected.length ? selected.length.toLocaleString() + ' / ' : '') +
+    items.length.toLocaleString();
+  const countLabel =
+    (sorting ? '正在按名称排序…　' : '') + (selected.length ? '已选 ' : '') + counts + ' 项素材';
+  const compactCount = (width <= 460 && selected.length > 0) || (width <= 680 && sorting);
   const focus = lib.get(selection.focus) ?? selected[0];
   const [previewMark, setPreviewMark] = useState<Mark>();
   const [previewId, setPreviewId] = useState('');
@@ -847,10 +853,14 @@ export function Workspace({
                 onClick={undo}
               />
             )}
-            <span className="summary-count">
-              {sorting ? '正在按名称排序…　' : ''}
-              {selected.length > 0 ? '已选 ' + selected.length + ' / ' : ''}
-              {items.length.toLocaleString()} 项素材
+            <span className="summary-count" title={countLabel}>
+              <span className={compactCount ? 'sr-only' : undefined}>{countLabel}</span>
+              {compactCount && (
+                <span aria-hidden="true">
+                  {sorting && <LoaderCircle className="spinning" size={12} />}
+                  {counts}
+                </span>
+              )}
             </span>
             {view !== 'list' && (
               <div className="size-controls">

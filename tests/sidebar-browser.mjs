@@ -248,7 +248,8 @@ try {
           // Exercise the six-digit counter width without seeding 100k assets in CI.
           const counter = node.querySelector('b').lastChild;
           const original = counter.nodeValue;
-          if (sixDigits) counter.nodeValue = '100000';
+          const digits = (100000).toLocaleString();
+          if (sixDigits) counter.nodeValue = digits;
           const box = node.getBoundingClientRect();
           const visible = [...node.querySelectorAll('button')].every((button) => {
             const r = button.getBoundingClientRect();
@@ -263,6 +264,26 @@ try {
           return visible && box.left >= 0 && box.right <= innerWidth;
         }, sixDigits),
         'selection controls clipped at ' + width + 'px',
+      );
+      assert(
+        await page.locator('footer').evaluate((footer, sixDigits) => {
+          const summary = footer.querySelector('.summary-count');
+          const numbers = summary.querySelector('[aria-hidden="true"]').lastChild;
+          const original = numbers.nodeValue;
+          const label = '已选 ' + original + ' 项素材';
+          if (summary.title !== label || summary.querySelector('.sr-only').textContent !== label)
+            return false;
+          const digits = (100000).toLocaleString();
+          if (sixDigits) numbers.nodeValue = digits + ' / ' + digits;
+          const fits =
+            summary.clientHeight <= 20 &&
+            footer.scrollWidth <= footer.clientWidth &&
+            footer.querySelector('input[type="range"]').clientWidth >= 32 &&
+            [...footer.querySelectorAll('button')].every((el) => el.clientWidth >= 24);
+          if (sixDigits) numbers.nodeValue = original;
+          return fits;
+        }, sixDigits),
+        'compact footer clipped at ' + width + 'px',
       );
     }
   }
