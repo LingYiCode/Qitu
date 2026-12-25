@@ -3,6 +3,7 @@ import {
   applyChange,
   createFolder,
   descendantIds,
+  isVideo,
   newId,
   normalize,
   uniqueNames,
@@ -104,9 +105,11 @@ export class Library {
     this.pending = job.catch(() => {});
     return job;
   }
-  async undo() {
+  async undo(expectedRevision?: number) {
     let label: string | undefined;
     await this.run(() => {
+      if (expectedRevision !== undefined && this.revision !== expectedRevision)
+        throw new Error('素材库已变动，请关闭窗口后检查撤销记录');
       const task = this.history.at(-1);
       if (!task) return;
       label = task.label;
@@ -166,6 +169,59 @@ export class Library {
     return this.edit([id], '删除标注', (a) => {
       if (a.removed) throw new Error('请先恢复素材');
       return { marks: a.marks?.filter((m) => m.id !== markId) };
+    });
+  }
+  mergeImages(keep: Asset, selected: readonly Asset[]) {
+    const sources = [keep, ...selected];
+    return this.run((catalog) => {
+      if (sources.length < 2) throw new Error('请选择要合并的图片');
+      const ids = new Set<string>();
+      for (const item of sources) {
+        // The scan captures immutable records. Check inside the write queue so
+        // a pending edit, removal or import cannot be overwritten by old results.
+        if (!item || catalog.assets.get(item.id) !== item || item.removed)
+          throw new Error('图片已变动，请重新扫描');
+        if (isVideo(item.ext) || ids.has(item.id)) throw new Error('请选择不同的图片');
+        ids.add(item.id);
+      }
+      const modified = Date.now();
+      const tags: string[] = [];
+      const folders = new Set<string>();
+      const notes = new Set<string>();
+      const links = new Set<string>();
+      let rating = 0;
+      let favorite = false;
+      for (const item of sources) {
+        for (const tag of item.tags) tags.push(tag);
+        for (const id of item.folders) folders.add(id);
+        if (item.note.trim()) notes.add(item.note);
+        if (item.source.trim()) links.add(item.source);
+        // A different crop may share a fingerprint. Keep region coordinates
+        // only on their own original and copy the text with its provenance.
+        if (item !== keep && item.marks?.length)
+          notes.add(
+            item.name + '.' + item.ext + ' · 标注\n' + item.marks.map((m) => m.text).join('\n'),
+          );
+        rating = Math.max(rating, item.rating);
+        favorite ||= item.favorite;
+      }
+      const source = links.values().next().value ?? '';
+      for (const link of links) if (link !== source) notes.add(link);
+      const merged: Asset = {
+        ...keep,
+        modified,
+        tags: uniqueNames(tags),
+        folders: [...folders],
+        rating,
+        favorite,
+        source,
+        note: [...notes].join('\n\n'),
+      };
+      const put = [
+        merged,
+        ...sources.slice(1).map((item) => ({ ...item, removed: modified, modified })),
+      ];
+      return { change: { put }, label: '合并相似图片' };
     });
   }
   trash(ids: string[], removed = true) {

@@ -45,8 +45,9 @@ function Picture({ item, transform }: { item: Asset; transform: string }) {
     </div>
   );
 }
-export function Compare({ close }: { close: () => void }) {
-  const { selected } = useDesk();
+export function Compare({ close, pair }: { close: () => void; pair?: readonly [Asset, Asset] }) {
+  const desk = useDesk();
+  const selected = pair ?? desk.selected;
   const [overlay, setOverlay] = useState(false);
   const [swap, setSwap] = useState(false);
   const [split, setSplit] = useState(50);

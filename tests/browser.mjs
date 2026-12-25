@@ -6,6 +6,7 @@ import { resolve, join, delimiter } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 import { chromium } from 'playwright';
+import { scanBrowser } from './scan-browser.mjs';
 
 // The only files and data opened by this suite live in its isolated browser context.
 function pixel(r, g, b) {
@@ -422,6 +423,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.preview video')?.currentTime >= 0.3);
   assert(await player.evaluate((v) => v.paused && v.currentTime < 0.35));
   await button('关闭预览').click();
+  await scanBrowser(browser, shots);
   assert.deepEqual(errors, []);
   console.log('Offline interaction checks passed. Screenshots in ' + shots);
 } finally {

@@ -17,6 +17,7 @@ import { visualModule } from '../core/visual.ts';
 import { Rename } from './Rename.tsx';
 import { Jump } from './Jump.tsx';
 import { MarkEditor } from './Marks.tsx';
+import { Scan } from './Scan.tsx';
 import { Rules } from './Rules.tsx';
 import { Logo, Modal } from './common.tsx';
 import { messageOf, useDesk, type ModalRequest, type StorageAction } from './desk.ts';
@@ -257,6 +258,8 @@ export function Dialogs({ request }: { request: ModalRequest }) {
       return <Jump assign={request.assign} close={close} />;
     case 'mark':
       return <MarkEditor request={request} close={close} />;
+    case 'scan':
+      return <Scan close={close} />;
     case 'rules':
       return <Rules close={close} />;
     case 'library':

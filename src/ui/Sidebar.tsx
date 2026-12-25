@@ -18,6 +18,7 @@ import {
   PencilLine,
   Plus,
   Minus,
+  ScanSearch,
   Settings2,
   Sparkles,
   Sun,
@@ -438,6 +439,10 @@ export function Sidebar() {
             <small>{key === 'all' ? summary.total : summary[key]}</small>
           </button>
         ))}
+        <button className="nav-link" onClick={() => show({ type: 'scan' })}>
+          <ScanSearch size={17} />
+          <span>相似图查重</span>
+        </button>
         <Folders />
         <SmartFolders />
         <TagGroup />

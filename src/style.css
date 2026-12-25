@@ -2,6 +2,7 @@
 @import './ui/shell.css';
 @import './ui/gallery.css';
 @import './ui/panels.css';
+@import './ui/scan.css';
 
 :root {
   color-scheme: light;
