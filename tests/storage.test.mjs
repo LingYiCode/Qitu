@@ -103,6 +103,44 @@ test('queued edits compose, failed metadata commits leave previous data intact',
   assert.equal((await open(dir)).catalog.assets.size, 2);
 });
 
+test('a bad last batch cannot publish partial edits or overtake queued undo', async () => {
+  const store = new MemoryStore();
+  for (let i = 0; i < 8193; i++) {
+    const item = sample(i);
+    store.initial.assets.set(item.id, item);
+  }
+  const lib = await Library.open(store);
+  const ids = [...lib.catalog.assets.keys()];
+  const filters = { ...emptyFilters, scope: 'starred' };
+  const before = [],
+    after = [],
+    saving = [];
+  const read = () => {
+    const hits = lib.index.query(filters, lib.catalog);
+    assert.equal(hits.length, lib.summary.starred);
+    assert.equal(lib.get(ids.at(-1)).favorite, hits.length === ids.length);
+    return hits.length;
+  };
+  store.persist = async ({ put }) => {
+    assert.equal(put.length, ids.length);
+    before.push(read());
+    return 0;
+  };
+  lib.subscribe(() => after.push(read()));
+  lib.watchSaving((busy) => saving.push(busy));
+  const invalid = lib.edit(ids, '无效评分', (_, i) => ({ rating: i === ids.length - 1 ? 6 : 3 }));
+  const edit = lib.edit(ids, '收藏', () => ({ favorite: true }));
+  const undo = lib.undo();
+  await assert.rejects(invalid, /索引格式错误/);
+  await edit;
+  assert.equal(await undo, '收藏');
+  assert.deepEqual(before, [0, ids.length]);
+  assert.deepEqual(after, [ids.length, 0]);
+  assert.deepEqual(saving, [false, true, false]);
+  assert.equal(lib.snapshot(), 2);
+  assert.equal(lib.get(ids[0]).rating, 0);
+});
+
 test('stale tabs must reopen instead of replacing newer records', async (t) => {
   const dir = await temporary(t);
   const a = await open(dir),

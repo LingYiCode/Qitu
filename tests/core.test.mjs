@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyFilters, newCatalog, sourceLink, safeName, formatBytes } from '../src/core/model.ts';
-import { SearchIndex, parseQuery, summarize } from '../src/core/search.ts';
+import { Counts, SearchIndex, parseQuery, summarize } from '../src/core/search.ts';
 import { differenceHash, distance, hamming, palette, toLab } from '../src/core/color.ts';
 import { layout } from '../src/core/layout.ts';
 import { sample } from './fixtures.mjs';
@@ -71,6 +71,27 @@ test('summary and scopes agree and ancestors are counted once', () => {
   assert.equal(stats.tags.get('蓝色'), 2);
   assert.deepEqual(query({ scope: 'trash' }), [four]);
 });
+test('metadata edits preserve sibling and ancestor counts across trash and time boundaries', () => {
+  const copy = { ...catalog, assets: new Map(catalog.assets) };
+  let counts = new Counts(copy, now);
+  function edit(fields, at = now) {
+    const item = { ...copy.assets.get(one.id), ...fields };
+    counts = counts.update(copy, { put: [item] }, at);
+    copy.assets.set(one.id, item);
+    assert.deepEqual(counts.value, summarize(copy, at));
+  }
+  edit({ favorite: false });
+  edit({ note: '备注', rating: 3 });
+  edit({ tags: ['天空'], favorite: true });
+  edit({ folders: [] });
+  edit({ removed: now });
+  edit({ favorite: false });
+  edit({ removed: 0 });
+  edit({ ext: 'webp' });
+  edit({ size: 12 });
+  edit({ created: now - 7 * 86400000 + 1 });
+  edit({ favorite: true }, now + 60000);
+});
 test('index updates invalidate cached sorting and text', () => {
   const idx = new SearchIndex([one]);
   const changed = { ...one, name: '暮色' };
@@ -122,7 +143,7 @@ test('names and source links cannot escape the intended destination', () => {
 });
 
 test('incremental ordering, filtered results and counts match a fresh index across edits', async () => {
-  const { Counts, sortNames } = await import('../src/core/search.ts');
+  const { sortNames } = await import('../src/core/search.ts');
   const { applyChange } = await import('../src/core/model.ts');
   const c = newCatalog();
   const orderings = [

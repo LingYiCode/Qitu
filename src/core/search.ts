@@ -96,6 +96,21 @@ export class Counts {
     this.value = { ...this.value };
     for (const item of change.put ?? []) {
       const old = before.assets.get(item.id);
+      // Metadata edits retain the original tag and folder arrays. Avoid walking
+      // every tag and ancestor twice when only the favorite count can change.
+      if (
+        old &&
+        old.tags === item.tags &&
+        old.folders === item.folders &&
+        old.removed === item.removed &&
+        old.created === item.created &&
+        old.size === item.size &&
+        old.ext === item.ext
+      ) {
+        if (!item.removed && old.favorite !== item.favorite)
+          this.value.starred += item.favorite ? 1 : -1;
+        continue;
+      }
       if (old) this.add(old, -1);
       this.add(item, 1);
     }

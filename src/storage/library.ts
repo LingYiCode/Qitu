@@ -27,6 +27,27 @@ export type ImportStats = { added: number; duplicates: number; restored: number 
 type Task = { change: Change; label?: string; media?: Map<string, Media>; undo?: boolean };
 type History = { label: string; inverse: Change };
 
+const batchThreshold = 8192;
+
+async function eachBatch(
+  items: Iterable<Asset>,
+  visit: (put: Asset[]) => void,
+  start = performance.now(),
+) {
+  let batch: Asset[] = [];
+  for (const item of items) {
+    batch.push(item);
+    if (batch.length < 2048) continue;
+    visit(batch);
+    batch = [];
+    if (performance.now() - start >= 6) {
+      await yieldToBrowser();
+      start = performance.now();
+    }
+  }
+  if (batch.length) visit(batch);
+}
+
 export class Library {
   readonly store: Store;
   readonly catalog: Catalog;
@@ -52,27 +73,15 @@ export class Library {
   // short slices while the opening screen is still interactive.
   static async open(store: Store) {
     const { assets } = store.initial;
-    if (assets.size < 8192) return new Library(store);
+    if (assets.size < batchThreshold) return new Library(store);
     const empty = { ...store.initial, assets: new Map<string, Asset>() };
     const now = Date.now();
     const counts = new Counts(empty, now);
     const index = new SearchIndex([]);
-    let batch: Asset[] = [];
-    let start = performance.now();
-    for (const item of assets.values()) {
-      batch.push(item);
-      if (batch.length === 2048) {
-        counts.update(empty, { put: batch }, now);
-        index.update(batch);
-        batch = [];
-        if (performance.now() - start >= 6) {
-          await yieldToBrowser();
-          start = performance.now();
-        }
-      }
-    }
-    counts.update(empty, { put: batch }, now);
-    index.update(batch);
+    await eachBatch(assets.values(), (put) => {
+      counts.update(empty, { put }, now);
+      index.update(put);
+    });
     return new Library(store, { counts, index });
   }
   subscribe = (fn: () => void) => {
@@ -110,12 +119,19 @@ export class Library {
     const job = this.pending
       .then(async () => {
         const catalog = this.catalog;
+        const start = performance.now();
         const task = makeTask(catalog);
         if (!task) return;
         const { change, media, label, undo } = task;
         if (!change.put?.length && !change.remove?.length && !change.folders && !change.smart)
           return;
-        validateChange(change);
+        // Yield only while validating private changes. The queue stays locked
+        // until persistence, history, counts and the index all agree.
+        if (change.put && change.put.length >= batchThreshold) {
+          const { put, ...rest } = change;
+          validateChange(rest);
+          await eachBatch(put, (batch) => validateChange({ put: batch }), start);
+        } else validateChange(change);
         this.warnings += await this.store.persist(change, media ?? new Map(), catalog);
         if (label) {
           const inverse: Change = {};
