@@ -26,7 +26,7 @@ import { formatBytes, formatDuration, isVideo, type Asset, type Mark } from '../
 import { IconButton, Rating } from './common.tsx';
 import { Inspector } from './Inspector.tsx';
 import { isEditable, useDesk } from './desk.ts';
-import { Thumbnail, useMedia, useWarmPreviews } from './media.tsx';
+import { Thumbnail, useMedia, useWarmPreviews, type PendingRead } from './media.tsx';
 import { usePreviewMotion } from './useGalleryMotion.ts';
 import { usePresentation } from './usePresentation.ts';
 
@@ -61,7 +61,8 @@ export function Preview({
       dialog.current?.querySelector<HTMLInputElement>('input[aria-label="添加标签"]')?.focus(),
     );
   };
-  const media = useMedia(lib, item, false);
+  const held = useRef<(PendingRead & { key: string }) | null>(null);
+  const media = useMedia(lib, item, false, held);
   useWarmPreviews(lib, items, index);
   const area = useRef<HTMLDivElement>(null);
   const [bounds, setBounds] = useState({ width: 0, height: 0 });
@@ -227,9 +228,14 @@ export function Preview({
       if (event.key === 'Escape' && drawing) setDrawing(false);
       else if (event.key === 'Escape' && selectedMark) setActive('');
       else if (event.key.toLowerCase() === 'c' && !event.repeat) annotate();
-      else if (event.key === 'ArrowLeft') move(index - 1);
-      else if (event.key === 'ArrowRight') move(index + 1);
-      else if (event.key === ' ' || event.key === 'Enter' || event.key === 'Escape') {
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        const next = index + (event.key === 'ArrowRight' ? 1 : -1);
+        const target = items[next];
+        if (target)
+          held.current =
+            event.repeat && !isVideo(target.ext) ? { key: event.key, id: target.id } : null;
+        move(next);
+      } else if (event.key === ' ' || event.key === 'Enter' || event.key === 'Escape') {
         if (video && event.key === ' ') {
           const player = area.current?.querySelector('video');
           if (player) {
@@ -254,6 +260,28 @@ export function Preview({
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
   });
+  useEffect(() => {
+    const listeners = new AbortController();
+    const clear = () => {
+      held.current = null;
+    };
+    const release = (event: KeyboardEvent) => {
+      const request = held.current;
+      if (!request || request.key !== event.key) return;
+      if (
+        event.isComposing ||
+        isEditable(event.target) ||
+        document.querySelector('.floating, dialog.dialog[open]')
+      )
+        return clear();
+      // Keyup can arrive before the new item's effect registers its timer.
+      request.released = true;
+      request.start?.();
+    };
+    window.addEventListener('keyup', release, { capture: true, signal: listeners.signal });
+    window.addEventListener('blur', clear, { signal: listeners.signal });
+    return () => listeners.abort();
+  }, []);
   const start = Math.max(0, Math.min(items.length - 9, index - 4));
   return (
     <dialog

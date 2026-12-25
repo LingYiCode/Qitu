@@ -151,6 +151,84 @@ try {
   await page.waitForFunction(() => document.querySelector('.original')?.naturalWidth === 1536);
   assert.deepEqual(await page.evaluate(() => copies), [firstId, firstId]);
   await page.keyboard.press('Escape');
+  await page.reload();
+  await first.locator('canvas[data-ready]').waitFor();
+  await first.dblclick();
+  await page.waitForFunction(() => originalReads.length === 2);
+  // Hold both timers so a slow CI frame cannot impersonate an early key release.
+  const trace = await page.evaluate(async () => {
+    const later = window.setTimeout,
+      cancel = window.clearTimeout;
+    const pending = new Set();
+    const states = [];
+    const ids = [...document.querySelectorAll('.asset')].map((card) => card.dataset.id);
+    window.setTimeout = (fn, ms, ...args) => {
+      const id = later(fn, ms === 70 || ms === 100 ? 30000 : ms, ...args);
+      if (ms === 70) pending.add(id);
+      return id;
+    };
+    window.clearTimeout = (id) => {
+      pending.delete(id);
+      cancel(id);
+    };
+    const sample = () =>
+      states.push([
+        parseInt(document.querySelector('.preview-count')?.textContent) || 0,
+        pending.size,
+        originalReads.length,
+      ]);
+    const key = async (key, repeat = false) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, repeat }));
+      await new Promise((resolve) => later(resolve, 0));
+    };
+    const up = (key, target = window) => target.dispatchEvent(new KeyboardEvent('keyup', { key }));
+    await key('ArrowRight');
+    await key('ArrowRight', true);
+    await key('ArrowRight', true);
+    up('ArrowLeft');
+    up('z');
+    sample();
+    up('ArrowRight');
+    up('ArrowRight');
+    sample();
+    await key('ArrowLeft');
+    up('ArrowLeft');
+    sample();
+    await key('ArrowLeft', true);
+    up('ArrowLeft');
+    sample();
+    await key('ArrowLeft', true);
+    up('ArrowLeft', document.querySelector('input'));
+    sample();
+    await key('ArrowRight');
+    await key('ArrowRight', true);
+    window.dispatchEvent(new Event('blur'));
+    up('ArrowRight');
+    sample();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', repeat: true }));
+    up('ArrowRight');
+    await new Promise((resolve) => later(resolve, 0));
+    sample();
+    await key('ArrowRight', true);
+    await key('Escape');
+    up('ArrowRight');
+    sample();
+    window.setTimeout = later;
+    window.clearTimeout = cancel;
+    return { states, reads: originalReads.map((id) => ids.indexOf(id) + 1) };
+  });
+  // Current position, pending 70ms timers, cumulative original reads.
+  assert.deepEqual(trace.states, [
+    [4, 1, 2], // Wrong direction and Z ignored.
+    [4, 0, 3], // Releasing right twice reads once.
+    [3, 1, 3], // Ordinary taps retain their delay.
+    [2, 0, 4], // Releasing left.
+    [1, 1, 4], // Editable field.
+    [3, 1, 4], // Window blur.
+    [4, 0, 5], // Released before the effect.
+    [0, 0, 5], // Closed before releasing.
+  ]);
+  assert.deepEqual(trace.reads, [1, 2, 4, 2, 4]);
   for (const fallback of ['failed', 'absent']) {
     await page.evaluate((mode) => {
       sessionStorage.fallback = mode;
@@ -164,7 +242,7 @@ try {
     await page.keyboard.press('Escape');
   }
   assert.deepEqual(errors, []);
-  console.log('缩略图透明度、缩放、高分屏、相邻图复用和位图回退通过');
+  console.log('缩略图透明度、缩放、高分屏、相邻图复用、长按松键和位图回退通过');
 } finally {
   await browser.close();
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, memo, type RefObject } from 'react';
 import { ImageOff } from 'lucide-react';
 import { previewNeighbors, thumbnailSize } from '../core/media.ts';
 import { acquireFrame, MediaCache } from '../core/media-cache.ts';
@@ -22,7 +22,14 @@ export function clearUrls(lib: Library) {
   caches.delete(lib);
 }
 
-export function useMedia(lib: Library, item: Asset, thumb: boolean) {
+export type PendingRead = { id: string; released?: boolean; start?: () => void };
+
+export function useMedia(
+  lib: Library,
+  item: Asset,
+  thumb: boolean,
+  pending?: RefObject<PendingRead | null>,
+) {
   const key = (thumb ? 't' : 'o') + item.id;
   const [state, setState] = useState<{ key: string; url?: string; error?: boolean }>();
   const last = useRef(-Infinity);
@@ -30,7 +37,15 @@ export function useMedia(lib: Library, item: Asset, thumb: boolean) {
     const cache = mediaCache(lib);
     let active = true;
     let release: (() => void) | undefined;
+    const request = pending?.current?.id === item.id ? pending.current : null;
+    let timer: number | undefined;
+    function cancelDelay() {
+      if (timer !== undefined) clearTimeout(timer);
+      // A later repeat may already own the next item's request.
+      if (request && pending?.current === request) pending.current = null;
+    }
     function start() {
+      cancelDelay();
       const handle = cache.acquire(item, thumb);
       release = handle.release;
       handle.url().then(
@@ -45,19 +60,20 @@ export function useMedia(lib: Library, item: Asset, thumb: boolean) {
     // During key repeat, show the cached thumbnail immediately and skip
     // expensive decodes of intermediate originals. A single step is immediate.
     const now = performance.now();
-    let timer: number | undefined;
     if (
       !thumb &&
+      !request?.released &&
       now - last.current < 110 &&
       !cache.peek(item, false) &&
       item.width * item.height > 1000000
-    )
+    ) {
       timer = window.setTimeout(start, 70);
-    else start();
+      if (request) request.start = start;
+    } else start();
     last.current = now;
     return () => {
       active = false;
-      clearTimeout(timer);
+      cancelDelay();
       release?.();
     };
   }, [lib, key]);
