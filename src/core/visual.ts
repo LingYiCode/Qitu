@@ -50,6 +50,7 @@ export class VisualIndex {
   private lab: Float64Array;
   private result: Uint32Array;
   private wasm?: Kernel;
+  private packed = 0;
 
   constructor(rows: Row[], module: WebAssembly.Module | null = visualModule()) {
     this.rows = rows;
@@ -69,7 +70,14 @@ export class VisualIndex {
     }
     this.bits = new Uint32Array(buffer, offset, rows.length * 8);
     this.lab = new Float64Array(buffer, offset, rows.length * 4);
-    for (let i = 0; i < rows.length; i++) {
+  }
+
+  // Warm part of the table while idle. A foreground request only has to
+  // finish the unfilled tail before reading flags or submitting a query.
+  fill(amount = Infinity) {
+    const { rows } = this;
+    const end = Math.min(this.packed + amount, rows.length);
+    for (let i = this.packed; i < end; i++) {
       const { item, colors } = rows[i];
       this.flags[i] = item.removed ? 0 : 1;
       this.bits[i * 8] = word(item.fingerprint, 8);
@@ -81,14 +89,18 @@ export class VisualIndex {
         this.lab[i * 4 + 3] = color[2];
       }
     }
+    this.packed = end;
+    return end === rows.length;
   }
 
   beginFilter() {
+    this.fill();
     const { flags } = this;
     for (let i = 0; i < flags.length; i++) flags[i] &= 1;
   }
 
   nearest(seed: Row, filtered = false) {
+    this.fill();
     const index = this.rows.indexOf(seed);
     if (index < 0) return [];
     const mask = filtered ? 2 : 1;

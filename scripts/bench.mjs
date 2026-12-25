@@ -7,7 +7,7 @@ import { layout } from '../src/core/layout.ts';
 import { sample } from '../tests/fixtures.mjs';
 
 const useRust = process.argv.includes('--rust');
-const count = Number(process.argv.slice(2).find((x) => x !== '--rust') || 100000);
+const count = Number(process.argv.slice(2).find((x) => x !== '--rust' && x !== '--cold') || 100000);
 const kernel = useRust
   ? new WebAssembly.Module(await (await import('./rust.mjs')).buildRust(true))
   : null;
@@ -87,6 +87,27 @@ const first = timed(() => search.query(emptyFilters, library));
 console.log(
   '建立索引 ' + init.ms.toFixed(2) + ' ms    首次排序查询 ' + first.ms.toFixed(2) + ' ms',
 );
+if (!process.argv.includes('--cold') && search.canWarm) {
+  const samples = [];
+  let done = false;
+  while (!done) {
+    const slice = timed(() => search.warm());
+    done = slice.result;
+    samples.push(slice.ms);
+  }
+  samples.sort((a, b) => a - b);
+  console.log(
+    '模拟空闲预热 ' +
+      samples.length +
+      ' 片 · 累计 ' +
+      samples.reduce((a, b) => a + b, 0).toFixed(2) +
+      ' ms · 单片 p95 ' +
+      samples[Math.ceil(0.95 * samples.length) - 1].toFixed(2) +
+      ' ms · 最大 ' +
+      samples.at(-1).toFixed(2) +
+      ' ms',
+  );
+} else console.log('跳过空闲预热');
 measure(
   '关键词检索',
   (i) => search.query({ ...emptyFilters, text: names[i % 10].slice(0, 2) }, library).length,
@@ -98,6 +119,21 @@ measure(
       { ...emptyFilters, text: '-日出', tags: [tags[i % 8]], rating: 3, minWidth: 1200 },
       library,
     ).length,
+);
+measure(
+  '连续输入完整关键词',
+  (i) => {
+    let total = 0;
+    const value = names[i % names.length];
+    for (let len = 1; len <= value.length; len++)
+      total += search.query({ ...emptyFilters, text: value.slice(0, len) }, library).length;
+    return total;
+  },
+  20,
+);
+measure(
+  '单标签检索',
+  (i) => search.query({ ...emptyFilters, tags: [tags[i % tags.length]] }, library).length,
 );
 console.log(
   '首次色彩检索 ' +

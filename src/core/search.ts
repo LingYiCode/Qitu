@@ -123,8 +123,96 @@ type Sorted = {
   desc: boolean;
   rows: Entry[];
   active?: Asset[];
-  last?: { term: string; field: SearchField; rows: Entry[] };
+  last?: { term: string; field: SearchField; ordinals: number[] };
 };
+// The active sort keeps 13 bytes of hints and 33 of visual data per row.
+// Limit the opportunistic pass to about 11.5 MiB of packed records.
+// Larger libraries still have the same on-demand search path.
+const batch = 1024;
+const maxWarmRows = 262144;
+const removed = 8,
+  favorite = 16,
+  untagged = 32,
+  loose = 64;
+function bit(n: number) {
+  return 1 << (Math.imul(n, 0x9e3779b1) >>> 27);
+}
+// Character and pair signatures can only rule out impossible matches. A
+// candidate still needs a real substring check, including for hash collisions.
+function textBits(text: string) {
+  let chars = 0,
+    pairs = 0,
+    previous = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    chars |= bit(c);
+    if (i) pairs |= bit((previous << 16) | c);
+    previous = c;
+  }
+  return [chars, pairs];
+}
+function matchTags(stored: number, selected: number, any: boolean) {
+  return any ? (stored & selected) !== 0 : (stored & selected) === selected;
+}
+class Hints {
+  readonly rows: Entry[];
+  readonly chars: Uint32Array;
+  readonly pairs: Uint32Array;
+  readonly tags: Uint32Array;
+  readonly states: Uint8Array;
+  private packed = 0;
+  // Tags in the first 32 slots have exact membership bits. Unindexed tags
+  // are checked against original strings. No dictionary grows with the library.
+  private slots = new Map<string, number>();
+  mask(tags: string[]) {
+    let bits = 0;
+    for (const tag of tags) {
+      const value = this.slots.get(tag);
+      if (!value) return 0;
+      bits |= value;
+    }
+    return bits;
+  }
+  constructor(rows: Entry[]) {
+    this.rows = rows;
+    this.chars = new Uint32Array(rows.length);
+    this.pairs = new Uint32Array(rows.length);
+    this.tags = new Uint32Array(rows.length);
+    this.states = new Uint8Array(rows.length);
+  }
+  get ready() {
+    return this.packed === this.rows.length;
+  }
+  write(i: number) {
+    const { text, item } = this.rows[i];
+    // Saturate the signature for long notes and URLs to bound idle work.
+    const [chars, pairs] = text.length > 256 ? [-1, -1] : textBits(text);
+    this.chars[i] = chars;
+    this.pairs[i] = pairs;
+    let bits = 0;
+    for (const tag of item.tags) {
+      let value = this.slots.get(tag);
+      if (!value && this.slots.size < 32) {
+        value = 1 << this.slots.size;
+        this.slots.set(tag, value);
+      }
+      bits |= value ?? 0;
+    }
+    this.tags[i] = bits;
+    this.states[i] =
+      item.rating |
+      (item.removed ? removed : 0) |
+      (item.favorite ? favorite : 0) |
+      (item.tags.length ? 0 : untagged) |
+      (item.folders.length ? 0 : loose);
+  }
+  fill() {
+    const end = Math.min(this.packed + batch, this.rows.length);
+    for (let i = this.packed; i < end; i++) this.write(i);
+    this.packed = end;
+  }
+}
+
 const searchText = (item: Asset) => {
   const fields = [item.name + '.' + item.ext, ...item.tags, item.note, item.source];
   if (item.marks) for (const m of item.marks) fields.push(m.text);
@@ -217,6 +305,7 @@ export class SearchIndex {
   private next = 0;
   private namesVersion = 0;
   private visual?: VisualIndex;
+  private hints?: Hints;
   private kernel?: WebAssembly.Module | null;
   constructor(items: Iterable<Asset>, module?: WebAssembly.Module | null) {
     this.kernel = module;
@@ -230,9 +319,25 @@ export class SearchIndex {
     if (this.views.size > 4) {
       const oldest = this.views.keys().next().value!;
       if (this.visual?.rows === this.views.get(oldest)?.rows) this.visual = undefined;
+      if (this.hints?.rows === this.views.get(oldest)?.rows) this.hints = undefined;
       this.views.delete(oldest);
     }
     return view;
+  }
+  // Do not construct uncached sorts or delay the initial gallery render.
+  get canWarm() {
+    return this.rows.size >= 4096 && this.rows.size <= maxWarmRows;
+  }
+  warm(order: Order = defaultOrder) {
+    const view = this.views.get(order.key + order.desc);
+    if (!view || !this.canWarm) return true;
+    if (this.hints?.rows !== view.rows) this.hints = new Hints(view.rows);
+    if (!this.hints.ready) {
+      this.hints.fill();
+      return false;
+    }
+    if (this.visual?.rows !== view.rows) this.visual = new VisualIndex(view.rows, this.kernel);
+    return this.visual.fill(batch);
   }
   hasNames(desc: boolean) {
     return this.views.has('name' + desc);
@@ -325,6 +430,10 @@ export class SearchIndex {
         if (view.active) view.active = next;
       }
       if ((del.size || add.length) && this.visual?.rows === view.rows) this.visual = undefined;
+      if (this.hints?.rows === view.rows) {
+        if (del.size || add.length || changes.size > 8) this.hints = undefined;
+        else for (const row of changes.keys()) this.hints.write(view.rows.indexOf(row));
+      }
       reinsert(view, add, del);
     }
   }
@@ -353,6 +462,7 @@ export class SearchIndex {
     if (seed && this.visual?.rows !== view.rows)
       this.visual = new VisualIndex(view.rows, this.kernel);
     const ranking = seed ? this.visual : undefined;
+    const hints = this.hints?.rows === view.rows && this.hints.ready ? this.hints : undefined;
     const plain =
       scope === 'all' &&
       !ext &&
@@ -369,23 +479,29 @@ export class SearchIndex {
       if (literal) {
         // Extending a single keyword can only narrow its previous result.
         const prior = view.last;
-        const rows =
-          prior && field === prior.field && literal.startsWith(prior.term) ? prior.rows : view.rows;
-        const matches: Entry[] = [];
-        if (field === 'all') {
-          for (const row of rows)
-            if (!row.item.removed && row.text.includes(literal)) {
-              result.push(row.item);
-              matches.push(row);
-            }
-        } else {
-          for (const row of rows)
-            if (!row.item.removed && fieldText(row, field).includes(literal)) {
-              result.push(row.item);
-              matches.push(row);
-            }
+        const previous =
+          prior && field === prior.field && literal.startsWith(prior.term) ? prior.ordinals : null;
+        const ordinals: number[] = [];
+        const rows = view.rows;
+        const [chars, pairs] = hints ? textBits(literal.slice(0, 16)) : [0, 0];
+        const end = previous ? previous.length : rows.length;
+        for (let at = 0; at < end; at++) {
+          const i = previous ? previous[at] : at;
+          if (
+            hints &&
+            ((hints.chars[i] & chars) !== chars ||
+              (hints.pairs[i] & pairs) !== pairs ||
+              hints.states[i] & removed)
+          )
+            continue;
+          const row = rows[i];
+          const value = field === 'all' ? row.text : fieldText(row, field);
+          if (value.includes(literal) && (hints || !row.item.removed)) {
+            result.push(row.item);
+            ordinals.push(i);
+          }
         }
-        view.last = { term: literal, field, rows: matches };
+        view.last = { term: literal, field, ordinals };
         return result;
       }
       if (view.active) return view.active;
@@ -395,7 +511,48 @@ export class SearchIndex {
     }
     const since = now - 7 * 86400000;
     ranking?.beginFilter();
+    const bits = hints && tags.length ? hints.mask(tags) : 0;
+    const required =
+      scope === 'trash'
+        ? removed
+        : scope === 'starred'
+          ? favorite
+          : scope === 'untagged'
+            ? untagged
+            : scope === 'loose'
+              ? loose
+              : 0;
+    const stateMask = required | removed;
+    const shortcut =
+      hints &&
+      !seed &&
+      !test &&
+      !ext &&
+      !shape &&
+      !minHeight &&
+      !minWidth &&
+      !conditions &&
+      (!tags.length || (bits && tagMode !== 'exact')) &&
+      !omitTags.length &&
+      scope !== 'recent' &&
+      !folders;
+    if (shortcut) {
+      for (let i = 0; i < hints.states.length; i++) {
+        const state = hints.states[i];
+        if ((state & stateMask) !== required || (state & 7) < rating) continue;
+        if (bits && !matchTags(hints.tags[i], bits, tagMode === 'any')) continue;
+        if (color && !nearColor(view.rows[i], color, tolerance * tolerance)) continue;
+        result.push(view.rows[i].item);
+      }
+      return result;
+    }
     outer: for (let i = 0; i < view.rows.length; i++) {
+      if (
+        hints &&
+        bits &&
+        ((hints.states[i] & 7) < rating || !matchTags(hints.tags[i], bits, tagMode === 'any'))
+      )
+        continue;
       const row = view.rows[i];
       const a = row.item;
       if (!!a.removed !== (scope === 'trash')) continue;
@@ -411,7 +568,9 @@ export class SearchIndex {
         continue;
       if (shape && !matchesShape(a, shape)) continue;
       if (a.rating < rating || a.width < minWidth || a.height < minHeight) continue;
-      if (tags.length) {
+      if (bits) {
+        if (tagMode === 'exact' && a.tags.length !== tags.length) continue;
+      } else if (tags.length) {
         if (tagMode === 'any') {
           let found = false;
           for (const tag of tags)

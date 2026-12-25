@@ -47,6 +47,7 @@ import {
   type StorageAction,
 } from './desk.ts';
 import { useOrder } from './useOrder.ts';
+import { useWarmSearch } from './useWarmSearch.ts';
 import { clearUrls } from './media.tsx';
 import { IconButton } from './common.tsx';
 import { Sidebar } from './Sidebar.tsx';
@@ -165,6 +166,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
   const eagleRef = useRef<HTMLInputElement>(null);
   const gallery = useRef<GalleryControl>(null);
   const busy = !!progress || scanning !== undefined || !!migration || !!exporting;
+  useWarmSearch(lib.index, effective, revision, !busy && !sorting && deferred.scope !== 'trash');
   const right = !focusMode && details && (showEmptyDetails || (!narrow && items.length > 0));
   const noticeTimer = useRef(0);
   function toast(message: string, undo = false) {
