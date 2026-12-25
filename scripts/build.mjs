@@ -76,7 +76,8 @@ const source = zip(
   ),
 );
 const notices = [];
-if (rust) notices.push('Rust standard library\n' + (await readFile('rust/RUNTIME-LICENSE', 'utf8')));
+if (rust)
+  notices.push('Rust standard library\n' + (await readFile('rust/RUNTIME-LICENSE', 'utf8')));
 for (const dep of ['react', 'react-dom', 'scheduler', 'lucide-react']) {
   const root = 'node_modules/' + dep + '/';
   const version = JSON.parse(await readFile(root + 'package.json', 'utf8')).version;

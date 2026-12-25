@@ -26,6 +26,7 @@ import {
   isVideo,
   formatBytes,
   type Asset,
+  type Mark,
   type Filters,
   type Folder,
 } from '../core/model.ts';
@@ -141,6 +142,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
     [selection, lib, revision],
   );
   const focus = lib.get(selection.focus) ?? selected[0];
+  const [previewMark, setPreviewMark] = useState<Mark>();
   const [previewId, setPreviewId] = useState('');
   const [comparing, setComparing] = useState(false);
   const compare =
@@ -328,7 +330,8 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
       },
     });
   }
-  function preview(item: Asset) {
+  function preview(item: Asset, mark?: Mark) {
+    setPreviewMark(mark);
     select([item.id]);
     setPreviewId(item.id);
   }
@@ -854,6 +857,7 @@ export function Workspace({ lib, storage: changeStorage, recent, resume, dismiss
         {comparing && compare && <Compare close={() => setComparing(false)} />}
         {previewIndex >= 0 && (
           <Preview
+            initialMark={previewMark}
             item={items[previewIndex]}
             index={previewIndex}
             move={move}

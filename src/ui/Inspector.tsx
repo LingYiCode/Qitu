@@ -23,7 +23,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { folderPath, formatBytes, formatDuration, sourceLink, type Asset } from '../core/model.ts';
+import { MarkList } from './Marks.tsx';
+import {
+  folderPath,
+  formatBytes,
+  formatDuration,
+  sourceLink,
+  type Asset,
+  type Mark,
+} from '../core/model.ts';
 import { IconButton, MenuItem, Popup, Rating } from './common.tsx';
 import { idList, useDesk, formatDate } from './desk.ts';
 import { Thumbnail } from './media.tsx';
@@ -320,7 +328,10 @@ function Palette({ item }: { item: Asset }) {
   );
 }
 
-export function Inspector({ close }: { close?: () => void } = {}) {
+export function Inspector({
+  close,
+  onMark,
+}: { close?: () => void; onMark?: (mark: Mark) => void } = {}) {
   const {
     selected,
     focus,
@@ -424,6 +435,9 @@ export function Inspector({ close }: { close?: () => void } = {}) {
                     <Heart size={18} fill={starred ? 'currentColor' : 'none'} />
                   </button>
                 </div>
+                {!many && !!item.marks?.length && (
+                  <MarkList item={item} reveal={onMark ?? ((mark) => preview(item, mark))} />
+                )}
                 {!many && <Palette item={item} />}
                 <Tags items={selected} />
                 <section className="inspector-section">

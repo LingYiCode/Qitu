@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { descendantIds, folderPath, formatBytes } from '../core/model.ts';
 import { visualModule } from '../core/visual.ts';
+import { MarkEditor } from './Marks.tsx';
 import { Rules } from './Rules.tsx';
 import { Logo, Modal } from './common.tsx';
 import { messageOf, useDesk, type ModalRequest, type StorageAction } from './desk.ts';
@@ -35,6 +36,7 @@ const keys = [
   ['放大 / 缩小 / 适应', '+   −   0'],
   ['收藏', 'F'],
   ['评分', '1 – 5，0 清除'],
+  ['框选标注 / 添加视频笔记', '预览时按 C'],
   ['连续评分', '预览时按 A 开关'],
   ['编辑标签', 'T'],
   ['重命名', 'F2'],
@@ -246,6 +248,8 @@ export function Dialogs({ request }: { request: ModalRequest }) {
     case 'confirm':
     case 'folder':
       return <EditorDialog request={request} close={close} />;
+    case 'mark':
+      return <MarkEditor request={request} close={close} />;
     case 'rules':
       return <Rules close={close} />;
     case 'library':

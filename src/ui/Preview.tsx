@@ -4,6 +4,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  ScanLine,
+  Eye,
+  EyeOff,
+  PencilLine,
+  MessageSquarePlus,
   Heart,
   ImageOff,
   Maximize,
@@ -13,7 +18,9 @@ import {
   StepForward,
   X,
 } from 'lucide-react';
-import { formatBytes, isVideo, type Asset } from '../core/model.ts';
+import { MarkOverlay } from './Marks.tsx';
+import { revealRegion } from '../core/marks.ts';
+import { formatBytes, formatDuration, isVideo, type Asset, type Mark } from '../core/model.ts';
 import { IconButton, Rating } from './common.tsx';
 import { Inspector } from './Inspector.tsx';
 import { isEditable, useDesk } from './desk.ts';
@@ -22,20 +29,27 @@ import { Thumbnail, useMedia, useWarmPreviews } from './media.tsx';
 const centered = { scale: 0, x: 0, y: 0 };
 export function Preview({
   item,
+  initialMark,
   index,
   move,
   close,
   notification,
 }: {
   item: Asset;
+  initialMark?: Mark;
   index: number;
   move: (i: number) => void;
   close: () => void;
   notification?: ReactNode;
 }) {
-  const { lib, items, run, favorite, trash, undo, exportItems } = useDesk();
+  const { lib, items, run, favorite, trash, undo, exportItems, show, toast } = useDesk();
   const [details, setDetails] = useState(false);
   const [advance, setAdvance] = useState(false);
+  const [drawing, setDrawing] = useState(false);
+  const [showMarks, setShowMarks] = useState(true);
+  const [active, setActive] = useState('');
+  const selectedMark = item.marks?.find((m) => m.id === active);
+  const firstMark = useRef(initialMark);
   const [loaded, setLoaded] = useState('');
   const openTags = () => {
     setDetails(true);
@@ -53,6 +67,44 @@ export function Preview({
   const video = isVideo(item.ext);
   const scale = pos.scale || fit;
   const dialog = useRef<HTMLDialogElement>(null);
+  function reveal(mark: Mark) {
+    setDrawing(false);
+    setShowMarks(true);
+    setActive(mark.id);
+    const node = area.current!;
+    if (window.innerWidth < 621) setDetails(false);
+    if (mark.kind === 'time') {
+      const player = node.querySelector('video');
+      if (player) {
+        player.pause();
+        player.currentTime = mark.time;
+      }
+    } else {
+      setPos(
+        revealRegion(mark.region, item.width, item.height, node.clientWidth, node.clientHeight),
+      );
+    }
+  }
+  function annotate() {
+    if (item.removed || failed) return;
+    if (video) {
+      const player = area.current?.querySelector('video');
+      if (!player || player.readyState < 1) {
+        toast('正在读取视频，请稍候');
+        return;
+      }
+      player.pause();
+      show({
+        type: 'mark',
+        assetId: item.id,
+        mark: { id: '', text: '', kind: 'time', time: player.currentTime },
+      });
+    } else {
+      setActive('');
+      setShowMarks(true);
+      setDrawing(!drawing);
+    }
+  }
   function rate(rating: number) {
     const step = advance && rating > 0 && index + 1 < items.length;
     run(
@@ -69,6 +121,9 @@ export function Preview({
   }, []);
   useLayoutEffect(() => {
     setPos(centered);
+    setActive('');
+    setDrawing(false);
+    drag.current = null;
     setFailed(false);
     const node = area.current!;
     const update = () =>
@@ -79,6 +134,10 @@ export function Preview({
         ),
       );
     update();
+    if (firstMark.current) {
+      reveal(firstMark.current);
+      firstMark.current = undefined;
+    }
     const observer = new ResizeObserver(update);
     observer.observe(node);
     return () => observer.disconnect();
@@ -127,7 +186,10 @@ export function Preview({
         return;
       }
       if (event.altKey || event.metaKey || event.ctrlKey) return;
-      if (event.key === 'ArrowLeft') move(index - 1);
+      if (event.key === 'Escape' && drawing) setDrawing(false);
+      else if (event.key === 'Escape' && selectedMark) setActive('');
+      else if (event.key.toLowerCase() === 'c' && !event.repeat) annotate();
+      else if (event.key === 'ArrowLeft') move(index - 1);
       else if (event.key === 'ArrowRight') move(index + 1);
       else if (event.key === ' ' || event.key === 'Enter' || event.key === 'Escape') {
         if (video && event.key === ' ') {
@@ -175,6 +237,24 @@ export function Preview({
         </strong>
         {!item.removed && (
           <>
+            {!!item.marks?.length && !video && (
+              <IconButton
+                title={showMarks ? '隐藏标注' : '显示标注'}
+                icon={showMarks ? Eye : EyeOff}
+                onClick={() => {
+                  setDrawing(false);
+                  setActive('');
+                  setShowMarks(!showMarks);
+                }}
+              />
+            )}
+            <IconButton
+              title={video ? '添加视频笔记 (C)' : '框选标注 (C)'}
+              icon={video ? MessageSquarePlus : ScanLine}
+              active={drawing}
+              disabled={failed}
+              onClick={annotate}
+            />
             <button
               className="advance"
               title="评分后自动切换到下一项 (A)"
@@ -206,10 +286,12 @@ export function Preview({
         className="preview-stage"
         ref={area}
         onDoubleClick={() => {
-          if (!video) setPos(Math.abs(scale - 1) < 0.001 ? centered : { scale: 1, x: 0, y: 0 });
+          if (!video && !drawing)
+            setPos(Math.abs(scale - 1) < 0.001 ? centered : { scale: 1, x: 0, y: 0 });
         }}
         onPointerDown={(e) => {
-          if (video || e.button !== 0) return;
+          if (video || drawing || e.button !== 0) return;
+          setActive('');
           drag.current = { x: e.clientX - pos.x, y: e.clientY - pos.y };
           e.currentTarget.setPointerCapture(e.pointerId);
         }}
@@ -232,6 +314,9 @@ export function Preview({
             controls
             playsInline
             preload="metadata"
+            onLoadedMetadata={(e) => {
+              if (selectedMark?.kind === 'time') e.currentTarget.currentTime = selectedMark.time;
+            }}
             onError={() => setFailed(true)}
           />
         ) : (
@@ -258,6 +343,60 @@ export function Preview({
                 onError={() => setFailed(true)}
               />
             )}
+            {!video && showMarks && (drawing || !!item.marks?.length) && (
+              <MarkOverlay
+                key={item.id + String(drawing)}
+                item={item}
+                drawing={drawing}
+                selected={active}
+                zoom={scale / fit}
+                onSelect={(m) => (m.id === active ? setActive('') : setActive(m.id))}
+                onDraw={(region) => {
+                  setDrawing(false);
+                  show({
+                    type: 'mark',
+                    assetId: item.id,
+                    mark: { id: '', text: '', kind: 'area', region },
+                  });
+                }}
+              />
+            )}
+          </div>
+        )}
+        {(drawing || selectedMark) && (
+          <div
+            className="mark-banner"
+            role="status"
+            onPointerDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            {drawing ? (
+              <span>拖动框选标注区域，Esc 取消</span>
+            ) : (
+              selectedMark && (
+                <>
+                  {selectedMark.kind === 'time' && <b>{formatDuration(selectedMark.time)}</b>}
+                  <span>{selectedMark.text}</span>
+                  {!item.removed && (
+                    <IconButton
+                      title="编辑标注"
+                      icon={PencilLine}
+                      size={15}
+                      onClick={() => show({ type: 'mark', assetId: item.id, mark: selectedMark })}
+                    />
+                  )}
+                </>
+              )
+            )}
+            <IconButton
+              title="关闭标注"
+              icon={X}
+              size={15}
+              onClick={() => {
+                setActive('');
+                setDrawing(false);
+              }}
+            />
           </div>
         )}
       </div>
@@ -279,7 +418,7 @@ export function Preview({
           onClick={() => move(index + 1)}
         />
       )}
-      {details && <Inspector close={() => setDetails(false)} />}
+      {details && <Inspector onMark={reveal} close={() => setDetails(false)} />}
       <div className="preview-base">
         <span>
           {item.width} × {item.height}　{formatBytes(item.size)}

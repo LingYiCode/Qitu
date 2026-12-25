@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createContext, useContext } from 'react';
-import type { Asset, Filters, Folder } from '../core/model.ts';
+import type { Asset, Filters, Folder, Mark } from '../core/model.ts';
 import type { Summary } from '../core/search.ts';
 import type { Library } from '../storage/library.ts';
 
@@ -17,6 +17,7 @@ export type ModalRequest =
   | { type: 'confirm'; title: string; body: string; action: string; submit: () => unknown }
   | { type: 'folder'; folder?: Folder; parent?: string; assign?: string[] }
   | { type: 'about' | 'keys' | 'library' | 'rules' }
+  | { type: 'mark'; assetId: string; mark: Mark }
   | { type: 'errors'; messages: string[] };
 
 export type Desk = {
@@ -38,7 +39,7 @@ export type Desk = {
   run: (task: Promise<unknown>, message?: string, undo?: boolean) => void;
   undo: () => void;
   compare?: () => void;
-  preview: (item: Asset) => void;
+  preview: (item: Asset, mark?: Mark) => void;
   rename: (items: Asset[]) => void;
   favorite: (items: Asset[]) => void;
   trash: (items: Asset[]) => void;

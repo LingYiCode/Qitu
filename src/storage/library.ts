@@ -8,6 +8,7 @@ import {
   uniqueNames,
   validateChange,
   type Asset,
+  type Mark,
   type ImportTarget,
   type Catalog,
   type Change,
@@ -122,6 +123,35 @@ export class Library {
         put.push({ ...item, ...updates, id: item.id, ext: item.ext, modified: Date.now() });
       }
       return { change: { put }, label };
+    });
+  }
+  saveMark(id: string, mark: Mark) {
+    const adding = !mark.id;
+    const text = mark.text.trim();
+    const next = { ...mark, text, id: mark.id || newId() };
+    return this.edit(
+      [id],
+      adding ? (mark.kind === 'time' ? '添加视频笔记' : '添加区域标注') : '编辑标注',
+      (a) => {
+        if (a.removed) throw new Error('请先恢复素材');
+        if (!text) throw new Error('请填写标注内容');
+        const marks = [...(a.marks ?? [])];
+        if (adding) marks.push(next);
+        else {
+          const index = marks.findIndex((m) => m.id === mark.id);
+          if (index < 0) throw new Error('这条标注已删除');
+          marks[index] = next;
+        }
+        if (mark.kind === 'time')
+          marks.sort((a, b) => (a.kind === 'time' && b.kind === 'time' ? a.time - b.time : 0));
+        return { marks };
+      },
+    );
+  }
+  removeMark(id: string, markId: string) {
+    return this.edit([id], '删除标注', (a) => {
+      if (a.removed) throw new Error('请先恢复素材');
+      return { marks: a.marks?.filter((m) => m.id !== markId) };
     });
   }
   trash(ids: string[], removed = true) {
