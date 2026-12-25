@@ -94,6 +94,94 @@ test('import can be cancelled between batches without losing committed files', a
   assert.equal(report.added, 8);
   assert.equal(lib.catalog.assets.size, 8);
 });
+
+function largeImages() {
+  const pixels = new Blob([new Uint8Array(2 * 1024 * 1024)]);
+  return fromFiles(Array.from({ length: 10 }, (_, i) => new File([pixels, String(i)], i + '.jpg')));
+}
+
+test('large imports commit one full worker wave and can stop before the next batch', async () => {
+  const lib = new Library(new MemoryStore());
+  const { factory, stats } = processors();
+  const controller = new AbortController();
+  const files = largeImages();
+  const report = await importFiles(
+    lib,
+    files,
+    '',
+    [],
+    controller.signal,
+    (p) => {
+      if (p.added) controller.abort();
+    },
+    factory,
+  );
+  assert(stats.disposed > 0 && stats.disposed <= 4);
+  assert.equal(report.added, stats.disposed);
+  assert.equal(report.done, stats.disposed);
+  assert.equal(stats.decoded, stats.disposed);
+  assert.equal(lib.get(await fileId(files[0].file)).name, '0');
+});
+
+test('a large copy across batches retains its first name and both destinations', async () => {
+  const lib = new Library(new MemoryStore());
+  const { factory, stats } = processors();
+  const files = largeImages();
+  files[0].path = ['首选'];
+  files[8] = { file: new File([files[0].file], '另一份.jpeg'), path: ['备选'] };
+  files[9].file = new File([files[9].file], 'bad.png');
+  const report = await importFiles(
+    lib,
+    files,
+    '',
+    [],
+    new AbortController().signal,
+    () => {},
+    factory,
+  );
+  assert.equal(report.done, 10);
+  assert.equal(report.added, 8);
+  assert.equal(report.duplicates, 1);
+  assert.equal(report.failed, 1);
+  assert.equal(stats.decoded, 9);
+  const first = lib.get(await fileId(files[0].file));
+  assert.equal(first.name, '0');
+  assert.equal(first.ext, 'jpg');
+  assert.equal(first.folders.length, 2);
+});
+
+test('mixed files and a first wave without new thumbnails give feedback by the eighth input', async () => {
+  for (const first of ['broken', 'mixed', 'existing', 'ignored']) {
+    const lib = new Library(new MemoryStore());
+    const files = largeImages();
+    const { factory } = processors();
+    const controller = new AbortController();
+    if (first === 'mixed') files[0].file = new File(['tiny'], 'tiny.png');
+    for (const input of files.slice(0, 4)) {
+      if (first === 'broken') input.file = new File([input.file], 'bad.png');
+      if (first === 'ignored') input.file = new File([input.file], '.hidden.jpg');
+    }
+    if (first === 'existing')
+      await importFiles(lib, files.slice(0, 4), '', [], controller.signal, () => {}, factory);
+    const result = await importFiles(
+      lib,
+      files,
+      '',
+      [],
+      controller.signal,
+      (p) => {
+        if (p.added) controller.abort();
+      },
+      factory,
+    );
+    assert.equal(result.done, 8);
+    assert.equal(result.added, first === 'mixed' ? 8 : 4);
+    assert.equal(result.failed, first === 'broken' ? 4 : 0);
+    assert.equal(result.duplicates, first === 'existing' ? 4 : 0);
+    assert.equal(result.ignored, first === 'ignored' ? 4 : 0);
+  }
+});
+
 test('drop reads all batches of a directory and skips library internals', async () => {
   const file = (i) => ({ isFile: true, file: (resolve) => resolve(new File(['abc'], i + '.png')) });
   const dir = (name, sets) => ({

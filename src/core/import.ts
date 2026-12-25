@@ -233,11 +233,17 @@ export async function importFiles(
     Math.max(1, Math.floor((globalThis.navigator?.hardwareConcurrency || 4) / 2)),
   );
   const lanes = Array.from({ length: Math.min(concurrency, inputs.length) }, factory);
+  // For large images, commit one file per worker before completing the
+  // usual first eight. All workers stay busy and later batch boundaries stay
+  // intact. A small or mixed first batch still needs only one transaction.
+  const largeStart =
+    inputs.length > lanes.length &&
+    inputs.slice(0, 8).every(({ file }) => file.size >= 2 * 1024 * 1024);
   update();
   try {
     for (let start = 0; start < inputs.length && !signal.aborted; ) {
-      // Small first batch for fast visual feedback. Bound concurrent large-file reads.
-      const maxCount = start === 0 ? 8 : 48;
+      let maxCount = start === 0 ? 8 : 48;
+      if (largeStart && start < 8) maxCount = start === 0 ? lanes.length : 8 - start;
       let end = start,
         bytes = 0;
       while (
