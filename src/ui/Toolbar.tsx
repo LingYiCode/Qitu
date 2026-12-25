@@ -15,6 +15,7 @@ import {
   Grid2X2,
   ImagePlus,
   List,
+  Minus,
   PanelsTopLeft,
   PanelLeft,
   PanelRight,
@@ -274,7 +275,7 @@ function FilterPanel({ close }: { close: () => void }) {
                 }}
                 onClick={() => filter(toggleFilterTag(f, t, exclude))}
               >
-                {f.omitTags?.includes(t) ? '− ' : ''}
+                {f.omitTags?.includes(t) && <Minus size={12} />}
                 {t}
               </button>
             ))}

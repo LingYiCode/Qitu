@@ -268,9 +268,10 @@ export function Preview({
             <button
               className={'heart icon-button' + (item.favorite ? ' liked' : '')}
               aria-label="切换收藏"
+              aria-pressed={item.favorite}
               onClick={() => favorite([item])}
             >
-              <Heart size={19} fill={item.favorite ? 'currentColor' : 'none'} />
+              <Heart size={19} />
             </button>
           </>
         )}

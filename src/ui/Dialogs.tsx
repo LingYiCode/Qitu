@@ -8,7 +8,7 @@ import {
   Database,
   FileText,
   FolderOpen,
-  Images,
+  GalleryHorizontalEnd,
   Monitor,
   Play,
 } from 'lucide-react';
@@ -319,7 +319,7 @@ export function Dialogs({ request }: { request: ModalRequest }) {
               </span>
             </button>
             <button onClick={() => show({ type: 'library' })}>
-              <Images />
+              <GalleryHorizontalEnd />
               <span>
                 <b>管理素材库</b>
               </span>

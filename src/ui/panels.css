@@ -932,3 +932,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.rating .filled svg,
+.heart.liked svg {
+  stroke-width: 2.6;
+}
+.heart.liked {
+  background: color-mix(in srgb, #f45470 12%, transparent);
+}
+.suggestions .quiet-link {
+  gap: 2px;
+}
+.tag.excluded .lucide-minus {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 3px;
+}

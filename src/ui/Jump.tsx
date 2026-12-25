@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FolderClosed, FolderPlus, Layers, Search, Sparkles, Tag } from 'lucide-react';
+import { FolderClosed, FolderPlus, Layers, Search, Sparkles, Hash } from 'lucide-react';
 import { createJumpIndex, destinationKey, destinations, type Destination } from '../core/jump.ts';
 import type { Scope } from '../core/model.ts';
 import { scopes, useDesk } from './desk.ts';
 import { Modal } from './common.tsx';
 
-const icons = { folder: FolderClosed, tag: Tag, smart: Sparkles, scope: Layers };
+const icons = { folder: FolderClosed, tag: Hash, smart: Sparkles, scope: Layers };
 const labels = { folder: '文件夹', tag: '标签', smart: '智能文件夹', scope: '素材库' };
 const history = new WeakMap<object, string[]>();
 

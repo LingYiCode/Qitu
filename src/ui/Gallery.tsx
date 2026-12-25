@@ -310,25 +310,26 @@ export function Gallery({ ref, view, size, setSize, labels, reset }: Props) {
                     <button
                       className={'asset-like' + (a.favorite ? ' on' : '')}
                       aria-label={a.favorite ? '取消收藏' : '收藏'}
+                      aria-pressed={a.favorite}
                       onDoubleClick={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
                         favorite([a]);
                       }}
                     >
-                      <Heart size={15} fill={a.favorite ? 'currentColor' : 'none'} />
+                      <Heart size={15} />
                     </button>
                   )}
                   {isVideo(a.ext) && (
                     <span className="video-flag">
-                      <Play size={10} fill="currentColor" />
+                      <Play size={11} />
                       {formatDuration(a.duration)}
                     </span>
                   )}
                   {a.ext === 'gif' && <span className="video-flag">GIF</span>}
                   {a.rating > 0 && view !== 'list' && (
                     <span className="score">
-                      <Star size={11} fill="currentColor" />
+                      <Star size={12} />
                       {a.rating}
                     </span>
                   )}

@@ -19,7 +19,7 @@ import {
   PencilLine,
   Plus,
   ScanSearch,
-  Tag,
+  Hash,
   Trash2,
   X,
 } from 'lucide-react';
@@ -139,7 +139,7 @@ export function ItemMenu({ items, close }: { items: Asset[]; close: () => void }
           <MenuItem icon={PencilLine} shortcut="F2" onClick={() => go(() => rename(items))}>
             {items.length === 1 ? '重命名' : '批量重命名'}
           </MenuItem>
-          <MenuItem icon={Tag} shortcut="T" onClick={() => go(() => tag(items))}>
+          <MenuItem icon={Hash} shortcut="T" onClick={() => go(() => tag(items))}>
             添加标签
           </MenuItem>
           <MenuItem
@@ -292,7 +292,7 @@ function Tags({ items }: { items: Asset[] }) {
           .slice(0, 6)
           .map((t) => (
             <button className="quiet-link" key={t} onClick={() => submit(t)}>
-              + {t}
+              <Plus size={12} /> {t}
             </button>
           ))}
       </div>
@@ -438,9 +438,10 @@ export function Inspector({
                   <button
                     className={'heart icon-button' + (starred ? ' liked' : '')}
                     aria-label={starred ? '取消收藏' : '收藏'}
+                    aria-pressed={starred}
                     onClick={() => favorite(selected)}
                   >
-                    <Heart size={18} fill={starred ? 'currentColor' : 'none'} />
+                    <Heart size={18} />
                   </button>
                 </div>
                 {!many && !!item.marks?.length && (
@@ -538,7 +539,7 @@ export function SelectionBar() {
       {!selected[0].removed && (
         <>
           <IconButton icon={Heart} title="批量收藏" onClick={() => favorite(selected)} />
-          <IconButton icon={Tag} title="批量打标" onClick={() => tag(selected)} />
+          <IconButton icon={Hash} title="批量打标" onClick={() => tag(selected)} />
           <Popup title="批量加入文件夹" trigger={<FolderPlus size={16} />} width={234}>
             {(close) => <FolderChoices items={selected} close={close} />}
           </Popup>

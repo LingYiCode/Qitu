@@ -10,19 +10,20 @@ import {
   FolderOpen,
   FolderPlus,
   Heart,
-  Images,
+  GalleryHorizontalEnd,
   Keyboard,
   LifeBuoy,
   LibraryBig,
   Moon,
   PencilLine,
   Plus,
+  Minus,
   Settings2,
   Sparkles,
   Sun,
-  Tags,
+  ListFilter,
   Trash2,
-  Tag,
+  Hash,
   Info,
 } from 'lucide-react';
 import { emptyFilters, type Folder, type Scope } from '../core/model.ts';
@@ -31,11 +32,11 @@ import { Group, IconButton, Logo, MenuItem, Popup } from './common.tsx';
 import { dragType, nameOf, scopes, useDesk } from './desk.ts';
 
 const navigation = [
-  ['all', Images],
+  ['all', GalleryHorizontalEnd],
   ['recent', Clock3],
   ['starred', Heart],
   ['loose', Archive],
-  ['untagged', Tag],
+  ['untagged', Hash],
 ] as const;
 
 function Folders() {
@@ -290,7 +291,7 @@ function TagGroup() {
     <Group
       label={'标签 · ' + tags.length}
       tools={
-        <Popup title="管理标签" trigger={<Tags size={15} />} width={230}>
+        <Popup title="管理标签" trigger={<ListFilter size={15} />} width={230}>
           {(close) => (
             <div className="tag-management">
               <h4>管理标签</h4>
@@ -381,14 +382,21 @@ function TagGroup() {
               }}
               onClick={() => filter(toggleFilterTag(filters, name))}
             >
-              {exclude ? '− ' : ''}
+              {exclude && <Minus size={12} />}
               {name}
             </button>
           );
         })}
         {tags.length > 16 && (
           <button className="quiet-link" onClick={() => setExpanded(!expanded)}>
-            {expanded ? '收起' : '+' + (tags.length - 16)}
+            {expanded ? (
+              '收起'
+            ) : (
+              <>
+                <Plus size={12} />
+                {tags.length - 16}
+              </>
+            )}
           </button>
         )}
       </div>

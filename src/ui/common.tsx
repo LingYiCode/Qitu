@@ -13,10 +13,20 @@ import { Check, ChevronRight, Star, X, type LucideIcon } from 'lucide-react';
 
 export function Logo({ size = 32 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="9" fill="#595de7" />
-      <path d="M5.8 22.6 15 7h11.2L17 22.6z" fill="white" />
-      <circle cx="22.9" cy="22.4" r="3.1" fill="#caff83" />
+    <svg
+      className="qitu-logo"
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      aria-hidden="true"
+      fill="none"
+      stroke="#565ce5"
+      strokeWidth="2.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M27 17V10a7 7 0 0 0-7-7H10a7 7 0 0 0-7 7v10a7 7 0 0 0 7 7h8M4 23l7-9 5 6 3-3 10 12" />
+      <circle cx="19" cy="10" r="2" />
     </svg>
   );
 }
@@ -231,12 +241,13 @@ export function Rating({
     <div className={'rating' + (small ? ' small' : '')} onMouseLeave={() => setHover(null)}>
       {[1, 2, 3, 4, 5].map((n) => {
         const filled = n <= (hover ?? value);
-        const icon = <Star size={small ? 12 : 18} fill={filled ? 'currentColor' : 'none'} />;
+        const icon = <Star size={small ? 12 : 18} />;
         return set ? (
           <button
             type="button"
             key={n}
             aria-label={n + ' 星'}
+            aria-pressed={n === value}
             title={n + ' 星'}
             className={filled ? 'filled' : ''}
             onMouseEnter={() => setHover(n)}

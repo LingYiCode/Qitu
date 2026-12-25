@@ -847,3 +847,10 @@
     padding: 5px;
   }
 }
+
+.asset-like.on svg,
+.asset-check.on svg,
+.video-flag svg,
+.score svg {
+  stroke-width: 2.7;
+}

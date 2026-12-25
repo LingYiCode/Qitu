@@ -159,7 +159,11 @@ svg {
   display: block;
   flex: none;
 }
+.qitu-logo {
+  stroke: var(--primary-text);
+}
 .lucide {
+  fill: none;
   stroke-width: 1.8;
 }
 small {
