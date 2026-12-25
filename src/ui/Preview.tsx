@@ -7,11 +7,13 @@ import {
   ScanLine,
   Eye,
   EyeOff,
+  Fullscreen,
   PencilLine,
   MessageSquarePlus,
   Heart,
   ImageOff,
   Maximize,
+  Minimize,
   Minus,
   PanelRight,
   Plus,
@@ -26,6 +28,7 @@ import { Inspector } from './Inspector.tsx';
 import { isEditable, useDesk } from './desk.ts';
 import { Thumbnail, useMedia, useWarmPreviews } from './media.tsx';
 import { usePreviewMotion } from './useGalleryMotion.ts';
+import { usePresentation } from './usePresentation.ts';
 
 const centered = { scale: 0, x: 0, y: 0 };
 export function Preview({
@@ -61,13 +64,15 @@ export function Preview({
   const media = useMedia(lib, item, false);
   useWarmPreviews(lib, items, index);
   const area = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState(1);
+  const [measured, setMeasured] = useState(1);
   const [pos, setPos] = useState(centered);
   const [failed, setFailed] = useState(false);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const video = isVideo(item.ext);
-  const scale = pos.scale || fit;
   const dialog = useRef<HTMLDialogElement>(null);
+  const presentation = usePresentation(dialog);
+  const fit = presentation.active ? measured : Math.min(measured, 1);
+  const scale = pos.scale || fit;
   function reveal(mark: Mark) {
     setDrawing(false);
     setShowMarks(true);
@@ -129,11 +134,8 @@ export function Preview({
     setFailed(false);
     const node = area.current!;
     const update = () =>
-      setFit(
-        Math.max(
-          0.00001,
-          Math.min(node.clientWidth / item.width, node.clientHeight / item.height, 1),
-        ),
+      setMeasured(
+        Math.max(0.00001, Math.min(node.clientWidth / item.width, node.clientHeight / item.height)),
       );
     update();
     if (firstMark.current) {
@@ -147,7 +149,7 @@ export function Preview({
   function zoom(factor: number, x = 0, y = 0) {
     setPos((prev) => {
       const current = prev.scale || fit;
-      const next = Math.max(fit * 0.2, Math.min(16, current * factor));
+      const next = Math.max(fit * 0.2, Math.min(Math.max(16, fit), current * factor));
       const change = next / current;
       return { scale: next, x: x - (x - prev.x) * change, y: y - (y - prev.y) * change };
     });
@@ -169,18 +171,45 @@ export function Preview({
   }, [fit, video]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (
-        event.isComposing ||
-        document.querySelector('.floating') ||
-        document.querySelector('dialog.dialog[open]')
-      )
+      const fullKey =
+        event.key === 'F5' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+      const menu = document.querySelector('.floating');
+      // Escape belongs to the menu first. Cancel the browser's default
+      // dismissal of the enclosing modal while the popup handles the key.
+      if (fullKey || (menu && event.key === 'Escape')) event.preventDefault();
+      if (event.isComposing || menu || document.querySelector('dialog.dialog[open]')) return;
+      if (event.key === 'Escape' && event.repeat) {
+        event.preventDefault();
         return;
+      }
       if (isEditable(event.target)) {
         if (event.key === 'Escape') {
           event.preventDefault();
           (event.target as HTMLElement).blur();
         }
         return;
+      }
+      if (fullKey) {
+        if (!event.repeat) void presentation.toggle();
+        return;
+      }
+      if (
+        (event.key === ' ' || event.key === 'Enter') &&
+        event.target instanceof HTMLButtonElement &&
+        (presentation.active || event.target.classList.contains('presentation-toggle'))
+      )
+        return;
+      if (presentation.active) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          presentation.exit();
+          return;
+        }
+        if (
+          !['ArrowLeft', 'ArrowRight', '0', '+', '=', '-'].includes(event.key) &&
+          !(video && event.key === ' ')
+        )
+          return;
       }
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
         event.preventDefault();
@@ -221,17 +250,18 @@ export function Preview({
   const start = Math.max(0, Math.min(items.length - 9, index - 4));
   return (
     <dialog
-      className={'preview' + (details ? ' has-details' : '')}
+      className={'preview' + (presentation.active ? ' presenting' : details ? ' has-details' : '')}
       ref={dialog}
       aria-label="素材预览"
       onCancel={(e) => {
         e.preventDefault();
-        close();
+        if (presentation.active) presentation.exit();
+        else close();
       }}
     >
       <div className="preview-head">
         <IconButton icon={X} title="关闭预览" onClick={close} size={20} />
-        <span>
+        <span className="preview-count">
           {index + 1} / {items.length}
         </span>
         <strong>
@@ -284,17 +314,23 @@ export function Preview({
           onClick={() => setDetails(!details)}
         />
         <IconButton icon={Download} title="导出原文件" onClick={() => exportItems([item])} />
+        <IconButton
+          className="presentation-toggle"
+          icon={presentation.active ? Minimize : Fullscreen}
+          title={presentation.active ? '退出全屏浏览 (Esc)' : '全屏浏览 (F5)'}
+          onClick={() => void presentation.toggle()}
+        />
       </div>
       <div
         className="preview-stage"
         ref={area}
         onDoubleClick={() => {
-          if (!video && !drawing)
+          if (!video && (!drawing || presentation.active))
             setPos(Math.abs(scale - 1) < 0.001 ? centered : { scale: 1, x: 0, y: 0 });
         }}
         onPointerDown={(e) => {
-          if (video || drawing || e.button !== 0) return;
-          setActive('');
+          if (video || (drawing && !presentation.active) || e.button !== 0) return;
+          if (!presentation.active) setActive('');
           drag.current = { x: e.clientX - pos.x, y: e.clientY - pos.y };
           e.currentTarget.setPointerCapture(e.pointerId);
         }}
@@ -346,7 +382,7 @@ export function Preview({
                 onError={() => setFailed(true)}
               />
             )}
-            {!video && showMarks && (drawing || !!item.marks?.length) && (
+            {!presentation.active && !video && showMarks && (drawing || !!item.marks?.length) && (
               <MarkOverlay
                 key={item.id + String(drawing)}
                 item={item}
@@ -366,7 +402,7 @@ export function Preview({
             )}
           </div>
         )}
-        {(drawing || selectedMark) && (
+        {!presentation.active && (drawing || selectedMark) && (
           <div
             className="mark-banner"
             role="status"
@@ -451,7 +487,7 @@ export function Preview({
           <span />
         )}
       </div>
-      {notification}
+      {!presentation.active && notification}
     </dialog>
   );
 }

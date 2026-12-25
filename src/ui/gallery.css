@@ -960,3 +960,53 @@
 .score svg {
   stroke-width: 2.7;
 }
+.preview.presenting {
+  background: #08090b;
+  outline: none;
+}
+.preview.presenting > .preview-base,
+.preview.presenting > .inspector,
+.preview.presenting .preview-head > :not(.presentation-toggle, .preview-count) {
+  display: none;
+}
+.presenting .preview-head {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 1;
+  height: 38px;
+  padding: 0 4px 0 13px;
+  gap: 10px;
+  background: #11131dcc;
+  border: 1px solid #ffffff20;
+  border-radius: 12px;
+}
+.presenting .preview-head .preview-count {
+  display: block;
+  color: #fff;
+  font-size: 12px;
+}
+.presenting .preview-head .presentation-toggle {
+  width: 30px;
+}
+.preview.presenting :is(.page-prev, .page-next) {
+  background: #11131daa;
+  border: 1px solid #ffffff20;
+}
+.preview.presenting :is(.page-prev, .page-next, .presentation-toggle):hover {
+  background: #363949df;
+}
+.presenting[data-idle]:not(:has(button:focus-visible)) :is(.preview-head, .page-prev, .page-next) {
+  pointer-events: none;
+  opacity: 0;
+}
+.presenting[data-idle]:not(:has(button:focus-visible)) :is(.preview-stage, .preview-canvas) {
+  cursor: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .preview.presenting :is(.preview-head, .page-prev, .page-next) {
+    transition:
+      opacity 150ms ease-out,
+      background-color 120ms;
+  }
+}
