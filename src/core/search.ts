@@ -10,22 +10,15 @@ import {
   type Filters,
   type SortKey,
 } from './model.ts';
-import { distance, hamming, toLab } from './color.ts';
+import { distance, toLab } from './color.ts';
+import { VisualIndex } from './visual.ts';
+import { compileQuery } from './query.ts';
+import { compileRules, type SearchField } from './rules.ts';
+export { parseQuery } from './query.ts';
 
 export type Order = { key: SortKey; desc: boolean };
 export const defaultOrder: Order = { key: 'created', desc: true };
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
-export function parseQuery(text: string) {
-  const wanted: string[] = [],
-    excluded: string[] = [];
-  for (const part of normalize(text).match(/-?"[^"]+"|\S+/g) ?? []) {
-    const negative = part.startsWith('-') && part.length > 1;
-    const term = (negative ? part.slice(1) : part).replace(/^"|"$/g, '');
-    if (term) (negative ? excluded : wanted).push(term);
-  }
-  return { wanted, excluded };
-}
-
 export type Summary = {
   total: number;
   recent: number;
@@ -117,10 +110,41 @@ export function summarize(catalog: Catalog, now = Date.now()) {
   return new Counts(catalog, now).value;
 }
 type Key = SortKey | 'removed';
-type Entry = { item: Asset; text: string; seq: number; colors?: ReturnType<typeof toLab>[] };
-type Sorted = { key: Key; desc: boolean; rows: Entry[]; active?: Asset[] };
-const searchText = (item: Asset) =>
-  normalize([item.name + '.' + item.ext, ...item.tags, item.note, item.source].join('\n'));
+type Entry = {
+  item: Asset;
+  text: string;
+  seq: number;
+  field?: SearchField;
+  part?: string;
+  colors?: ReturnType<typeof toLab>[];
+};
+type Sorted = {
+  key: Key;
+  desc: boolean;
+  rows: Entry[];
+  active?: Asset[];
+  last?: { term: string; field: SearchField; rows: Entry[] };
+};
+const searchText = (item: Asset) => {
+  const fields = [item.name + '.' + item.ext, ...item.tags, item.note, item.source];
+  if (item.marks) for (const m of item.marks) fields.push(m.text);
+  return normalize(fields.join('\n'));
+};
+function fieldText(row: Entry, field: SearchField) {
+  if (field === 'all') return row.text;
+  if (row.field === field) return row.part!;
+  const a = row.item;
+  const value =
+    field === 'name'
+      ? a.name + '.' + a.ext
+      : field === 'tags'
+        ? a.tags.join('\n')
+        : field === 'marks'
+          ? (a.marks?.map((m) => m.text).join('\n') ?? '')
+          : a[field];
+  row.field = field;
+  return (row.part = normalize(value));
+}
 function compare(key: Key) {
   if (key === 'name') return (a: Asset, b: Asset) => collator.compare(a.name, b.name);
   if (key === 'area') return (a: Asset, b: Asset) => a.width * a.height - b.width * b.height;
@@ -192,7 +216,10 @@ export class SearchIndex {
   private views = new Map<string, Sorted>();
   private next = 0;
   private namesVersion = 0;
-  constructor(items: Iterable<Asset>) {
+  private visual?: VisualIndex;
+  private kernel?: WebAssembly.Module | null;
+  constructor(items: Iterable<Asset>, module?: WebAssembly.Module | null) {
+    this.kernel = module;
     for (const item of items)
       this.rows.set(item.id, { item, text: searchText(item), seq: this.next++ });
   }
@@ -200,7 +227,11 @@ export class SearchIndex {
     const key = view.key + view.desc;
     this.views.delete(key);
     this.views.set(key, view);
-    if (this.views.size > 4) this.views.delete(this.views.keys().next().value!);
+    if (this.views.size > 4) {
+      const oldest = this.views.keys().next().value!;
+      if (this.visual?.rows === this.views.get(oldest)?.rows) this.visual = undefined;
+      this.views.delete(oldest);
+    }
     return view;
   }
   hasNames(desc: boolean) {
@@ -232,9 +263,19 @@ export class SearchIndex {
           old.ext !== item.ext ||
           old.tags !== item.tags ||
           old.source !== item.source ||
-          old.note !== item.note
-        )
+          old.note !== item.note ||
+          old.marks !== item.marks
+        ) {
           existing.text = searchText(item);
+          existing.field = undefined;
+          existing.part = undefined;
+        }
+        if (
+          old.colors !== item.colors ||
+          old.fingerprint !== item.fingerprint ||
+          old.removed !== item.removed
+        )
+          this.visual = undefined;
         if (old.colors !== item.colors) existing.colors = undefined;
         existing.item = item;
       } else {
@@ -254,6 +295,7 @@ export class SearchIndex {
       }
     }
     for (const view of this.views.values()) {
+      view.last = undefined;
       const del = new Set(deleted),
         add: Entry[] = [];
       const cmp = compare(view.key);
@@ -282,17 +324,23 @@ export class SearchIndex {
         }
         if (view.active) view.active = next;
       }
+      if ((del.size || add.length) && this.visual?.rows === view.rows) this.visual = undefined;
       reinsert(view, add, del);
     }
   }
   query(filters: Filters, catalog: Catalog, order = defaultOrder, now = Date.now()): Asset[] {
     const { scope, ext, shape, rating, minWidth, minHeight, similar, tolerance, tags } = filters;
-    const { wanted, excluded } = parseQuery(filters.text);
+    const { test, literal } = compileQuery(filters.text);
+    const { field = 'all', tagMode = 'all', omitTags = [] } = filters;
+    const conditions = compileRules(filters, now);
     const color = filters.color ? toLab(filters.color) : null;
-    const folders = scope === 'folder' ? descendantIds(catalog.folders, filters.folder) : null;
+    const folders =
+      scope === 'folder'
+        ? filters.direct
+          ? new Set([filters.folder])
+          : descendantIds(catalog.folders, filters.folder)
+        : null;
     const seed = similar ? this.rows.get(similar) : undefined;
-    const scores: number[] = [];
-    const primary = seed ? colors(seed)[0] : null;
     const result: Asset[] = [];
     const sort = scope === 'trash' && order.key === 'created' ? 'removed' : order.key;
     const key = sort + order.desc;
@@ -302,7 +350,10 @@ export class SearchIndex {
       view.rows.sort(comparator(view));
     }
     this.cache(view);
-    if (
+    if (seed && this.visual?.rows !== view.rows)
+      this.visual = new VisualIndex(view.rows, this.kernel);
+    const ranking = seed ? this.visual : undefined;
+    const plain =
       scope === 'all' &&
       !ext &&
       !shape &&
@@ -310,18 +361,42 @@ export class SearchIndex {
       !minWidth &&
       !minHeight &&
       !color &&
-      !seed &&
       !tags.length &&
-      !wanted.length &&
-      !excluded.length
-    ) {
+      !omitTags.length &&
+      !conditions;
+    if (plain && seed && !test) return ranking!.nearest(seed);
+    if (plain && !seed && (!test || literal)) {
+      if (literal) {
+        // Extending a single keyword can only narrow its previous result.
+        const prior = view.last;
+        const rows =
+          prior && field === prior.field && literal.startsWith(prior.term) ? prior.rows : view.rows;
+        const matches: Entry[] = [];
+        if (field === 'all') {
+          for (const row of rows)
+            if (!row.item.removed && row.text.includes(literal)) {
+              result.push(row.item);
+              matches.push(row);
+            }
+        } else {
+          for (const row of rows)
+            if (!row.item.removed && fieldText(row, field).includes(literal)) {
+              result.push(row.item);
+              matches.push(row);
+            }
+        }
+        view.last = { term: literal, field, rows: matches };
+        return result;
+      }
       if (view.active) return view.active;
       for (const row of view.rows) if (!row.item.removed) result.push(row.item);
       view.active = result;
       return result;
     }
     const since = now - 7 * 86400000;
-    outer: for (const row of view.rows) {
+    ranking?.beginFilter();
+    outer: for (let i = 0; i < view.rows.length; i++) {
+      const row = view.rows[i];
       const a = row.item;
       if (!!a.removed !== (scope === 'trash')) continue;
       if (scope === 'starred' && !a.favorite) continue;
@@ -336,34 +411,27 @@ export class SearchIndex {
         continue;
       if (shape && !matchesShape(a, shape)) continue;
       if (a.rating < rating || a.width < minWidth || a.height < minHeight) continue;
-      for (const tag of tags) if (!a.tags.includes(tag)) continue outer;
-      for (const term of wanted) if (!row.text.includes(term)) continue outer;
-      for (const term of excluded) if (row.text.includes(term)) continue outer;
+      if (tags.length) {
+        if (tagMode === 'any') {
+          let found = false;
+          for (const tag of tags)
+            if (a.tags.includes(tag)) {
+              found = true;
+              break;
+            }
+          if (!found) continue;
+        } else {
+          if (tagMode === 'exact' && a.tags.length !== tags.length) continue;
+          for (const tag of tags) if (!a.tags.includes(tag)) continue outer;
+        }
+      }
+      for (const tag of omitTags) if (a.tags.includes(tag)) continue outer;
+      if (test && !test(fieldText(row, field))) continue;
+      if (conditions && !conditions(a)) continue;
       if (color && !nearColor(row, color, tolerance * tolerance)) continue;
-      if (seed) {
-        if (a.id === similar) continue;
-        const weight = hamming(seed.item.fingerprint, a.fingerprint);
-        if (scores.length === 100 && weight >= scores[99]) continue;
-        const other = colors(row)[0];
-        const chroma = primary && other ? Math.sqrt(distance(primary, other)) : 20;
-        const score = weight + chroma * 0.4;
-        if (scores.length === 100 && score >= scores[99]) continue;
-        // The inspector needs at most 100 matches. Equal scores retain the current sort order.
-        let lo = 0,
-          hi = scores.length;
-        while (lo < hi) {
-          const mid = (lo + hi) >>> 1;
-          if (scores[mid] <= score) lo = mid + 1;
-          else hi = mid;
-        }
-        result.splice(lo, 0, a);
-        scores.splice(lo, 0, score);
-        if (result.length > 100) {
-          result.pop();
-          scores.pop();
-        }
-      } else result.push(a);
+      if (ranking) ranking.flags[i] |= 2;
+      else result.push(a);
     }
-    return result;
+    return seed ? ranking!.nearest(seed, true) : result;
   }
 }

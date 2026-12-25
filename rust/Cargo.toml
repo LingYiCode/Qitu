@@ -1,0 +1,18 @@
+[package]
+name = "qitu-visual"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.80"
+license = "AGPL-3.0-only"
+description = "Qitu offline visual search kernels"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+lto = true
+opt-level = 3
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

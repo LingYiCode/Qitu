@@ -26,6 +26,7 @@ import {
   Pipette,
 } from 'lucide-react';
 import { emptyFilters, folderPath, type Filters, type Shape, type SortKey } from '../core/model.ts';
+import { fieldLabels, toggleFilterTag, type SearchField } from '../core/rules.ts';
 import type { View } from '../core/layout.ts';
 import type { Order } from '../core/search.ts';
 import { useDesk, scopes } from './desk.ts';
@@ -71,6 +72,12 @@ const modes = [
 function filterTokens(filters: Filters) {
   const f = filters;
   const pairs: [string, Partial<Filters>][] = [];
+  if (f.direct && f.scope === 'folder') pairs.push(['仅当前文件夹', { direct: false }]);
+  if (f.rules?.length)
+    pairs.push([
+      (f.match === 'any' ? '任意' : '全部') + ' ' + f.rules.length + ' 条规则',
+      { rules: [], match: 'all' },
+    ]);
   if (f.similar) pairs.push(['相似素材', { similar: '' }]);
   if (f.ext)
     pairs.push([
@@ -82,11 +89,14 @@ function filterTokens(filters: Filters) {
   if (f.minWidth) pairs.push(['宽 ≥ ' + f.minWidth, { minWidth: 0 }]);
   if (f.minHeight) pairs.push(['高 ≥ ' + f.minHeight, { minHeight: 0 }]);
   if (f.color) pairs.push([f.color.toUpperCase(), { color: '' }]);
-  for (const tag of f.tags) pairs.push(['# ' + tag, { tags: f.tags.filter((t) => t !== tag) }]);
+  const mode = f.tagMode === 'any' ? '任一 ' : f.tagMode === 'exact' ? '恰好 ' : '';
+  for (const tag of f.tags) pairs.push([mode + '# ' + tag, toggleFilterTag(f, tag)]);
+  for (const tag of f.omitTags ?? []) pairs.push(['排除 # ' + tag, toggleFilterTag(f, tag, true)]);
   return pairs;
 }
 function FilterPanel({ close }: { close: () => void }) {
   const { summary, filters: f, filter, show, items, lib } = useDesk();
+  const [exclude, setExclude] = useState(false);
   const [tagInput, setTagInput] = useState('');
   const tags = [...summary.tags.keys()]
     .filter((t) => t.toLowerCase().includes(tagInput.toLowerCase()))
@@ -98,12 +108,28 @@ function FilterPanel({ close }: { close: () => void }) {
         <button
           className="quiet-link"
           onClick={() =>
-            filter({ ...emptyFilters, scope: f.scope, folder: f.folder, text: f.text })
+            filter({
+              ...emptyFilters,
+              scope: f.scope,
+              folder: f.folder,
+              text: f.text,
+              field: f.field,
+            })
           }
         >
           重置
         </button>
       </div>
+      {f.scope === 'folder' && (
+        <label className="direct-only">
+          <input
+            type="checkbox"
+            checked={!!f.direct}
+            onChange={(e) => filter({ direct: e.target.checked })}
+          />
+          仅当前文件夹，不含子文件夹
+        </label>
+      )}
       <h4>主色调</h4>
       <div className="swatches">
         {swatches.map((hex) => (
@@ -195,7 +221,34 @@ function FilterPanel({ close }: { close: () => void }) {
       </div>
       {summary.tags.size > 0 && (
         <>
-          <h4>包含全部所选标签</h4>
+          <div className="line tag-controls">
+            <div className="segmented">
+              <button
+                aria-pressed={!exclude}
+                className={!exclude ? 'active' : ''}
+                onClick={() => setExclude(false)}
+              >
+                包含
+              </button>
+              <button
+                aria-pressed={exclude}
+                className={exclude ? 'active' : ''}
+                onClick={() => setExclude(true)}
+              >
+                排除
+              </button>
+            </div>
+            <select
+              className="field"
+              aria-label="标签匹配方式"
+              value={f.tagMode ?? 'all'}
+              onChange={(e) => filter({ tagMode: e.target.value as Filters['tagMode'] })}
+            >
+              <option value="all">全部所选标签</option>
+              <option value="any">任一所选标签</option>
+              <option value="exact">恰好这些标签</option>
+            </select>
+          </div>
           {summary.tags.size > 10 && (
             <input
               className="field"
@@ -207,20 +260,38 @@ function FilterPanel({ close }: { close: () => void }) {
           <div className="tag-cloud">
             {tags.map((t) => (
               <button
-                className={'tag' + (f.tags.includes(t) ? ' active' : '')}
-                key={t}
-                onClick={() =>
-                  filter({
-                    tags: f.tags.includes(t) ? f.tags.filter((x) => x !== t) : [...f.tags, t],
-                  })
+                className={
+                  'tag' +
+                  (f.tags.includes(t) ? ' active' : f.omitTags?.includes(t) ? ' excluded' : '')
                 }
+                key={t}
+                title={t + ' · 右键排除'}
+                aria-pressed={f.tags.includes(t) || !!f.omitTags?.includes(t)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  filter(toggleFilterTag(f, t, true));
+                }}
+                onClick={() => filter(toggleFilterTag(f, t, exclude))}
               >
+                {f.omitTags?.includes(t) ? '− ' : ''}
                 {t}
               </button>
             ))}
           </div>
         </>
       )}
+      <button
+        className="advanced-link"
+        onClick={() => {
+          close();
+          show({ type: 'rules' });
+        }}
+      >
+        <SlidersHorizontal size={14} />
+        <span>高级筛选</span>
+        <small>{f.rules?.length ? f.rules.length + ' 条规则' : '名称、日期、大小等'}</small>
+        <ChevronRight size={14} />
+      </button>
       <div className="filter-end">
         <button
           className="quiet-link"
@@ -245,11 +316,17 @@ function FilterPanel({ close }: { close: () => void }) {
   );
 }
 export function FilterChips() {
-  const { filters, filter } = useDesk();
+  const { filters, filter, show } = useDesk();
   const chips = filterTokens(filters);
   if (!chips.length) return null;
   return (
     <div className="filter-chips">
+      {!!filters.rules?.length && (
+        <button className="quiet-link" onClick={() => show({ type: 'rules' })}>
+          <SlidersHorizontal size={14} />
+          编辑规则
+        </button>
+      )}
       {chips.map(([label, reset], i) => (
         <button key={i} className="chip" onClick={() => filter(reset)}>
           {reset.color !== undefined && <i style={{ background: filters.color }} />}
@@ -265,6 +342,7 @@ export function FilterChips() {
             scope: filters.scope,
             folder: filters.folder,
             text: filters.text,
+            field: filters.field,
           })
         }
       >
@@ -295,6 +373,19 @@ export function Toolbar({
   firstResult,
 }: ToolbarProps) {
   const { filters, filter, choose, busy, show, lib } = useDesk();
+  const field = filters.field ?? 'all';
+  const [recent, setRecent] = useState<{ field: SearchField; text: string }[]>([]);
+  function remember() {
+    const text = filters.text.trim();
+    if (text)
+      setRecent((old) =>
+        [{ field, text }, ...old.filter((r) => r.field !== field || r.text !== text)].slice(0, 5),
+      );
+  }
+  function selectScope(field: SearchField, text = filters.text) {
+    filter({ field, text });
+    searchRef.current?.focus();
+  }
   return (
     <header className="toolbar">
       <IconButton
@@ -312,14 +403,77 @@ export function Toolbar({
         />
       </div>
       <div className="search">
-        <Search size={17} />
+        <Popup
+          title="搜索范围"
+          width={245}
+          buttonClass={'search-scope' + (field === 'all' ? '' : ' active')}
+          trigger={
+            <>
+              <Search size={15} />
+              {field === 'all' ? null : (
+                <span>{field === 'marks' ? '标注' : fieldLabels[field]}</span>
+              )}
+              <ChevronDown size={12} />
+            </>
+          }
+        >
+          {(close) => (
+            <>
+              <h4>搜索范围</h4>
+              {Object.entries(fieldLabels).map(([id, label]) => (
+                <MenuItem
+                  checked={field === id}
+                  key={id}
+                  onClick={() => {
+                    close();
+                    selectScope(id as SearchField);
+                  }}
+                >
+                  {label}
+                </MenuItem>
+              ))}
+              <hr />
+              {recent.length > 0 && (
+                <>
+                  <div className="line recent-heading">
+                    <h4>最近搜索</h4>
+                    <button className="quiet-link" onClick={() => setRecent([])}>
+                      清空
+                    </button>
+                  </div>
+                  {recent.map((entry, i) => (
+                    <MenuItem
+                      key={i}
+                      onClick={() => {
+                        close();
+                        selectScope(entry.field, entry.text);
+                      }}
+                    >
+                      <span className="recent-text">{entry.text}</span>
+                      <small>{fieldLabels[entry.field]}</small>
+                    </MenuItem>
+                  ))}
+                  <hr />
+                </>
+              )}
+              <p className="search-guide">
+                空格表示同时包含，OR 表示任意匹配。
+                <br />
+                试试 <b>(山谷 OR 森林) -海报</b>
+              </p>
+            </>
+          )}
+        </Popup>
         <input
           type="search"
           ref={searchRef}
           aria-label="搜索素材"
-          title="回车预览第一项，按 ↓ 选中第一项"
+          title="空格组合关键词，OR 匹配任一，减号排除。回车预览，按 ↓ 选中第一项"
           spellCheck={false}
-          placeholder="搜索名称、标签、备注…"
+          placeholder={
+            field === 'all' ? '搜索名称、标签、备注…' : '搜索' + fieldLabels[field] + '…'
+          }
+          onBlur={remember}
           value={filters.text}
           onChange={(e) => filter({ text: e.target.value })}
           onKeyDown={(e) => {
@@ -327,6 +481,7 @@ export function Toolbar({
             if (e.key === 'Enter' || e.key === 'ArrowDown') {
               e.preventDefault();
               e.stopPropagation();
+              remember();
               firstResult(e.key === 'Enter');
               return;
             }

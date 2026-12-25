@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
+import { resolve, join, delimiter } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 import { chromium } from 'playwright';
@@ -42,7 +42,15 @@ const executablePath = [
   '/usr/bin/google-chrome',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 ].find((file) => file && existsSync(file));
-const browser = await chromium.launch({ executablePath, headless: true });
+// A minimal WSL image may keep Chromium libraries and fonts in the project cache.
+const env = { ...process.env };
+const libs = resolve('.qitu-tools/sysroot/usr/lib/x86_64-linux-gnu');
+if (process.platform === 'linux' && existsSync(libs)) {
+  env.LD_LIBRARY_PATH = [libs, env.LD_LIBRARY_PATH].filter(Boolean).join(delimiter);
+  const fonts = resolve('.qitu-tools/fonts.conf');
+  if (existsSync(fonts)) env.FONTCONFIG_FILE = fonts;
+}
+const browser = await chromium.launch({ executablePath, headless: true, env });
 try {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
@@ -110,6 +118,15 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('dialog.preview').waitFor({ state: 'hidden' });
   const search = page.getByRole('searchbox');
+  await button('搜索范围').click();
+  const popup = page.locator('.floating');
+  await popup.getByText('名称', { exact: true }).click();
+  await search.fill('(山谷 OR 森林) -海报');
+  await count(2);
+  await search.fill('海报');
+  await count(0);
+  await button('搜索范围').click();
+  await popup.getByText('全部字段', { exact: true }).click();
   await search.fill('海报');
   await count(2);
   await search.press('Enter');
@@ -130,6 +147,40 @@ try {
   await page.locator('.filter-panel').getByRole('button', { name: '5 星' }).click();
   await count(4);
   await page.keyboard.press('Escape');
+  await button('清除筛选').click();
+  await count(16);
+  await page.locator('.sidebar [data-import-tag="海报"]').click({ button: 'right' });
+  await count(14);
+  await page.locator('.sidebar .tag.excluded').waitFor();
+  await button('清除筛选').click();
+  await count(16);
+  await button('筛选').click();
+  await page.getByLabel('标签匹配方式').selectOption('any');
+  await popup.getByText('日落', { exact: true }).click();
+  await popup.getByText('森林', { exact: true }).click();
+  await count(2);
+  await popup.getByText('高级筛选', { exact: true }).click();
+  await page.getByLabel('字段 1').selectOption('rating');
+  await page.getByLabel('值 1').fill('5');
+  await page.getByText('匹配 1 项素材', { exact: true }).waitFor();
+  await button('添加条件').click();
+  await page.getByLabel('值 2').fill('森林');
+  await page.getByLabel('组合条件').selectOption('any');
+  await page.getByText('匹配 2 项素材', { exact: true }).waitFor();
+  await shot('rules');
+  await button('保存为智能文件夹').click();
+  await page.locator('dialog.dialog input').fill('风景备选');
+  await button('确定').click();
+  await page.locator('dialog.dialog').waitFor({ state: 'hidden' });
+  await button('清除筛选').click();
+  await count(16);
+  await page.locator('.sidebar').getByText('风景备选', { exact: true }).click();
+  await count(2);
+  await button('清除筛选').click();
+  await count(16);
+  await first.click();
+  await page.locator('.inspector').getByText('查找相似素材', { exact: true }).click();
+  await count(15);
   await button('清除筛选').click();
   await count(16);
   await button('列表').click();
@@ -212,6 +263,12 @@ try {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.setViewportSize({ width: 1440, height: 850 });
   await page.locator('.license-link').click();
+  const rust = await page.locator('meta[name="qitu-engine"]').getAttribute('content');
+  await page
+    .getByText(
+      rust === 'rust-wasm' ? '视觉检索引擎 · Rust / WebAssembly' : '视觉检索引擎 · TypeScript',
+    )
+    .waitFor();
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     button(/下载本版本完整源码/).click(),

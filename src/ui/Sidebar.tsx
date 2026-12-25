@@ -26,6 +26,7 @@ import {
   Info,
 } from 'lucide-react';
 import { emptyFilters, type Folder, type Scope } from '../core/model.ts';
+import { toggleFilterTag, renameFilterTag } from '../core/rules.ts';
 import { Group, IconButton, Logo, MenuItem, Popup } from './common.tsx';
 import { dragType, nameOf, scopes, useDesk } from './desk.ts';
 
@@ -308,8 +309,8 @@ function TagGroup() {
                         value: tag,
                         submit: async (name) => {
                           await lib.modifyTag(tag, name);
-                          if (filters.tags.includes(tag))
-                            filter({ tags: filters.tags.map((t) => (t === tag ? name : t)) });
+                          if (filters.tags.includes(tag) || filters.omitTags?.includes(tag))
+                            filter(renameFilterTag(filters, tag, name));
                         },
                       });
                     }}
@@ -327,7 +328,7 @@ function TagGroup() {
                         action: '删除标签',
                         submit: async () => {
                           await lib.modifyTag(tag, '');
-                          filter({ tags: filters.tags.filter((t) => t !== tag) });
+                          filter(renameFilterTag(filters, tag, ''));
                         },
                       });
                     }}
@@ -342,9 +343,14 @@ function TagGroup() {
       <div className="tag-cloud">
         {tags.slice(0, expanded ? tags.length : 16).map(([name, n]) => {
           const on = filters.tags.includes(name);
+          const exclude = filters.omitTags?.includes(name);
           return (
             <button
-              className={'tag' + (on ? ' active' : '') + (over === name ? ' drop-target' : '')}
+              className={
+                'tag' +
+                (on ? ' active' : exclude ? ' excluded' : '') +
+                (over === name ? ' drop-target' : '')
+              }
               key={name}
               data-import-tag={name}
               onDragOver={(e) => {
@@ -367,13 +373,15 @@ function TagGroup() {
                 const ids = raw.split(',').filter((id) => lib.get(id) && !lib.get(id)!.removed);
                 if (ids.length) run(lib.tag(ids, [name]), '已添加「' + name + '」标签', true);
               }}
-              title={name + ' · ' + n}
-              onClick={() =>
-                filter({
-                  tags: on ? filters.tags.filter((t) => t !== name) : [...filters.tags, name],
-                })
-              }
+              title={name + ' · ' + n + ' 项 · 右键排除'}
+              aria-pressed={on || !!exclude}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                filter(toggleFilterTag(filters, name, true));
+              }}
+              onClick={() => filter(toggleFilterTag(filters, name))}
             >
+              {exclude ? '− ' : ''}
               {name}
             </button>
           );

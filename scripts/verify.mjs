@@ -17,7 +17,11 @@ function readArchive(data) {
     const name = data.subarray(offset + 30, offset + 30 + length).toString();
     assert.match(name, /^Qitu\/[a-z0-9_.\/-]+$/i);
     assert(!name.split('/').includes('..'));
-    assert(!/node_modules|\.qitu-git|\.library|\.env\b|\.aws\b|\/dist\//i.test(name));
+    assert(
+      !/node_modules|\.git\/|\.qitu-|rust\/target|\.qitu-git|\.library|\.env\b|\.aws\b|\/dist\//i.test(
+        name,
+      ),
+    );
     offset += 30 + length;
     const contents = inflateRawSync(data.subarray(offset, offset + size));
     assert.equal(crc32(contents), expected);
@@ -34,7 +38,19 @@ const js = html.match(/<script>([\s\S]+?)<\/script>/)?.[1];
 assert(js);
 new Script(js);
 const hash = createHash('sha256').update(js).digest('base64');
-assert(html.includes("script-src 'sha256-" + hash + "'"));
+const rust = html.includes('name="qitu-engine" content="rust-wasm"');
+assert(
+  html.includes("script-src 'sha256-" + hash + "'" + (rust ? " 'wasm-unsafe-eval'" : '') + ';'),
+);
+assert(!html.includes("'unsafe-eval'"));
+if (rust) {
+  const wasm = js.match(/["'](AGFzbQE[A-Za-z0-9+\/=]+)["']/)?.[1];
+  assert(wasm, 'Missing Rust module');
+  const mod = new WebAssembly.Module(Buffer.from(wasm, 'base64'));
+  assert.equal(WebAssembly.Module.imports(mod).length, 0);
+  const instance = new WebAssembly.Instance(mod);
+  assert.equal(typeof instance.exports.rank, 'function');
+}
 assert(html.includes("default-src 'none'"));
 assert.doesNotMatch(html, /<(?:script|img|link)\b[^>]*(?:src|href)="https?:/i);
 assert.doesNotMatch(html, /@@[A-Z]+@@/);
@@ -50,6 +66,12 @@ for (const path of [
   'AGENTS.md',
   'Qitu.cmd',
   'scripts/build.mjs',
+  'scripts/rust.mjs',
+  'rust/Cargo.lock',
+  'rust/Cargo.toml',
+  'rust/src/lib.rs',
+  'rust/src/wasm.rs',
+  'src/core/visual.ts',
   'package-lock.json',
   'src/main.tsx',
   'src/order-worker.ts',

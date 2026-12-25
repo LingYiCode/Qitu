@@ -51,18 +51,26 @@
 
 ```sh
 npm ci
+npm run setup:rust
 npm run verify
 npm start
 ```
 
 `npm run verify` 依次检查 TypeScript、Prettier、Node 测试、构建结果及离线包内容。`npm start` 在 `http://127.0.0.1:4173` 提供页面，编辑后重新启动。只构建时运行 `npm run build`。受限环境若阻止 esbuild 的安装脚本，可用 `npm ci --ignore-scripts` 后运行完整校验。
 
-当前工作区只使用本地 Git，未设置远程仓库。由于此环境的 `.git/` 只读，元数据保存在 `.qitu-git/`。使用 `npm run repo -- status`、`npm run repo -- log --oneline` 或 `git --git-dir=.qitu-git status`。源码压缩包不含历史。贡献规范见 [AGENTS.md](AGENTS.md)。
+视觉检索使用 Rust 编译的 WebAssembly 模块。`npm run setup:rust -- --check` 探测 RsProxy、清华、中科大及官方源。`npm run setup:rust` 优先使用已有的 Cargo、rustc 和 `wasm32-unknown-unknown` 目标，缺失时将最小工具链安装到项目的 `.qitu-rust/`，不改 shell 配置。也可自行安装 Rust 后执行 `rustup target add wasm32-unknown-unknown`。
+
+- `npm run build:rust` 要求成功编译并嵌入 Wasm。标准构建在缺少工具链时改用 TypeScript，编译失败会报错。「关于栖图」显示实际引擎。
+- `npm run test:rust` 运行原生 Rust 测试和 Wasm 结果对照测试。原生测试需系统链接器，如 Linux 的 `cc` 或 Windows 的 MSVC 构建工具。
+- `rust/` 不依赖其他 crate。安装工具链后，构建与测试均可离线执行。
+
+项目只使用本地 Git，未设置远程仓库。使用 `git status`、`git log --oneline` 检查改动与历史。源码压缩包不含历史。贡献规范见 [AGENTS.md](AGENTS.md)。
 
 ## 性能与交互验证
 
 | 命令 | 范围 |
 | --- | --- |
+| `npm run bench:rust -- 100000` | 同一数据集，使用已编译的 Rust / Wasm 视觉引擎 |
 | `npm run bench -- 100000` | 10 万条合成索引的检索、排序与可见区域计算，输出中位数和第 95 百分位 |
 | `npm run bench:layout` | 测 10 万项瀑布流 40 次重排的耗时，估算布局数据占用 |
 | `npm run bench:store -- 512` | 在工作盘临时目录测散列、写入、单条编辑、重开和缩略图读取，结束后自动清理 |

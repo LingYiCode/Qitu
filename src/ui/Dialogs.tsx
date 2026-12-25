@@ -13,6 +13,8 @@ import {
   Play,
 } from 'lucide-react';
 import { descendantIds, folderPath, formatBytes } from '../core/model.ts';
+import { visualModule } from '../core/visual.ts';
+import { Rules } from './Rules.tsx';
 import { Logo, Modal } from './common.tsx';
 import { messageOf, useDesk, type ModalRequest, type StorageAction } from './desk.ts';
 
@@ -244,6 +246,8 @@ export function Dialogs({ request }: { request: ModalRequest }) {
     case 'confirm':
     case 'folder':
       return <EditorDialog request={request} close={close} />;
+    case 'rules':
+      return <Rules close={close} />;
     case 'library':
       return <StorageDialog close={close} />;
     case 'keys':
@@ -279,6 +283,9 @@ export function Dialogs({ request }: { request: ModalRequest }) {
             <small>v{__VERSION__}</small>
           </div>
           <p className="dialog-message">本地优先的开源素材管理器。导入、检索和预览均在本机完成。</p>
+          <p className="dialog-hint">
+            视觉检索引擎 · {visualModule() ? 'Rust / WebAssembly' : 'TypeScript'}
+          </p>
           <div className="storage-options">
             <button onClick={() => document.getElementById('download-source')?.click()}>
               <CodeXml />

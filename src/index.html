@@ -4,8 +4,9 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'sha256-@@HASH@@'; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'sha256-@@HASH@@'@@WASM@@; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
+    <meta name="qitu-engine" content="@@ENGINE@@" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <meta name="referrer" content="no-referrer" />

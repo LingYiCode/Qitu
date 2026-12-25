@@ -3,6 +3,7 @@ import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { zip } from './zip.mjs';
+import { buildRust } from './rust.mjs';
 
 const shared = {
   bundle: true,
@@ -15,6 +16,9 @@ const shared = {
   charset: 'utf8',
 };
 const pkg = JSON.parse(await readFile('package.json', 'utf8'));
+const required = process.argv.includes('--require-rust');
+const rust =
+  !required && process.argv.includes('--no-rust') ? undefined : await buildRust(required);
 const worker = await build({ ...shared, entryPoints: ['src/worker.ts'] });
 const sorter = await build({ ...shared, entryPoints: ['src/order-worker.ts'] });
 const app = await build({
@@ -25,6 +29,7 @@ const app = await build({
     __ORDER_WORKER__: JSON.stringify(sorter.outputFiles[0].text),
     __WORKER_SOURCE__: JSON.stringify(worker.outputFiles[0].text),
     __VERSION__: JSON.stringify(pkg.version),
+    __RUST_WASM__: JSON.stringify(rust?.toString('base64') ?? ''),
     'process.env.NODE_ENV': '"production"',
   },
 });
@@ -41,6 +46,9 @@ const sourcePaths = [
   'package.json',
   'package-lock.json',
   'tsconfig.json',
+  'rust/Cargo.lock',
+  'rust/RUNTIME-LICENSE',
+  'rust/Cargo.toml',
   '.prettierrc.json',
   '.editorconfig',
   '.gitattributes',
@@ -55,10 +63,11 @@ async function include(dir) {
       !/\.(?:library|qitu)$/i.test(entry.name)
     )
       await include(path);
-    else if (entry.isFile() && /\.(?:tsx?|mjs|css|svg|html|md)$/.test(path)) sourcePaths.push(path);
+    else if (entry.isFile() && /\.(?:tsx?|mjs|rs|css|svg|html|md)$/.test(path))
+      sourcePaths.push(path);
   }
 }
-for (const dir of ['src', 'scripts', 'tests']) await include(dir);
+for (const dir of ['src', 'scripts', 'tests', 'rust/src']) await include(dir);
 const source = zip(
   await Promise.all(
     sourcePaths
@@ -67,6 +76,7 @@ const source = zip(
   ),
 );
 const notices = [];
+if (rust) notices.push('Rust standard library\n' + (await readFile('rust/RUNTIME-LICENSE', 'utf8')));
 for (const dep of ['react', 'react-dom', 'scheduler', 'lucide-react']) {
   const root = 'node_modules/' + dep + '/';
   const version = JSON.parse(await readFile(root + 'package.json', 'utf8')).version;
@@ -75,6 +85,8 @@ for (const dep of ['react', 'react-dom', 'scheduler', 'lucide-react']) {
 const license = await readFile('LICENSE', 'utf8');
 const html = (await readFile('src/index.html', 'utf8'))
   .replace('@@HASH@@', hash)
+  .replace('@@WASM@@', rust ? " 'wasm-unsafe-eval'" : '')
+  .replace('@@ENGINE@@', rust ? 'rust-wasm' : 'typescript')
   .replace(/@@STYLE@@;?/, () => css)
   .replace('@@SOURCE@@', source.toString('base64'))
   .replace('@@LICENSE@@', Buffer.from(license + '\n\n' + notices.join('\n\n')).toString('base64'))

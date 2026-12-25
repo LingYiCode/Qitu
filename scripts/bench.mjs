@@ -6,7 +6,12 @@ import { emptyFilters, newCatalog } from '../src/core/model.ts';
 import { layout } from '../src/core/layout.ts';
 import { sample } from '../tests/fixtures.mjs';
 
-const count = Number(process.argv[2] || 100000);
+const useRust = process.argv.includes('--rust');
+const count = Number(process.argv.slice(2).find((x) => x !== '--rust') || 100000);
+const kernel = useRust
+  ? new WebAssembly.Module(await (await import('./rust.mjs')).buildRust(true))
+  : null;
+console.log('视觉检索引擎 · ' + (kernel ? 'Rust / WebAssembly' : 'TypeScript'));
 if (!Number.isInteger(count) || count < 1 || count > 1000000)
   throw new Error('素材数量应为 1 至 1000000');
 const library = newCatalog();
@@ -76,7 +81,7 @@ console.log(
     count.toLocaleString() +
     ' 条合成素材记录',
 );
-const init = timed(() => new SearchIndex(library.assets.values()));
+const init = timed(() => new SearchIndex(library.assets.values(), kernel));
 const search = init.result;
 const first = timed(() => search.query(emptyFilters, library));
 console.log(
@@ -104,6 +109,13 @@ measure(
   (i) =>
     search.query({ ...emptyFilters, color: i % 2 ? '#5792ed' : '#de9811', tolerance: 12 }, library)
       .length,
+);
+console.log(
+  '首次相似图检索 ' +
+    timed(() => search.query({ ...emptyFilters, similar: first.result[0].id }, library)).ms.toFixed(
+      2,
+    ) +
+    ' ms',
 );
 measure(
   '相似图检索',

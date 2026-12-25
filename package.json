@@ -20,7 +20,11 @@
     "verify": "npm run check && npm run lint && npm test && npm run build && node scripts/verify.mjs",
     "repo": "node scripts/repo.mjs",
     "bench:browser": "npm run build && node tests/browser.mjs --bench",
-    "bench:store": "node scripts/bench-store.mjs"
+    "bench:store": "node scripts/bench-store.mjs",
+    "setup:rust": "node scripts/setup-rust.mjs",
+    "build:rust": "node scripts/build.mjs --require-rust",
+    "test:rust": "node scripts/test-rust.mjs",
+    "bench:rust": "node scripts/bench.mjs --rust"
   },
   "dependencies": {
     "lucide-react": "0.562.0",

@@ -14,6 +14,7 @@ import {
   type Filters,
   type Folder,
 } from '../core/model.ts';
+import { renameFilterTag } from '../core/rules.ts';
 import { Counts, SearchIndex } from '../core/search.ts';
 import type { Media, Store } from './store.ts';
 
@@ -216,7 +217,7 @@ export class Library {
         if (a.tags.includes(from)) put.push({ ...a, tags: replace(a.tags) });
       const smart = c.smart.map((s) => ({
         ...s,
-        filters: { ...s.filters, tags: replace(s.filters.tags) },
+        filters: { ...s.filters, ...renameFilterTag(s.filters, from, to) },
       }));
       return { change: { put, smart }, label: to ? '重命名标签' : '删除标签' };
     });

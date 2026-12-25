@@ -1,4 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { fieldLabels, validRule, type Rule, type SearchField } from './rules.ts';
+
+export type Region = { x: number; y: number; width: number; height: number };
+export type Mark = { id: string; text: string } & (
+  | { kind: 'area'; region: Region }
+  | { kind: 'time'; time: number }
+);
 
 export type Asset = {
   id: string;
@@ -19,6 +26,7 @@ export type Asset = {
   note: string;
   source: string;
   removed: number;
+  marks?: Mark[];
 };
 
 export type ImportTarget = {
@@ -43,6 +51,12 @@ export type Filters = {
   color: string;
   tolerance: number;
   similar: string;
+  field?: SearchField;
+  tagMode?: 'any' | 'all' | 'exact';
+  omitTags?: string[];
+  direct?: boolean;
+  rules?: Rule[];
+  match?: 'all' | 'any';
 };
 export const emptyFilters: Filters = {
   scope: 'all',
@@ -57,6 +71,12 @@ export const emptyFilters: Filters = {
   color: '',
   tolerance: 18,
   similar: '',
+  field: 'all',
+  tagMode: 'all',
+  omitTags: [],
+  direct: false,
+  rules: [],
+  match: 'all',
 };
 export type SmartFolder = { id: string; name: string; filters: Filters };
 export type Catalog = {
@@ -166,6 +186,27 @@ const strings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === 'string');
 const number = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 const hex = (v: string) => /^#[0-9a-f]{6}$/i.test(v);
+function validMark(mark: Mark, a: Asset) {
+  if (
+    !mark ||
+    typeof mark.id !== 'string' ||
+    !mark.id ||
+    typeof mark.text !== 'string' ||
+    !mark.text.trim()
+  )
+    return false;
+  if (mark.kind === 'time')
+    return isVideo(a.ext) && number(mark.time) && (!a.duration || mark.time <= a.duration + 0.01);
+  if (mark.kind !== 'area' || !mark.region || isVideo(a.ext)) return false;
+  const { x, y, width, height } = mark.region;
+  return (
+    [x, y, width, height].every(number) &&
+    width > 0 &&
+    height > 0 &&
+    x + width <= 1.000001 &&
+    y + height <= 1.000001
+  );
+}
 function validAsset(a: Asset) {
   return (
     a &&
@@ -183,6 +224,10 @@ function validAsset(a: Asset) {
     strings(a.tags) &&
     strings(a.folders) &&
     strings(a.colors) &&
+    (a.marks === undefined ||
+      (Array.isArray(a.marks) &&
+        a.marks.every((m) => validMark(m, a)) &&
+        new Set(a.marks.map((m) => m.id)).size === a.marks.length)) &&
     a.colors.every(hex) &&
     /^[0-9a-f]{16}$/.test(a.fingerprint)
   );
@@ -193,6 +238,14 @@ function validFilters(f: Filters) {
     ['all', 'recent', 'starred', 'loose', 'untagged', 'trash', 'folder'].includes(f.scope) &&
     [f.folder, f.text, f.ext, f.shape].every((x) => typeof x === 'string') &&
     strings(f.tags) &&
+    (f.omitTags === undefined || strings(f.omitTags)) &&
+    (f.field === undefined ||
+      (typeof f.field === 'string' && Object.hasOwn(fieldLabels, f.field))) &&
+    (f.direct === undefined || typeof f.direct === 'boolean') &&
+    (f.tagMode === undefined || ['all', 'any', 'exact'].includes(f.tagMode)) &&
+    (f.match === undefined || ['any', 'all'].includes(f.match)) &&
+    (f.rules === undefined ||
+      (Array.isArray(f.rules) && f.rules.length <= 20 && f.rules.every(validRule))) &&
     [f.rating, f.tolerance, f.minWidth, f.minHeight].every(number) &&
     (f.color === '' || hex(f.color)) &&
     (f.similar === '' || validId(f.similar))

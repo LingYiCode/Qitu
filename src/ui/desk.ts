@@ -16,7 +16,7 @@ export type ModalRequest =
     }
   | { type: 'confirm'; title: string; body: string; action: string; submit: () => unknown }
   | { type: 'folder'; folder?: Folder; parent?: string; assign?: string[] }
-  | { type: 'about' | 'keys' | 'library' }
+  | { type: 'about' | 'keys' | 'library' | 'rules' }
   | { type: 'errors'; messages: string[] };
 
 export type Desk = {
