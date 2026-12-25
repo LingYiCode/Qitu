@@ -64,13 +64,17 @@ export function Preview({
   const media = useMedia(lib, item, false);
   useWarmPreviews(lib, items, index);
   const area = useRef<HTMLDivElement>(null);
-  const [measured, setMeasured] = useState(1);
+  const [bounds, setBounds] = useState({ width: 0, height: 0 });
   const [pos, setPos] = useState(centered);
   const [failed, setFailed] = useState(false);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const video = isVideo(item.ext);
   const dialog = useRef<HTMLDialogElement>(null);
   const presentation = usePresentation(dialog);
+  const measured = Math.max(
+    0.00001,
+    Math.min(bounds.width / item.width, bounds.height / item.height),
+  );
   const fit = presentation.active ? measured : Math.min(measured, 1);
   const scale = pos.scale || fit;
   function reveal(mark: Mark) {
@@ -123,7 +127,19 @@ export function Preview({
   useLayoutEffect(() => {
     const node = dialog.current!;
     node.showModal();
-    return () => node.close();
+    // The stage size depends on the viewport and panels, never the current
+    // image. Reuse it across a burst instead of forcing layout on each frame.
+    const stage = area.current!;
+    setBounds({ width: stage.clientWidth, height: stage.clientHeight });
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setBounds((old) => (old.width === width && old.height === height ? old : { width, height }));
+    });
+    observer.observe(stage);
+    return () => {
+      observer.disconnect();
+      node.close();
+    };
   }, []);
   usePreviewMotion(area, item.id, index);
   useLayoutEffect(() => {
@@ -132,19 +148,10 @@ export function Preview({
     setDrawing(false);
     drag.current = null;
     setFailed(false);
-    const node = area.current!;
-    const update = () =>
-      setMeasured(
-        Math.max(0.00001, Math.min(node.clientWidth / item.width, node.clientHeight / item.height)),
-      );
-    update();
     if (firstMark.current) {
       reveal(firstMark.current);
       firstMark.current = undefined;
     }
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
-    return () => observer.disconnect();
   }, [item.id, item.width, item.height]);
   function zoom(factor: number, x = 0, y = 0) {
     setPos((prev) => {

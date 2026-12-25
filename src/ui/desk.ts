@@ -82,11 +82,13 @@ export const scopes = {
   trash: '回收站',
   folder: '文件夹',
 };
+const dateFormat = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
 export function formatDate(ms: number) {
-  return new Date(ms).toLocaleDateString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? '未知日期' : dateFormat.format(date);
 }
 export const dragType = 'application/x-qitu-assets';

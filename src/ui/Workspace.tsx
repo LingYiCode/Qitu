@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  memo,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -9,6 +10,7 @@ import {
   useSyncExternalStore,
   type ChangeEvent,
   type DragEvent,
+  type ReactNode,
 } from 'react';
 import {
   CheckCircle2,
@@ -96,6 +98,22 @@ function usePreference<T>(
   }, [name, value]);
   return [value, setValue] as const;
 }
+// A modal preview makes the library behind it inert. Keep its mounted
+// virtual window, controls and scroll position until the preview closes.
+const LibrarySurface = memo(
+  function LibrarySurface({
+    desk,
+    children,
+  }: {
+    desk: Desk;
+    covered: boolean;
+    children: ReactNode;
+  }) {
+    return <Context.Provider value={desk}>{children}</Context.Provider>;
+  },
+  (before, after) => before.covered && after.covered && before.desk.lib === after.desk.lib,
+);
+
 function StorageStatus({ lib, open }: { lib: Library; open: () => void }) {
   const [saving, setSaving] = useState(false);
   useEffect(() => {
@@ -207,7 +225,9 @@ export function Workspace({
     selected.length === 2 && selected.every((a) => !isVideo(a.ext))
       ? () => setComparing(true)
       : undefined;
-  const previewIndex = previewId ? items.findIndex((a) => a.id === previewId) : -1;
+  const previewItem = previewId ? lib.get(previewId) : undefined;
+  const previewIndex = previewItem ? items.indexOf(previewItem) : -1;
+  const previewing = previewIndex >= 0;
   const [modal, show] = useState<ModalRequest | null>(null);
   const [notice, setNotice] = useState<Notice>();
   const [progress, setProgress] = useState<Progress>();
@@ -223,6 +243,13 @@ export function Workspace({
   const dirRef = useRef<HTMLInputElement>(null);
   const eagleRef = useRef<HTMLInputElement>(null);
   const gallery = useRef<GalleryControl>(null);
+  const wasPreviewing = useRef(false);
+  useLayoutEffect(() => {
+    // On return the gallery ref reflects the latest query, dimensions and edits.
+    if (wasPreviewing.current && !previewing && focus)
+      gallery.current?.scrollTo(items.indexOf(focus));
+    wasPreviewing.current = previewing;
+  }, [previewing, items, focus]);
   const busy = !!progress || scanning !== undefined || !!migration || !!exporting;
   useWarmSearch(lib.index, effective, revision, !busy && !sorting && deferred.scope !== 'trash');
   const right = !focusMode && details && (showEmptyDetails || (!narrow && items.length > 0));
@@ -411,8 +438,8 @@ export function Workspace({
     const item = items[index];
     if (!item) return;
     select([item.id]);
-    gallery.current?.scrollTo(index);
     if (previewId) setPreviewId(item.id);
+    else gallery.current?.scrollTo(index);
   }
   function choose(directory: boolean | 'eagle') {
     if (lib.store.kind === 'demo') {
@@ -643,7 +670,7 @@ export function Workspace({
         select([]);
         if (narrow) setSidebar(false);
       } else if (key.startsWith('arrow') && items.length) {
-        const i = focus ? items.findIndex((item) => item.id === focus.id) : -1;
+        const i = focus ? items.indexOf(focus) : -1;
         const next =
           i < 0
             ? 0
@@ -726,33 +753,33 @@ export function Workspace({
     </div>
   );
   return (
-    <Context.Provider value={context}>
-      <div
-        className={'workspace' + (sidebar ? ' with-sidebar' : '')}
-        inert={switching}
-        aria-busy={switching}
-        onFocusCapture={(e) => {
-          if (!e.target.closest('dialog, .floating')) lastFocus.current = e.target;
-        }}
-        onDragEnter={(e) => {
-          if (e.dataTransfer.types.includes('Files')) {
-            e.preventDefault();
-            drags.current++;
-            setDragging(destination(e.target));
-          }
-        }}
-        onDragLeave={() => {
-          if (--drags.current <= 0) {
-            drags.current = 0;
-            setDragging(undefined);
-          }
-        }}
-        onDragOver={(e) => {
+    <div
+      className={'workspace' + (sidebar ? ' with-sidebar' : '')}
+      inert={switching}
+      aria-busy={switching}
+      onFocusCapture={(e) => {
+        if (!e.target.closest('dialog, .floating')) lastFocus.current = e.target;
+      }}
+      onDragEnter={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
-          if (e.dataTransfer.types.includes('Files')) e.dataTransfer.dropEffect = 'copy';
-        }}
-        onDrop={drop}
-      >
+          drags.current++;
+          setDragging(destination(e.target));
+        }
+      }}
+      onDragLeave={() => {
+        if (--drags.current <= 0) {
+          drags.current = 0;
+          setDragging(undefined);
+        }
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (e.dataTransfer.types.includes('Files')) e.dataTransfer.dropEffect = 'copy';
+      }}
+      onDrop={drop}
+    >
+      <LibrarySurface desk={context} covered={previewing}>
         <input
           type="file"
           multiple
@@ -902,6 +929,8 @@ export function Workspace({
             </div>
           )}
         </main>
+      </LibrarySurface>
+      <Context.Provider value={context}>
         {busy && (
           <div className="progress-card" role="status">
             <div className="line">
@@ -946,7 +975,7 @@ export function Workspace({
           />
         )}
         {modal && <Dialogs request={modal} />}
-      </div>
-    </Context.Provider>
+      </Context.Provider>
+    </div>
   );
 }

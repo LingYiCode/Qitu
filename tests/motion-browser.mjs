@@ -134,6 +134,97 @@ try {
   await first.dblclick();
   await page.locator('dialog.preview[open]').waitFor();
   assert.equal(await page.evaluate(() => window.motion.length), 0);
+
+  // Keep the covered virtual window idle. In particular, the non-scrolling
+  // preview stage must not force layout by reading scrollTop on every key.
+  const preview = page.locator('dialog.preview[open]');
+  const key = (name) => page.keyboard.press(name);
+  const counter = (label) => preview.locator('.preview-count').filter({ hasText: label }).waitFor();
+  const start = await viewport.evaluate((box) => {
+    window.scrollReads = 0;
+    const stage = document.querySelector('.preview-stage');
+    const scroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    Object.defineProperty(stage, 'scrollTop', {
+      get() {
+        window.scrollReads++;
+        return scroll.get.call(this);
+      },
+    });
+    return [box.scrollTop, box.querySelector('.asset.selected').dataset.id];
+  });
+  for (let i = 0; i < 15; i++) await key('ArrowRight');
+  await counter('16 / 16');
+  assert.deepEqual(
+    await viewport.evaluate((box) => [
+      box.scrollTop,
+      box.querySelector('.asset.selected').dataset.id,
+      window.scrollReads,
+    ]),
+    [...start, 0],
+  );
+  const tag = preview.getByLabel('添加标签');
+  const chip = preview.locator('.chip').filter({ hasText: '最后一项' });
+  await key('t');
+  await page.waitForFunction(() => document.activeElement.matches('.preview .tag-box input'));
+  await tag.fill('最后一项');
+  await key('Enter');
+  await chip.waitFor();
+  await tag.blur();
+  await key('ArrowLeft');
+  await counter('15 / 16');
+  await chip.waitFor({ state: 'detached' });
+  await key('ArrowRight');
+  await chip.waitFor();
+  await key('Control+z');
+  await chip.waitFor({ state: 'detached' });
+  await key('i');
+  await key('Delete');
+  await counter('15 / 15');
+  await key('Control+z');
+  await counter('15 / 16');
+  await key('ArrowRight');
+  await counter('16 / 16');
+  const name = await preview.locator('.preview-head strong').textContent();
+  await key('F5');
+  await page.locator('.preview.presenting').waitFor();
+  // Chrome forbids resizing the native fullscreen window. Resize the
+  // emulated content viewport while the session remains active.
+  const cdp = await page.context().newCDPSession(page);
+  const resize = (width, height) =>
+    cdp.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      mobile: false,
+      deviceScaleFactor: 1,
+    });
+  await resize(320, 650);
+  await page.waitForFunction(() => innerWidth === 320);
+  await key('Escape');
+  await page.locator('.preview:not(.presenting)').waitFor();
+  await key('Escape');
+  await preview.waitFor({ state: 'detached' });
+  async function selectedVisible(position) {
+    await page.waitForFunction((position) => {
+      const current = document.querySelector('.asset.selected');
+      if (current?.getAttribute('aria-posinset') !== String(position)) return false;
+      const r = current.getBoundingClientRect();
+      const outer = document.querySelector('.viewport').getBoundingClientRect();
+      return r.top >= outer.top - 1 && r.bottom <= outer.bottom + 1;
+    }, position);
+  }
+  await selectedVisible(16);
+  assert(name.startsWith(await page.locator('.asset.selected').getAttribute('aria-label')));
+  await key('Space');
+  await preview.waitFor();
+  await resize(1440, 900);
+  for (let i = 0; i < 15; i++) await key('ArrowLeft');
+  await key('Escape');
+  await selectedVisible(1);
+  await page.locator('.asset[aria-posinset="6"]').dblclick();
+  await preview.waitFor();
+  await resize(320, 650);
+  await key('Escape');
+  await selectedVisible(6);
   assert.deepEqual(errors, []);
   console.log('画廊和预览通过 · 可见交集、锚点、首行、取消与减弱动态效果');
 } finally {
