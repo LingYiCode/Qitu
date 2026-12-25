@@ -1,23 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
+import { chromiumOptions } from './chromium.mjs';
 import { localServer } from '../scripts/serve.mjs';
 
 // Use a fresh profile. All mutations (including deliberate corruption) are
 // confined to the temporary profile, never a user's Chromium installation.
-const env = { ...process.env };
-const libs = resolve('.qitu-tools/sysroot/usr/lib/x86_64-linux-gnu');
-if (process.platform === 'linux' && existsSync(libs)) {
-  env.LD_LIBRARY_PATH = [libs, env.LD_LIBRARY_PATH].filter(Boolean).join(delimiter);
-  const fonts = resolve('.qitu-tools/fonts.conf');
-  if (existsSync(fonts)) env.FONTCONFIG_FILE = fonts;
-}
 const html = resolve('dist/Qitu.html');
 const server = localServer(await readFile(html));
 await new Promise((resolve, reject) =>
@@ -32,9 +25,7 @@ let original;
 
 async function launch() {
   const context = await chromium.launchPersistentContext(join(root, 'profile'), {
-    executablePath: process.env.QITU_BROWSER,
-    headless: true,
-    env,
+    ...chromiumOptions(),
     acceptDownloads: true,
   });
   context.setDefaultTimeout(12000);

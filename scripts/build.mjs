@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { sources } from './sources.mjs';
 import { zip } from './zip.mjs';
 import { buildRust } from './rust.mjs';
 
@@ -16,7 +17,7 @@ const shared = {
   charset: 'utf8',
 };
 const pkg = JSON.parse(await readFile('package.json', 'utf8'));
-const required = process.argv.includes('--require-rust');
+const required = process.argv.includes('--require-rust') || process.env.QITU_REQUIRE_RUST === '1';
 const rust =
   !required && process.argv.includes('--no-rust') ? undefined : await buildRust(required);
 const worker = await build({ ...shared, entryPoints: ['src/worker.ts'] });
@@ -40,41 +41,10 @@ const js = app.outputFiles
   .text.replace(/<\/script/gi, '<\\/script');
 const css = app.outputFiles.find((f) => f.path.endsWith('.css')).text;
 const hash = createHash('sha256').update(js).digest('base64');
-const sourcePaths = [
-  'AGENTS.md',
-  'Qitu.cmd',
-  'README.md',
-  'LICENSE',
-  'package.json',
-  'package-lock.json',
-  'tsconfig.json',
-  'rust/Cargo.lock',
-  'rust/RUNTIME-LICENSE',
-  'rust/Cargo.toml',
-  '.prettierrc.json',
-  '.editorconfig',
-  '.gitattributes',
-  '.gitignore',
-];
-async function include(dir) {
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const path = dir + '/' + entry.name;
-    if (
-      entry.isDirectory() &&
-      !entry.name.startsWith('.') &&
-      !/\.(?:library|qitu)$/i.test(entry.name)
-    )
-      await include(path);
-    else if (entry.isFile() && /\.(?:tsx?|mjs|rs|css|svg|html|md)$/.test(path))
-      sourcePaths.push(path);
-  }
-}
-for (const dir of ['src', 'scripts', 'tests', 'rust/src']) await include(dir);
+const sourcePaths = await sources();
 const source = zip(
   await Promise.all(
-    sourcePaths
-      .sort()
-      .map(async (path) => ({ name: 'Qitu/' + path, contents: await readFile(path) })),
+    sourcePaths.map(async (path) => ({ name: 'Qitu/' + path, contents: await readFile(path) })),
   ),
 );
 const notices = [];

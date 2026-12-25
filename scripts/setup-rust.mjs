@@ -56,7 +56,7 @@ async function bootstrap(url, env) {
   const bin = join(root, 'cargo', 'bin', 'rustup' + suffix);
   if (existsSync(bin)) return bin;
   try {
-    await run('rustup', ['--version'], process.env, true);
+    await run('rustup', ['--version'], env, true);
     return 'rustup';
   } catch {
     /* Install locally. */

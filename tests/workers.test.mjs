@@ -97,7 +97,8 @@ test(
     const { packImages } = await import('../src/core/scan.ts');
     const { toolchain, buildRust } = await import('../scripts/rust.mjs');
     const modules = [null];
-    if (await toolchain()) modules.push(new WebAssembly.Module(await buildRust(true)));
+    if (process.env.QITU_REQUIRE_RUST || (await toolchain()))
+      modules.push(new WebAssembly.Module(await buildRust(true)));
     const call = await createWorker(t, 'src/scan-worker.ts');
     for (const module of modules) {
       const { data } = await packImages(

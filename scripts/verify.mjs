@@ -4,6 +4,7 @@ import { crc32, inflateRawSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { Script } from 'node:vm';
+import { sources } from './sources.mjs';
 import { zip } from './zip.mjs';
 
 function readArchive(data) {
@@ -15,7 +16,7 @@ function readArchive(data) {
     const size = data.readUInt32LE(offset + 18);
     const length = data.readUInt16LE(offset + 26);
     const name = data.subarray(offset + 30, offset + 30 + length).toString();
-    assert.match(name, /^Qitu\/[a-z0-9_.\/-]+$/i);
+    assert.match(name, /^Qitu\/[\p{L}\p{M}\p{N} _./#%()-]+$/u);
     assert(!name.split('/').includes('..'));
     assert(
       !/node_modules|\.git\/|\.qitu-|rust\/target|\.qitu-git|\.library|\.env\b|\.aws\b|\/dist\//i.test(
@@ -39,6 +40,7 @@ assert(js);
 new Script(js);
 const hash = createHash('sha256').update(js).digest('base64');
 const rust = html.includes('name="qitu-engine" content="rust-wasm"');
+if (process.env.QITU_REQUIRE_RUST === '1') assert(rust, '完整验收需要内嵌 Rust Wasm');
 assert(
   html.includes("script-src 'sha256-" + hash + "'" + (rust ? " 'wasm-unsafe-eval'" : '') + ';'),
 );
@@ -61,6 +63,10 @@ const encoded = html.match(/href="data:application\/zip;base64,([^"]+)"/)?.[1];
 assert(encoded);
 assert.deepEqual(Buffer.from(encoded, 'base64'), source);
 const files = readArchive(source);
+assert.deepEqual(
+  files.map(({ name }) => name),
+  (await sources()).map((path) => 'Qitu/' + path),
+);
 for (const { name, contents } of files) assert.deepEqual(contents, await readFile(name.slice(5)));
 for (const path of [
   'LICENSE',
@@ -68,6 +74,9 @@ for (const path of [
   'AGENTS.md',
   'Qitu.cmd',
   'scripts/build.mjs',
+  'scripts/sources.mjs',
+  'scripts/verify-all.mjs',
+  'scripts/test-rust.mjs',
   'scripts/rust.mjs',
   'rust/Cargo.lock',
   'rust/Cargo.toml',
@@ -79,9 +88,12 @@ for (const path of [
   'src/core/visual.ts',
   'package-lock.json',
   'src/main.tsx',
+  'src/storage/indexed.ts',
   'src/order-worker.ts',
   'src/index.html',
   'tests/browser.mjs',
+  'tests/scan-browser.mjs',
+  'tests/persistence-browser.mjs',
 ]) {
   assert(
     files.some((file) => file.name === 'Qitu/' + path),

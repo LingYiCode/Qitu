@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { resolve, join, delimiter } from 'node:path';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
-import { chromium } from 'playwright';
+import { launchChromium } from './chromium.mjs';
 import { scanBrowser } from './scan-browser.mjs';
 
 // The only files and data opened by this suite live in its isolated browser context.
@@ -27,31 +26,7 @@ function pixel(r, g, b) {
   ]);
 }
 
-const windows =
-  process.platform === 'win32'
-    ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
-        .filter(Boolean)
-        .flatMap((dir) => [
-          join(dir, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-          join(dir, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-        ])
-    : [];
-const executablePath = [
-  process.env.QITU_BROWSER,
-  ...windows,
-  '/usr/bin/chromium',
-  '/usr/bin/google-chrome',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-].find((file) => file && existsSync(file));
-// A minimal WSL image may keep Chromium libraries and fonts in the project cache.
-const env = { ...process.env };
-const libs = resolve('.qitu-tools/sysroot/usr/lib/x86_64-linux-gnu');
-if (process.platform === 'linux' && existsSync(libs)) {
-  env.LD_LIBRARY_PATH = [libs, env.LD_LIBRARY_PATH].filter(Boolean).join(delimiter);
-  const fonts = resolve('.qitu-tools/fonts.conf');
-  if (existsSync(fonts)) env.FONTCONFIG_FILE = fonts;
-}
-const browser = await chromium.launch({ executablePath, headless: true, env });
+const browser = await launchChromium();
 try {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
@@ -290,6 +265,8 @@ try {
   await button('格式命名').click();
   await shot('rename');
   await button('重命名 2 项').click();
+  await page.locator('dialog').waitFor({ state: 'hidden' });
+  await page.locator('.toast').filter({ hasText: '已重命名 2 项素材' }).waitFor();
   await page.getByRole('option', { name: '画册-012' }).waitFor();
   await page.keyboard.press('Control+z');
   await leaf.waitFor();

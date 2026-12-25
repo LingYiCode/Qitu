@@ -7,12 +7,19 @@ import { delimiter, join, resolve } from 'node:path';
 export const target = 'wasm32-unknown-unknown';
 export const suffix = process.platform === 'win32' ? '.exe' : '';
 export const root = resolve('.qitu-rust', process.platform + '-' + process.arch);
-export const localEnv = {
+// rustc and cargo may both be rustup proxies. Probing an absent toolchain
+// must not trigger its download, even when a system override is active.
+const offlineEnv = {
   ...process.env,
+  RUSTUP_AUTO_INSTALL: '0',
+  RUSTUP_NO_UPDATE_CHECK: '1',
+  CARGO_NET_OFFLINE: 'true',
+};
+export const localEnv = {
+  ...offlineEnv,
   CARGO_HOME: join(root, 'cargo'),
   RUSTUP_HOME: join(root, 'rustup'),
   RUSTUP_TOOLCHAIN: 'stable',
-  RUSTUP_NO_UPDATE_CHECK: '1',
   PATH: join(root, 'cargo', 'bin') + delimiter + process.env.PATH,
 };
 const output = resolve('rust', 'target');
@@ -40,14 +47,17 @@ export function run(command, args, env = process.env, capture = false) {
   });
 }
 export async function toolchain() {
-  const env = existsSync(join(root, 'rustup', 'toolchains')) ? localEnv : process.env;
-  try {
-    const dir = await run('rustc', ['--print', 'target-libdir', '--target', target], env, true);
-    if (!(await readdir(dir)).some((f) => /^libstd-.*\.rlib$/.test(f))) return;
-    await run('cargo', ['--version'], env, true);
-    return env;
-  } catch (err) {
-    if (err.code && err.code !== 'ENOENT') throw err;
+  const candidates = [offlineEnv];
+  if (existsSync(join(root, 'rustup', 'toolchains'))) candidates.unshift(localEnv);
+  for (const env of candidates) {
+    try {
+      const dir = await run('rustc', ['--print', 'target-libdir', '--target', target], env, true);
+      if (!(await readdir(dir)).some((f) => /^libstd-.*\.rlib$/.test(f))) continue;
+      await run('cargo', ['--version'], env, true);
+      return env;
+    } catch (err) {
+      if (err.code && err.code !== 'ENOENT' && err.code !== 'EACCES') throw err;
+    }
   }
 }
 export async function buildRust(required = false) {
