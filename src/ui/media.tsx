@@ -8,6 +8,9 @@ import type { Asset } from '../core/model.ts';
 import type { Library } from '../storage/library.ts';
 
 const decodes = new ReadQueue(4);
+// A thumbnail promise belongs to exactly one item in one library. Borrow the
+// mounted gallery canvas for a cold preview without retaining a second bitmap.
+const galleryFrames = new WeakMap<Promise<Blob>, HTMLCanvasElement>();
 const caches = new WeakMap<Library, MediaCache>();
 function mediaCache(lib: Library) {
   let cache = caches.get(lib);
@@ -93,7 +96,7 @@ export function useWarmPreviews(lib: Library, items: Asset[], index: number) {
   }, [lib, previous, next]);
 }
 
-type Props = { lib: Library; item: Asset; surface?: 'gallery' | 'strip' | 'preview' };
+type Props = { lib: Library; item: Asset; surface?: 'gallery' | 'strip' | 'inspector' | 'preview' };
 
 function NativeThumbnail({ lib, item }: Props) {
   const state = useMedia(lib, item, true);
@@ -152,6 +155,7 @@ function GalleryThumbnail({ lib, item }: Props) {
             canvas.height = bitmap.height;
             ctx.transferFromImageBitmap(bitmap);
             canvas.dataset.ready = 'true';
+            galleryFrames.set(handle.blob, canvas);
           } finally {
             bitmap.close();
           }
@@ -168,6 +172,8 @@ function GalleryThumbnail({ lib, item }: Props) {
     return () => {
       alive = false;
       observer.disconnect();
+      if (galleryFrames.get(handle.blob) === canvas) galleryFrames.delete(handle.blob);
+      delete canvas.dataset.ready;
       handle.release();
       ctx.transferFromImageBitmap(null);
       canvas.width = canvas.height = 0;
@@ -190,7 +196,7 @@ function PreviewThumbnail({ lib, item, surface }: Props) {
     const handle = mediaCache(lib).acquire(item, true);
     const { frame, release } = acquireFrame(handle.blob);
     let active = true;
-    const paint = (image: ImageBitmap) => {
+    const paint = (image: ImageBitmap | HTMLCanvasElement) => {
       if (!active) return;
       const scale =
         surface === 'strip'
@@ -202,10 +208,21 @@ function PreviewThumbnail({ lib, item, surface }: Props) {
       canvas.dataset.ready = 'true';
     };
     if (frame.image) paint(frame.image);
-    else
+    else {
+      if (surface === 'preview') {
+        const source = galleryFrames.get(handle.blob);
+        if (source?.width && source.height) {
+          try {
+            paint(source);
+          } catch {
+            // A lost bitmap context can still be replaced by the decoded frame.
+          }
+        }
+      }
       frame.ready.then(paint).catch(() => {
         if (active) setFailed(true);
       });
+    }
     return () => {
       active = false;
       release();

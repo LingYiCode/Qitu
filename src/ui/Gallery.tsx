@@ -118,8 +118,27 @@ export function Gallery({ ref, view, size, setSize, labels, reset }: Props) {
   const viewport = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const [area, setArea] = useState({ width: 0, height: 0 });
-  const [top, setTop] = useState(0);
+  const [{ top, lead }, setWindow] = useState({ top: 0, lead: 0 });
   const raf = useRef(0);
+  const idle = useRef(0);
+  function setTop(top: number, scrolling = false) {
+    if (!scrolling) cancelAnimationFrame(raf.current);
+    clearTimeout(idle.current);
+    setWindow((previous) => {
+      // Decode up to two frames ahead in the direction of travel. Jumps and
+      // anchor corrections use the ordinary symmetric buffer immediately.
+      const delta = top - previous.top;
+      const lead =
+        scrolling && Math.abs(delta) < area.height
+          ? Math.max(-240, Math.min(240, Math.round(delta * 2)))
+          : 0;
+      return !delta && previous.lead === lead ? previous : { top, lead };
+    });
+    if (scrolling)
+      idle.current = window.setTimeout(() => {
+        setWindow((prev) => (prev.lead ? { top: prev.top, lead: 0 } : prev));
+      }, 180);
+  }
   const anchor = useRef('');
   const pointer = useRef<{ index: number; y: number; fraction: number } | undefined>(undefined);
   const [menu, setMenu] = useState<{ x: number; y: number; items: Asset[] }>();
@@ -199,6 +218,7 @@ export function Gallery({ ref, view, size, setSize, labels, reset }: Props) {
     return () => {
       observer.disconnect();
       cancelAnimationFrame(raf.current);
+      clearTimeout(idle.current);
     };
   }, []);
   useLayoutEffect(() => {
@@ -226,7 +246,9 @@ export function Gallery({ ref, view, size, setSize, labels, reset }: Props) {
     }),
     [grid, items.length],
   );
-  const visible = area.width ? grid.visible(top, area.height) : [];
+  const visible = area.width
+    ? grid.visible(top + Math.min(lead, 0), area.height + Math.abs(lead))
+    : [];
   function click(index: number, e: MouseEvent, additive = false) {
     const item = items[index];
     if (e.shiftKey && (anchor.current || focus)) {
@@ -257,7 +279,7 @@ export function Gallery({ ref, view, size, setSize, labels, reset }: Props) {
           if (menu) setMenu(undefined);
           const y = e.currentTarget.scrollTop;
           cancelAnimationFrame(raf.current);
-          raf.current = requestAnimationFrame(() => setTop(y));
+          raf.current = requestAnimationFrame(() => setTop(y, true));
         }}
       >
         {!items.length && <Empty />}

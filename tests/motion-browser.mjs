@@ -225,6 +225,38 @@ try {
   await resize(320, 650);
   await key('Escape');
   await selectedVisible(6);
+  // With one column, each mounted row is directly observable by its position.
+  // A jump skips look-ahead. A scroll adds at most 240px ahead, then releases it.
+  await button('网格').click();
+  await page.locator('.viewport.grid').waitFor();
+  const [row, height] = await viewport.evaluate((box) => {
+    const [a, b] = box.querySelectorAll('.asset');
+    return [b.getBoundingClientRect().top - a.getBoundingClientRect().top, box.clientHeight];
+  });
+  assert(row > 240);
+  const windowAt = async (top, lead = 0) => {
+    await viewport.evaluate((box, top) => (box.scrollTop = top), top);
+    const first = Math.floor((top - 320 + Math.min(lead, 0)) / row) + 1;
+    const last = Math.ceil((top + height + 320 + Math.max(lead, 0)) / row);
+    await page.waitForFunction(
+      ([first, last]) => {
+        const cards = document.querySelectorAll('.asset');
+        return (
+          Number(cards[0].ariaPosInSet) === first &&
+          Number(cards[cards.length - 1].ariaPosInSet) === last
+        );
+      },
+      [first, last],
+    );
+  };
+  const down = row * 12 - height - 320 - 40;
+  const up = row * 5 + 320 + 40;
+  await windowAt(down - 128);
+  await windowAt(down, 240);
+  await windowAt(down);
+  await windowAt(up + 128);
+  await windowAt(up, -240);
+  await windowAt(up);
   assert.deepEqual(errors, []);
   console.log('画廊和预览通过 · 可见交集、锚点、首行、取消与减弱动态效果');
 } finally {

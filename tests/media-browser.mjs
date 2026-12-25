@@ -85,7 +85,40 @@ try {
     () => document.querySelector('.asset-thumb canvas[data-ready]')?.width === 512,
   );
   assert.deepEqual(await page.evaluate(() => originalReads), []);
-  await page.locator('.asset').first().dblclick();
+  const button = (name) => page.getByRole('button', { name });
+  await button('收起详情').click();
+  await button('切换到深色').click();
+  const first = page.locator('.asset').first();
+  // Capture the first commit, before either the filmstrip or the original can
+  // finish decoding. Transparent fixtures have a different tint for each item.
+  const expected = await first.locator('canvas[data-ready]').evaluate((source) => {
+    const pixel = (canvas) => {
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.drawImage(canvas, 0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
+    const sample = pixel(source);
+    const observer = new MutationObserver(() => {
+      const stage = document.querySelector('.preview-canvas');
+      if (!stage) return;
+      observer.disconnect();
+      const frame = stage.querySelector('canvas[data-ready]');
+      window.firstFrame = frame ? pixel(frame) : [];
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    window.copies = [];
+    const draw = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage = function (image, ...args) {
+      if (image instanceof HTMLCanvasElement && image.closest('.asset-thumb')) {
+        copies.push(image.closest('.asset').dataset.id);
+        if (window.loseContext) throw new DOMException('lost', 'InvalidStateError');
+      }
+      return draw.call(this, image, ...args);
+    };
+    return sample;
+  });
+  await first.dblclick();
+  assert.deepEqual(await page.evaluate(() => firstFrame), expected);
   await page.waitForFunction(
     () =>
       document.querySelector('.original')?.naturalWidth === 1536 &&
@@ -107,6 +140,17 @@ try {
   assert.equal(new Set(reads).size, 5);
   await page.keyboard.press('Escape');
   await page.locator('.preview-canvas').waitFor({ state: 'detached' });
+  await button('显示详情 (I)').click();
+  await page.locator('.hero-thumb canvas[data-ready]').waitFor();
+  await button('收起详情').click();
+  await button('切换到浅色').click();
+  const firstId = await first.getAttribute('data-id');
+  assert.deepEqual(await page.evaluate(() => copies), [firstId]);
+  await page.evaluate(() => (window.loseContext = true));
+  await first.dblclick();
+  await page.waitForFunction(() => document.querySelector('.original')?.naturalWidth === 1536);
+  assert.deepEqual(await page.evaluate(() => copies), [firstId, firstId]);
+  await page.keyboard.press('Escape');
   for (const fallback of ['failed', 'absent']) {
     await page.evaluate((mode) => {
       sessionStorage.fallback = mode;

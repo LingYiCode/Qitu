@@ -394,7 +394,7 @@ export function Inspector({
           <div className="inspector-content" key={item.id}>
             {!many && !close && (
               <button className="hero-thumb checker" onClick={() => preview(item)} title="查看原图">
-                <Thumbnail lib={lib} item={item} surface="preview" />
+                <Thumbnail lib={lib} item={item} surface="inspector" />
                 <span className="hero-hint" aria-hidden="true">
                   <Maximize size={13} />
                   空格预览
