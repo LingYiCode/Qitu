@@ -249,8 +249,11 @@ function Tags({ items }: { items: Asset[] }) {
     setDraft('');
   }
   return (
-    <section className="inspector-section">
-      <h3>{items.length > 1 ? '共同标签' : '标签'}</h3>
+    <section className="inspector-section inspector-tags">
+      <h3>
+        {items.length > 1 ? '共同标签' : '标签'}
+        <span>回车确认</span>
+      </h3>
       <div className="tag-box">
         {common.map((t) => (
           <button
@@ -264,7 +267,8 @@ function Tags({ items }: { items: Asset[] }) {
           </button>
         ))}
         <input
-          placeholder="添加标签，回车确认"
+          placeholder="添加标签"
+          aria-description="按回车确认，多个标签用逗号分隔"
           aria-label="添加标签"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -307,7 +311,7 @@ function Palette({ item }: { item: Asset }) {
         {item.colors.map((color) => (
           <button
             key={color}
-            title={color.toUpperCase()}
+            data-color={color.toUpperCase()}
             aria-label={'复制 ' + color}
             style={{ background: color }}
             onClick={() => {
@@ -391,6 +395,10 @@ export function Inspector({
             {!many && !close && (
               <button className="hero-thumb checker" onClick={() => preview(item)} title="查看原图">
                 <Thumbnail lib={lib} item={item} />
+                <span className="hero-hint" aria-hidden="true">
+                  <Maximize size={13} />
+                  空格预览
+                </span>
               </button>
             )}
             {many && (
@@ -433,6 +441,8 @@ export function Inspector({
                   <button
                     className={'heart icon-button' + (starred ? ' liked' : '')}
                     aria-label={starred ? '取消收藏' : '收藏'}
+                    aria-keyshortcuts="F"
+                    title={starred ? '取消收藏 (F)' : '收藏 (F)'}
                     aria-pressed={starred}
                     onClick={() => favorite(selected)}
                   >

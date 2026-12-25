@@ -788,6 +788,7 @@ export function Workspace({
         )}
         <main>
           <Toolbar
+            compactSearch={width <= 410}
             sidebar={sidebar}
             right={right}
             toggleSidebar={() => {

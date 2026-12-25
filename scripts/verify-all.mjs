@@ -12,6 +12,7 @@ const suites = [
   'tests/persistence-browser.mjs',
   'tests/controls-browser.mjs',
   'tests/motion-browser.mjs',
+  'tests/polish-browser.mjs',
   'tests/sidebar-browser.mjs',
   'tests/peek-browser.mjs',
   'tests/presentation-browser.mjs',

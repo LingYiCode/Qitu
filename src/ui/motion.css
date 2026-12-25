@@ -92,12 +92,69 @@
     --panel-offset: -9px;
   }
   .toast,
+  .selection-bar,
   .progress-card {
     animation: qitu-notice 165ms var(--ease-out);
   }
   .scan-pick.picked .lucide-check path,
-  .scan-success .lucide-circle-check path {
+  .scan-success .lucide-circle-check path,
+  .asset-check.on:focus:not(:focus-visible) path {
     animation: qitu-check 175ms ease-out;
+  }
+  .view-mode::before {
+    transition: transform 180ms var(--ease-out);
+  }
+  .hero-hint,
+  .inspector-tags h3 span {
+    transition:
+      opacity 110ms,
+      translate 140ms var(--ease-out);
+  }
+  .hero-thumb:not(:hover, :focus-visible) .hero-hint,
+  .inspector-tags:not(:focus-within) h3 span {
+    translate: 0 3px;
+  }
+  .heart.liked:not(:active) > svg,
+  .asset-like.on:not(:active) > svg {
+    scale: 1.06;
+  }
+  .palette button::after {
+    translate: 0 3px;
+  }
+  .palette button:is(:hover, :focus-visible)::after {
+    translate: 0;
+    transition:
+      opacity 95ms,
+      translate 110ms var(--ease-out);
+  }
+  .asset-thumb :is(.asset-check, .asset-like, .asset-peek) > svg {
+    transition: scale 145ms var(--ease-settle);
+  }
+  .asset-thumb button:enabled:active > svg {
+    scale: 0.84;
+    transition-duration: 55ms;
+  }
+  @media (hover: hover) {
+    .rating button:hover:not(:active) > svg,
+    .asset-thumb :is(.asset-like, .asset-peek):hover:not(:active) > svg {
+      scale: 1.12;
+    }
+    .welcome-art div,
+    .demo-link svg {
+      transition: translate 180ms var(--ease-out);
+    }
+    .welcome:has(.demo-link:hover) .welcome-art div:first-child {
+      translate: -8px -2px;
+    }
+    .welcome:has(.demo-link:hover) .welcome-art div:nth-child(2) {
+      translate: 0 -6px;
+    }
+    .welcome:has(.demo-link:hover) .welcome-art div:last-child {
+      translate: 8px -2px;
+    }
+    .demo-link:hover svg {
+      translate: 2px -2px;
+    }
   }
 }
 @keyframes qitu-focus {

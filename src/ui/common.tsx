@@ -104,16 +104,52 @@ export function Floating({
         'px',
     });
   }, [anchor, point]);
+  useLayoutEffect(() => {
+    const menu = box.current;
+    if (coords.top !== undefined && opener?.matches(':focus-visible')) {
+      menu?.querySelector<HTMLButtonElement>(':scope > .menu-item:enabled')?.focus({
+        preventScroll: true,
+      });
+    }
+    return () => {
+      if (menu?.contains(document.activeElement)) opener?.focus({ preventScroll: true });
+    };
+  }, [coords.top, opener]);
   useEffect(() => {
     const stop = () => closeRef.current();
     const outside = (e: Event) => {
       if (!box.current?.contains(e.target as Node) && !opener?.contains(e.target as Node)) stop();
     };
     const key = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopImmediatePropagation();
         stop();
+        return;
       }
+      // Only a simple action list owns arrow keys. Inputs in filter popovers
+      // keep native caret, slider and select navigation.
+      if (
+        e.ctrlKey ||
+        e.altKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)
+      )
+        return;
+      const menu = box.current;
+      if (!menu) return;
+      const items = [...menu.querySelectorAll<HTMLButtonElement>(':scope > .menu-item:enabled')];
+      const index = items.findIndex((item) => item === document.activeElement);
+      if (!items.length || (index < 0 && document.activeElement !== opener)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const last = items.length - 1;
+      if (e.key === 'Home') items[0].focus();
+      else if (e.key === 'End') items[last].focus();
+      else if (e.key === 'ArrowDown') items[index === last ? 0 : index + 1].focus();
+      else items[index <= 0 ? last : index - 1].focus();
     };
     window.addEventListener('pointerdown', outside, true);
     window.addEventListener('resize', stop);
@@ -123,7 +159,7 @@ export function Floating({
       window.removeEventListener('resize', stop);
       window.removeEventListener('keydown', key, true);
     };
-  }, []);
+  }, [opener]);
   return createPortal(
     <div
       ref={box}
@@ -202,6 +238,7 @@ export function MenuItem({
     <button
       type="button"
       className={'menu-item' + (danger ? ' danger' : '')}
+      aria-pressed={checked}
       onClick={onClick}
       disabled={disabled}
     >
@@ -251,11 +288,10 @@ export function Rating({
   set?: (rating: number) => void;
   small?: boolean;
 }) {
-  const [hover, setHover] = useState<number | null>(null);
   return (
-    <div className={'rating' + (small ? ' small' : '')} onMouseLeave={() => setHover(null)}>
+    <div className={'rating' + (small ? ' small' : '')}>
       {[1, 2, 3, 4, 5].map((n) => {
-        const filled = n <= (hover ?? value);
+        const filled = n <= value;
         const icon = <Star size={small ? 12 : 18} />;
         return set ? (
           <button
@@ -265,7 +301,6 @@ export function Rating({
             aria-pressed={n === value}
             title={n + ' 星'}
             className={filled ? 'filled' : ''}
-            onMouseEnter={() => setHover(n)}
             onClick={() => set(n === value ? 0 : n)}
           >
             {icon}

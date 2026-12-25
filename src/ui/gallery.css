@@ -47,9 +47,9 @@
   border-radius: inherit;
 }
 .asset:hover .asset-thumb:after {
-  box-shadow: inset 0 0 0 1px #12193327;
+  box-shadow: inset 0 0 0 1px #12193335;
 }
-.asset-thumb img,
+.asset-thumb :is(img, canvas),
 .hero-thumb img,
 .mini-stack img,
 .filmstrip img {
@@ -62,9 +62,10 @@
 .asset.selected .asset-thumb {
   box-shadow:
     0 0 0 2px var(--bg),
-    0 0 0 4px var(--primary);
+    0 0 0 4px var(--primary),
+    0 0 0 6px color-mix(in srgb, var(--primary) 10%, transparent);
 }
-.justified .asset-thumb img {
+.justified .asset-thumb :is(img, canvas) {
   object-fit: contain;
 }
 .justified .asset-caption small {
@@ -81,7 +82,7 @@
   flex-shrink: 0;
 }
 .asset-caption span {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
   white-space: nowrap;
   overflow: hidden;
@@ -90,10 +91,11 @@
 }
 .asset.selected .asset-caption span {
   color: var(--primary-text);
+  font-weight: 600;
 }
 .asset-caption small {
   color: var(--subtle);
-  font-size: 10.5px;
+  font-size: 11px;
   display: flex;
   line-height: 15px;
   gap: 5px;
@@ -118,31 +120,39 @@
   justify-content: center;
   align-items: center;
   color: #fff;
-  background: #12131a89;
-  backdrop-filter: blur(8px);
+  background: #131a2abf;
 }
 .asset-check,
 .asset-like,
 .asset-peek {
   opacity: 0;
   transition:
-    opacity 0.12s,
-    background 0.12s;
+    opacity 110ms,
+    color 110ms,
+    background-color 110ms;
   z-index: 1;
 }
 .asset-check {
-  width: 17px;
-  height: 17px;
-  border-radius: 5px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
   border: 1.5px solid #ffffffe8;
   box-shadow: 0 1px 3px #0003;
   left: 10px;
   top: 10px;
-  background: #120f2640;
+  background: #121a3057;
+}
+.asset-check::before {
+  content: '';
+  position: absolute;
+  inset: -3px;
+}
+.asset-check:hover {
+  background: #131a2abf;
 }
 .asset-check.on {
   background: var(--primary);
-  border-color: var(--primary);
+  border-color: #ffffffb5;
 }
 .asset-like,
 .asset-peek {
@@ -156,12 +166,13 @@
   right: 38px;
 }
 .asset-peek:hover {
-  background: #12131ac9;
+  background: #12131af0;
 }
 .asset-like:hover,
 .asset-like.on {
-  color: #ff617b;
-  background: white;
+  color: #e12e57;
+  background: #fff;
+  box-shadow: 0 1px 4px #131a2a25;
 }
 .asset:hover .asset-like,
 .asset:hover .asset-peek,
@@ -173,9 +184,10 @@
 .video-flag,
 .score {
   bottom: 8px;
-  font-size: 10px;
-  padding: 2px 5px;
-  border-radius: 5px;
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
 }
 .video-flag {
   left: 9px;
@@ -329,7 +341,7 @@
   padding: 20px 0 72px;
 }
 .empty h2 {
-  font-size: 22px;
+  font-size: 23px;
   letter-spacing: 0.015em;
   line-height: 1.5;
 }
@@ -343,7 +355,8 @@
   gap: 12px;
 }
 .welcome .btn {
-  height: 38px;
+  height: 40px;
+  border-radius: 10px;
   font-weight: 500;
   padding: 0 18px;
   font-size: 13px;
@@ -361,8 +374,10 @@
   content: '';
   inset: -42px -68px -40px;
   z-index: -1;
-  background: radial-gradient(circle, var(--subtle) 0.85px, transparent 1.1px) center/13px 13px;
-  opacity: 0.4;
+  background:
+    radial-gradient(circle, var(--subtle) 0.85px, transparent 1.1px) center/13px 13px,
+    radial-gradient(ellipse at 50% 80%, var(--active), transparent 65%);
+  opacity: 0.48;
   mask-image: radial-gradient(ellipse at center, #000 23%, transparent 72%);
 }
 .welcome-art div {
@@ -371,13 +386,13 @@
   left: 16px;
   width: 112px;
   height: 119px;
-  background: #fff;
+  background: var(--bg);
   padding: 5px;
   border-radius: 14px;
   box-shadow:
-    0 10px 22px #0e17331c,
+    0 12px 24px #0e173322,
     0 2px 8px #1213260d,
-    0 0 0 1px #70748611;
+    0 0 0 1px var(--line);
   transform: rotate(-16deg);
 }
 .welcome-art div:nth-child(3) {
@@ -405,7 +420,7 @@
 }
 .demo-link {
   color: var(--primary-text);
-  font-size: 12.5px;
+  font-size: 13px;
   gap: 4px;
   font-weight: 500;
   margin-top: 22px;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useState, type RefObject } from 'react';
+import { useState, type CSSProperties, type RefObject } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -355,6 +355,7 @@ export function FilterChips() {
 }
 
 type ToolbarProps = {
+  compactSearch: boolean;
   sidebar: boolean;
   right: boolean;
   toggleSidebar: () => void;
@@ -365,6 +366,7 @@ type ToolbarProps = {
   firstResult: (preview: boolean) => void;
 };
 export function Toolbar({
+  compactSearch,
   sidebar,
   right,
   toggleSidebar,
@@ -481,10 +483,17 @@ export function Toolbar({
           type="search"
           ref={searchRef}
           aria-label="搜索素材"
+          aria-keyshortcuts="Control+K Meta+K /"
           title="空格组合关键词，OR 匹配任一，减号排除。回车预览，按 ↓ 选中第一项"
           spellCheck={false}
           placeholder={
-            field === 'all' ? '搜索名称、标签、备注…' : '搜索' + fieldLabels[field] + '…'
+            compactSearch
+              ? field === 'all'
+                ? '名称、标签、备注'
+                : '关键词'
+              : field === 'all'
+                ? '搜索名称、标签、备注…'
+                : '搜索' + fieldLabels[field] + '…'
           }
           onBlur={remember}
           value={filters.text}
@@ -511,12 +520,17 @@ export function Toolbar({
           <kbd>Ctrl K</kbd>
         )}
       </div>
-      <IconButton
+      <button
         title="快速切换 (J)"
-        className="jump-button"
-        icon={FolderSearch}
+        aria-label="快速切换 (J)"
+        aria-keyshortcuts="J Control+J Meta+J"
+        className="icon-button jump-button"
         onClick={() => show({ type: 'jump' })}
-      />
+      >
+        <FolderSearch size={17} />
+        <span>快速切换</span>
+        <kbd>J</kbd>
+      </button>
       <div className="toolbar-space" />
       <div className="import-button">
         <button
@@ -701,7 +715,17 @@ export function Heading({
             </>
           )}
         </Popup>
-        <div className="segmented view-mode">
+        <div
+          role="group"
+          aria-label="视图布局"
+          className="segmented view-mode"
+          style={
+            {
+              '--view': modes.findIndex(([key]) => key === view),
+              '--views': modes.length,
+            } as CSSProperties
+          }
+        >
           {modes.map(([key, Icon, name]) => (
             <button
               key={key}

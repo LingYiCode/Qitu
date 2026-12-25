@@ -8,9 +8,12 @@ import {
   Database,
   FileText,
   FolderOpen,
+  FolderSearch,
   GalleryHorizontalEnd,
   Monitor,
+  MousePointer2,
   Play,
+  Star,
 } from 'lucide-react';
 import { descendantIds, formatBytes, type Folder } from '../core/model.ts';
 import { Choices, useFolderPath } from './Choices.tsx';
@@ -23,36 +26,61 @@ import { Rules } from './Rules.tsx';
 import { Logo, Modal } from './common.tsx';
 import { messageOf, useDesk, type ModalRequest, type StorageAction } from './desk.ts';
 
-const keys = [
-  ['搜索', 'Ctrl / ⌘ + K  或  /'],
-  ['搜索后预览 / 选中第一项', 'Enter  /  ↓'],
-  ['快速切换 / 快速归类', 'J 或 Ctrl + J / Shift + J'],
-  ['导入文件', 'Ctrl / ⌘ + O'],
-  ['粘贴图片', 'Ctrl / ⌘ + V'],
-  ['多选 / 连选', 'Ctrl / ⌘  或  Shift + 点击'],
-  ['框选', '在空白处拖动'],
-  ['调整缩略图大小', 'Alt + 滚轮'],
-  ['选图后隐藏或恢复两栏', 'Tab'],
-  ['双图对比', '选中两张图后按 C'],
-  ['并排 / 叠加', '对比时按空格'],
-  ['全选', 'Ctrl / ⌘ + A'],
-  ['切换素材', '↑  ↓  ←  →'],
-  ['滑过图片速览，松开收起', '按住 Z'],
-  ['预览 / 退出预览', '空格  或  Enter'],
-  ['全屏浏览 / 返回预览', '预览时按 F5，Esc 返回'],
-  ['放大 / 缩小 / 适应', '+   −   0'],
-  ['收藏', 'F'],
-  ['评分', '1 – 5，0 清除'],
-  ['框选标注 / 添加视频笔记', '预览时按 C'],
-  ['连续评分', '预览时按 A 开关'],
-  ['编辑标签', 'T'],
-  ['重命名', 'F2'],
-  ['显示详情', 'I'],
-  ['移入回收站 / 恢复', 'Delete'],
-  ['撤销编辑', 'Ctrl / ⌘ + Z'],
-  ['取消选择 / 退出', 'Esc'],
-  ['查看快捷键', '?'],
-];
+const keyGroups = [
+  [
+    FolderSearch,
+    '查找与导入',
+    [
+      ['搜索素材', 'Ctrl / ⌘ + K 或 /'],
+      ['预览搜索结果 / 选中第一项', 'Enter / ↓'],
+      ['快速切换', 'J 或 Ctrl + J'],
+      ['导入文件', 'Ctrl / ⌘ + O'],
+      ['粘贴图片', 'Ctrl / ⌘ + V'],
+      ['显示或隐藏详情', 'I'],
+      ['选图后隐藏或恢复两栏', 'Tab'],
+    ],
+  ],
+  [
+    MousePointer2,
+    '选择与整理',
+    [
+      ['多选 / 连选', 'Ctrl / ⌘ 或 Shift + 点击'],
+      ['框选', '在空白处拖动'],
+      ['全选', 'Ctrl / ⌘ + A'],
+      ['快速归类', 'Shift + J'],
+      ['编辑标签', 'T'],
+      ['重命名', 'F2'],
+      ['移入回收站 / 恢复', 'Delete'],
+    ],
+  ],
+  [
+    GalleryHorizontalEnd,
+    '浏览与对比',
+    [
+      ['切换素材', '↑ ↓ ← →'],
+      ['滑过图片速览，松开收起', '按住 Z'],
+      ['预览 / 退出预览', '空格 或 Enter'],
+      ['全屏浏览 / 返回预览', '预览时按 F5，Esc 返回'],
+      ['放大 / 缩小 / 适应', '+  −  0'],
+      ['调整缩略图大小', 'Alt + 滚轮'],
+      ['双图对比', '选中两张图后按 C'],
+      ['并排 / 叠加', '对比时按空格'],
+    ],
+  ],
+  [
+    Star,
+    '评分与编辑',
+    [
+      ['收藏 / 取消收藏', 'F'],
+      ['评分', '1 – 5，0 清除'],
+      ['连续评分', '预览时按 A 开关'],
+      ['框选标注 / 添加视频笔记', '预览时按 C'],
+      ['撤销编辑', 'Ctrl / ⌘ + Z'],
+      ['取消选择 / 退出', 'Esc'],
+      ['查看快捷键', '?'],
+    ],
+  ],
+] as const;
 
 function ParentFolder({
   folders,
@@ -295,11 +323,19 @@ export function Dialogs({ request }: { request: ModalRequest }) {
       return (
         <Modal title="键盘快捷键" close={close}>
           <div className="key-list">
-            {keys.map(([name, key]) => (
-              <div key={name}>
-                <span>{name}</span>
-                <kbd>{key}</kbd>
-              </div>
+            {keyGroups.map(([Icon, label, keys]) => (
+              <section key={label}>
+                <h3>
+                  <Icon size={16} />
+                  {label}
+                </h3>
+                {keys.map(([name, key]) => (
+                  <div key={name}>
+                    <span>{name}</span>
+                    <kbd>{key}</kbd>
+                  </div>
+                ))}
+              </section>
             ))}
           </div>
         </Modal>

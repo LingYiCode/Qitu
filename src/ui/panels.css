@@ -18,6 +18,7 @@
 }
 .inspector-head {
   height: 53px;
+  font-size: 14px;
   color: var(--ink);
 }
 .inspector-none {
@@ -48,7 +49,7 @@
   cursor: zoom-in;
   width: 100%;
   height: clamp(132px, 20vh, 214px);
-  border-radius: 8px;
+  border-radius: 10px;
   position: relative;
   overflow: hidden;
   display: block;
@@ -66,6 +67,24 @@
 }
 .hero-thumb img {
   object-fit: contain;
+}
+.hero-hint {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #fff;
+  background: #131a2ac9;
+  opacity: 0;
+  pointer-events: none;
+}
+.hero-thumb:is(:hover, :focus-visible) .hero-hint {
+  opacity: 1;
 }
 .mini-stack {
   display: flex;
@@ -112,7 +131,7 @@
   color: var(--star);
 }
 .rating button {
-  padding: 2px 0;
+  padding: 2px;
   height: 26px;
   display: flex;
   align-items: center;
@@ -144,7 +163,7 @@
 .inspector-section h3 span {
   color: var(--subtle);
   font-weight: 400;
-  font-size: 10px;
+  font-size: 11px;
 }
 .inspector-section .icon-button {
   height: 22px;
@@ -154,17 +173,52 @@
   margin-top: 16px;
 }
 .palette > div {
-  border-radius: 6px;
+  position: relative;
+  border-radius: 7px;
   display: flex;
   height: 29px;
-  overflow: hidden;
   border: 1px solid var(--line);
 }
 .palette > div button {
   flex: 1;
 }
-.palette > div button:hover {
-  box-shadow: inset 0 0 0 2px white;
+.palette > div button:first-child {
+  border-start-start-radius: 6px;
+  border-end-start-radius: 6px;
+}
+.palette > div button:last-child {
+  border-start-end-radius: 6px;
+  border-end-end-radius: 6px;
+}
+.palette > div button:is(:hover, :focus-visible) {
+  box-shadow:
+    inset 0 0 0 2px #fff,
+    inset 0 0 0 3px #11182952;
+  z-index: 1;
+}
+.palette button::after {
+  content: attr(data-color);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  border-radius: 6px;
+  background: #202636;
+  color: #fff;
+  font:
+    11px/1.5 ui-monospace,
+    monospace;
+  padding: 3px 7px;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+}
+.palette:has(button:is(:hover, :focus-visible)) h3 span {
+  visibility: hidden;
+}
+.palette button:hover::after,
+.palette:not(:has(button:hover)) button:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
 }
 .tag-box {
   display: flex;
@@ -185,6 +239,12 @@
 }
 .tag-box input:focus-visible {
   outline: none;
+}
+.inspector-tags h3 span {
+  opacity: 0;
+}
+.inspector-tags:focus-within h3 span {
+  opacity: 1;
 }
 .suggestions {
   display: flex;
@@ -247,7 +307,7 @@
   padding: 5px;
   background: var(--bg);
   border: 1px solid var(--edge);
-  border-radius: 11px;
+  border-radius: 13px;
   box-shadow: var(--shadow);
   max-height: calc(100dvh - 16px);
   max-width: calc(100vw - 16px);
@@ -267,7 +327,7 @@
   font-size: 12.5px;
   min-height: 33px;
   padding: 5px 9px;
-  border-radius: 6px;
+  border-radius: 7px;
 }
 .menu-item span {
   display: flex;
@@ -281,7 +341,11 @@
 .menu-item.danger svg {
   color: inherit;
 }
-.menu-item:hover:not(:disabled) {
+.menu-item[aria-pressed='true'] {
+  color: var(--primary-text);
+  background: var(--active);
+}
+.menu-item:is(:hover, :focus-visible):not(:disabled) {
   background: var(--soft);
 }
 .menu-item.danger:hover {
@@ -289,6 +353,9 @@
 }
 .menu-item kbd {
   font-size: 10.5px;
+  border-radius: 4px;
+  background: var(--soft);
+  padding: 1px 5px;
 }
 .tag-management > div {
   display: flex;
@@ -392,7 +459,7 @@
   margin-top: 17px;
 }
 .dialog {
-  border-radius: 14px;
+  border-radius: 16px;
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--ink);
@@ -404,7 +471,6 @@
 }
 .dialog::backdrop {
   background: #1518275c;
-  backdrop-filter: blur(2px);
 }
 .dialog-body {
   padding: 20px 22px;
@@ -461,22 +527,56 @@
 .dialog p.danger {
   margin-top: 10px;
 }
-.key-list > div {
+.dialog:has(.key-list) {
+  width: min(780px, 94vw);
+}
+.key-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 32px;
+}
+.key-list h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--primary-text);
+  margin-bottom: 6px;
+}
+.key-list section > div {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 0;
+  padding: 5px 0;
   font-size: 12px;
 }
-.key-list > div + div {
+.key-list div + div {
   border-top: 1px solid var(--line);
 }
 .key-list kbd {
-  background: var(--soft);
-  padding: 3px 7px;
+  background: var(--bar);
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 0 var(--line);
+  padding: 1px 6px;
   border-radius: 5px;
   color: var(--muted);
+  min-width: 24px;
+  text-align: center;
+}
+@media (max-width: 680px) {
+  .dialog:has(.key-list) {
+    width: min(420px, 94vw);
+  }
+  .key-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dialog:has(.key-list) .dialog-heading {
+    position: sticky;
+    top: -1px;
+    padding: 10px 0;
+    background: var(--bg);
+    margin: -10px 0 8px;
+  }
 }
 .current-library,
 .about-brand {
@@ -936,6 +1036,18 @@
 .rating .filled svg,
 .heart.liked svg {
   stroke-width: 2.6;
+}
+@media (hover: hover) {
+  .rating button:hover,
+  .rating button:has(~ button:hover) {
+    color: var(--star);
+  }
+  .rating button:hover ~ button {
+    color: var(--subtle);
+  }
+  .rating button:hover ~ button svg {
+    stroke-width: 1.8;
+  }
 }
 .heart.liked {
   background: color-mix(in srgb, #f45470 12%, transparent);

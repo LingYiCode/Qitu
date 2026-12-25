@@ -29,16 +29,16 @@
   flex-shrink: 0;
 }
 .brand strong {
-  font-size: 19px;
+  font-size: 18px;
   letter-spacing: 0.04em;
   font-weight: 700;
 }
 .brand span {
-  font-weight: 550;
-  font-size: 15px;
+  font-weight: 600;
+  font-size: 14px;
   color: var(--muted);
   letter-spacing: -0.035em;
-  margin-left: -4px;
+  margin-left: -2px;
   padding-top: 3px;
 }
 .library-button {
@@ -63,6 +63,10 @@
 }
 .library-button > svg:first-child {
   color: var(--primary-text);
+  box-sizing: content-box;
+  padding: 6px;
+  border-radius: 8px;
+  background: var(--active);
 }
 .library-button span {
   flex: 1;
@@ -149,6 +153,23 @@ nav > .nav-link {
 .sidebar .selected small {
   color: var(--primary-text);
 }
+.sidebar > nav > .nav-link,
+.sidebar-bottom > .nav-link {
+  position: relative;
+}
+.sidebar > nav > .nav-link.selected::before,
+.sidebar-bottom > .nav-link.selected::before,
+.nav-row.selected::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  left: 0;
+  top: 25%;
+  height: 50%;
+  width: 3px;
+  border-radius: 4px;
+  background: var(--primary);
+}
 .nav-row {
   display: flex;
   position: relative;
@@ -164,7 +185,7 @@ nav > .nav-link {
   gap: 8px;
 }
 .nav-row .nav-link svg {
-  color: #9399aa;
+  color: var(--subtle);
 }
 .nav-row.drop-target,
 .tag-cloud .tag.drop-target {
@@ -320,11 +341,11 @@ nav > .nav-link {
   flex: 1;
 }
 .search {
-  height: 35px;
+  height: 36px;
   padding: 0 9px 0 11px;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bar);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -340,13 +361,33 @@ nav > .nav-link {
 .search input:focus-visible {
   outline: 0;
 }
-.search kbd {
+.search kbd,
+.jump-button kbd {
   padding: 1px 5px;
   background: var(--bg);
   border-radius: 5px;
   font-size: 10.5px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
+  box-shadow: 0 1px 1px #151b2e0a;
   font-weight: 500;
+  color: var(--muted);
+}
+.search:focus-within .search-scope {
+  color: var(--primary-text);
+}
+.jump-button :is(span, kbd) {
+  display: none;
+}
+@media (min-width: 1180px) {
+  .toolbar .jump-button {
+    width: auto;
+    height: 35px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .jump-button :is(span, kbd) {
+    display: block;
+  }
 }
 .search .icon-button {
   width: 23px;
@@ -406,6 +447,7 @@ nav > .nav-link {
   color: var(--muted);
   border-radius: 6px;
   font-variant-numeric: tabular-nums;
+  font-weight: 500;
 }
 .heading-tools {
   margin-left: auto;

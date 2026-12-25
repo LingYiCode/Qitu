@@ -69,7 +69,13 @@ function Empty() {
       <h2>把灵感拖到这里</h2>
       <p>拖入图片、视频或整个文件夹，也可以直接粘贴图片</p>
       <div className="button-pair">
-        <button className="btn primary" disabled={busy} onClick={() => choose(false)}>
+        <button
+          className="btn primary"
+          title="导入文件 (Ctrl+O)"
+          aria-keyshortcuts="Control+O Meta+O"
+          disabled={busy}
+          onClick={() => choose(false)}
+        >
           <ImagePlus size={17} />
           导入文件
         </button>
@@ -313,6 +319,7 @@ export function Gallery({ ref, view, size, setSize, labels, reset }: Props) {
                   <button
                     className={'asset-check' + (on ? ' on' : '')}
                     aria-label={on ? '取消选中' : '选中素材'}
+                    aria-pressed={on}
                     onDoubleClick={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
