@@ -65,14 +65,17 @@ export class TestDirectory {
     return {
       getFile: async () => new File([await readFile(path).catch(missing)], name),
       createWritable: async () => {
-        let content;
+        const chunks = [];
         return {
           async write(data) {
-            content = typeof data === 'string' ? data : Buffer.from(await data.arrayBuffer());
+            if (options.failWrite?.(path, chunks.length)) throw Error('Simulated write failure');
+            chunks.push(
+              typeof data === 'string' ? Buffer.from(data) : Buffer.from(await data.arrayBuffer()),
+            );
           },
           async close() {
             if (options.fail?.(path)) throw Error('Simulated write failure');
-            await writeFile(path + '.tmp', content);
+            await writeFile(path + '.tmp', Buffer.concat(chunks));
             await rename(path + '.tmp', path);
           },
           async abort() {},

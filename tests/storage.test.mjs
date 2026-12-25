@@ -179,6 +179,43 @@ test('checkpoint compaction and ordered replay survive restart', async (t) => {
   assert(files.some((file) => file.startsWith('full-')));
 });
 
+test('large checkpoints stay atomic, readable as v1 JSON and validate every replay batch', async (t) => {
+  const dir = await temporary(t);
+  await open(dir);
+  const index = join(dir.path, 'Qitu.library', 'index');
+  const rows = Array.from({ length: 4259 }, (_, i) =>
+    sample(i, { note: '换行\n引号 " 和括号 ]} ' + i }),
+  );
+  const change = {
+    put: rows,
+    folders: [{ id: 'f', parent: '', name: '样本' }],
+    smart: [{ id: 's', name: '全部', filters: emptyFilters }],
+  };
+  await writeFile(join(index, 'full-0000000063.json'), JSON.stringify({ rev: 63, change }));
+  const lib = await open(dir);
+  const edge = [rows[2047].id, rows[2048].id, rows.at(-1).id];
+  const save = () => lib.edit(edge, '备注', () => ({ note: '新备注' }));
+  dir.options.failWrite = (path, part) => path.includes('full-0000000064') && part === 1;
+  await assert.rejects(save(), /failure/);
+  assert.equal((await open(dir)).get(edge[0]).note, rows[2047].note);
+  dir.options.failWrite = undefined;
+  await save();
+  const full = JSON.parse(await readFile(join(index, 'full-0000000064.json'), 'utf8'));
+  assert.deepEqual(full, { rev: 64, change: { ...change, put: [...lib.catalog.assets.values()] } });
+  await lib.edit(
+    rows.map((a) => a.id),
+    '收藏',
+    () => ({ favorite: true }),
+  );
+  const file = join(index, 'delta-0000000065.json');
+  const delta = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(delta, { rev: 65, change: { put: [...lib.catalog.assets.values()] } });
+  assert.equal((await open(dir)).get(edge[2]).favorite, true);
+  delta.change.put.at(-1).id = 'invalid';
+  await writeFile(file, JSON.stringify(delta));
+  await assert.rejects(open(dir), /索引格式错误/);
+});
+
 test('copy is lossless and refuses to merge into a nonempty library', async (t) => {
   const from = new Library(new MemoryStore());
   const to = await open(await temporary(t));

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { IndexedStore } from './indexed.ts';
+import { yieldToBrowser } from './schedule.ts';
 import {
   applyChange,
   extensions,
@@ -65,13 +66,26 @@ async function isEmpty(dir: Directory) {
   for await (const _entry of dir.keys()) return false;
   return true;
 }
-export async function writeFile(dir: Directory, name: string, data: string | Blob) {
+export async function writeFile(
+  dir: Directory,
+  name: string,
+  data: string | Blob | Iterable<string>,
+) {
   const handle = await dir.getFileHandle(name, { create: true });
   const output = await handle.createWritable();
+  const parts = typeof data === 'string' || data instanceof Blob ? [data] : data;
+  let writing: Promise<void> | undefined;
   try {
-    await output.write(data);
+    // Prepare the next part during the preceding write. Only close() publishes
+    // the replacement, and at most two chunks are live at the same time.
+    for (const part of parts) {
+      if (writing) await writing;
+      writing = output.write(part);
+    }
+    await writing;
     await output.close();
   } catch (err) {
+    await writing?.catch(() => {});
     await output.abort().catch(() => {});
     throw err;
   }
@@ -117,6 +131,45 @@ async function listRecords(dir: Directory) {
   }
   return published;
 }
+
+const recordBatch = 2048;
+// Preserve v1 JSON exactly while avoiding a single multi-megabyte UTF-8
+// conversion inside FileSystemWritableFileStream.write().
+function* encodeRecord(rev: number, change: Change) {
+  if (!change.put || change.put.length < recordBatch * 2) {
+    yield JSON.stringify({ rev, change });
+    return;
+  }
+  const { put, ...rest } = change;
+  const tail = JSON.stringify(rest);
+  const suffix = tail === '{}' ? ']}}' : '],' + tail.slice(1) + '}';
+  for (let i = 0; i < put.length; i += recordBatch) {
+    const text = JSON.stringify(put.slice(i, i + recordBatch));
+    const start = i ? ',' : '{"rev":' + rev + ',"change":{"put":[';
+    yield start + text.slice(1, -1) + (i + recordBatch >= put.length ? suffix : '');
+  }
+}
+async function replay(catalog: Catalog, change: Change) {
+  if (!Array.isArray(change.put) || change.put.length < recordBatch * 2) {
+    validateChange(change);
+    applyChange(catalog, change);
+    return;
+  }
+  const { put, ...rest } = change;
+  validateChange(rest);
+  let start = performance.now();
+  for (let i = 0; i < put.length; i += recordBatch) {
+    const batch = { put: put.slice(i, i + recordBatch) };
+    validateChange(batch);
+    applyChange(catalog, batch);
+    if (performance.now() - start >= 6) {
+      await yieldToBrowser();
+      start = performance.now();
+    }
+  }
+  applyChange(catalog, rest);
+}
+
 async function loadCatalog(dir: Directory) {
   const records = await listRecords(dir);
   const start = Math.max(
@@ -131,9 +184,12 @@ async function loadCatalog(dir: Directory) {
       current.slice(i, i + 8).map(async (r) => {
         const file = await optionalFile(dir, r.name);
         if (!file) throw conflict();
-        const value = JSON.parse(await file.text()) as RecordFile;
+        const text = await file.text();
+        if (text.length > 2000000) await yieldToBrowser();
+        const value = JSON.parse(text) as RecordFile;
         if (value?.rev !== r.rev) throw new Error('素材库索引序号不一致');
-        validateChange(value.change);
+        if (!value.change) throw new Error('素材库索引格式错误，请检查备份');
+        if (text.length > 2000000) await yieldToBrowser();
         return { record: r, change: value.change };
       }),
     );
@@ -142,7 +198,7 @@ async function loadCatalog(dir: Directory) {
         throw new Error('素材库快照不完整');
       if (!record.full && record.rev !== revision + 1)
         throw new Error('素材库缺少索引文件，请从备份恢复');
-      applyChange(catalog, change);
+      await replay(catalog, change);
       revision = record.rev;
     }
   }
@@ -307,7 +363,7 @@ export class FolderStore implements Store {
       }
       const name = (full ? 'full-' : 'delta-') + String(rev).padStart(10, '0') + '.json';
       // Publish metadata only after both blobs exist. Remove old files only after commit.
-      await writeFile(this.index, name, JSON.stringify({ rev, change: saved }));
+      await writeFile(this.index, name, encodeRecord(rev, saved));
       this.revision = rev;
       let warnings = 0;
       if (full)
