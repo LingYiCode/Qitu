@@ -99,7 +99,10 @@ async function reopen(context, url, backend) {
   await page.locator('.asset-like.on').waitFor();
   assert.equal(await page.locator('.item-count').textContent(), '1');
   assert.equal(await page.evaluate(() => localStorage.getItem('qitu.browser.storage')), backend);
-  await page.waitForFunction(() => document.querySelector('.asset img')?.naturalWidth === 42);
+  await page.waitForFunction(() => {
+    const img = document.querySelector('.asset img');
+    return img?.naturalWidth === 42 && img.naturalHeight === 30;
+  });
   if (backend === 'indexeddb') {
     const reads = await page.evaluate(() => window.qituReads);
     assert.deepEqual(reads[0], ['metadata', 'assets']);

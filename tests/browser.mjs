@@ -63,7 +63,7 @@ try {
   await shot('empty');
   await button('先逛逛示例库').click();
   await count(16);
-  await first.locator('img').waitFor();
+  await first.locator('canvas[data-ready="true"]').waitFor();
   await first.click();
   await page.locator('.inspector .name-input').waitFor();
   await button('自适应').click();

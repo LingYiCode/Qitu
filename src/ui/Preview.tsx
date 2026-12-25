@@ -368,7 +368,9 @@ export function Preview({
                 'translate3d(' + pos.x + 'px,' + pos.y + 'px, 0) scale(' + scale / fit + ')',
             }}
           >
-            {(!media?.url || loaded !== media.url) && <Thumbnail lib={lib} item={item} />}
+            {(!media?.url || loaded !== media.url) && (
+              <Thumbnail lib={lib} item={item} surface="preview" />
+            )}
             {media?.url && (
               <img
                 className="original"
@@ -470,7 +472,7 @@ export function Preview({
               onClick={() => move(start + i)}
               title={a.name}
             >
-              <Thumbnail lib={lib} item={a} />
+              <Thumbnail lib={lib} item={a} surface="strip" />
             </button>
           ))}
         </div>

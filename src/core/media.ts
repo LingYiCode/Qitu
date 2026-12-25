@@ -15,6 +15,19 @@ export async function fileId(file: Blob) {
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+// Cover both card axes, round up to avoid re-decoding for tiny layout
+// changes and cap at the stored thumbnail or original image dimensions.
+export function thumbnailSize(
+  item: Pick<Asset, 'width' | 'height'>,
+  width: number,
+  height: number,
+  dpr: number,
+) {
+  const edge = Math.max(item.width, item.height);
+  const needed = Math.max(width / item.width, height / item.height) * dpr * edge;
+  return Math.min(edge, 512, Math.ceil(needed / 64) * 64);
+}
+
 // Reserve at most ten million decoded pixels across both preview neighbours.
 export function previewNeighbors(items: Asset[], index: number) {
   let pixels = 10000000,

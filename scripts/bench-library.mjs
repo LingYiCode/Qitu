@@ -34,8 +34,11 @@ async function isolated(label, task) {
   try {
     await page.addInitScript(() => {
       window.firstThumbnail = () => {
-        const img = document.querySelector('.asset img');
-        return img?.naturalWidth && img.checkVisibility({ checkOpacity: true });
+        const img = document.querySelector('.asset-thumb :is(img,canvas[data-ready="true"])');
+        return (
+          (img instanceof HTMLImageElement ? img.naturalWidth : img?.width) &&
+          img.checkVisibility({ checkOpacity: true })
+        );
       };
     });
     await page.goto(url);

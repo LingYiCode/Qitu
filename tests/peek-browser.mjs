@@ -20,6 +20,7 @@ try {
   await page.addInitScript(() => {
     Object.defineProperty(navigator.storage, 'getDirectory', { value: undefined });
     window.originalReads = [];
+    window.thumbnailReads = [];
     window.reveals = 0;
     document.addEventListener('animationstart', (e) => {
       if (e.animationName === 'peek-in') window.reveals++;
@@ -27,6 +28,7 @@ try {
     const read = IDBObjectStore.prototype.get;
     IDBObjectStore.prototype.get = function (key) {
       if (this.name === 'originals') window.originalReads.push(key);
+      if (this.name === 'thumbnails') window.thumbnailReads.push(key);
       return read.call(this, key);
     };
   });
@@ -141,9 +143,24 @@ try {
   await page.keyboard.down('z');
   await showing(1).waitFor();
   const thumb = peek.locator('.peek-picture img').first();
+  const tile = card(1).locator('.asset-thumb canvas[data-ready="true"]');
+  const corner = (image) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0, 1, 1, 0, 0, 1, 1);
+    return Array.from(context.getImageData(0, 0, 1, 1).data);
+  };
+  await thumb.evaluate((img) => img.decode());
+  assert.deepEqual(
+    await thumb.evaluate((img) => [img.naturalWidth, img.naturalHeight]),
+    [160, 240],
+  );
+  assert.deepEqual(await thumb.evaluate(corner), [245, 219, 181, 255]);
+  assert.deepEqual(await tile.evaluate(corner), await thumb.evaluate(corner));
   assert.equal(
-    await thumb.getAttribute('src'),
-    await card(1).locator('.asset-thumb img').getAttribute('src'),
+    await page.evaluate(() => thumbnailReads.filter((id) => parseInt(id, 16) === 1).length),
+    1,
   );
   const full = peek.locator('.peek-original.ready');
   await full.waitFor();

@@ -1,128 +1,101 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useState, memo } from 'react';
-import { ReadQueue } from '../core/queue.ts';
-import { previewNeighbors } from '../core/media.ts';
+import { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
 import { ImageOff } from 'lucide-react';
+import { previewNeighbors, thumbnailSize } from '../core/media.ts';
+import { acquireFrame, MediaCache } from '../core/media-cache.ts';
+import { ReadQueue } from '../core/queue.ts';
 import type { Asset } from '../core/model.ts';
 import type { Library } from '../storage/library.ts';
 
-type UrlEntry = { users: number; promise: Promise<string>; loaded?: string };
-const queue = new ReadQueue(8);
-const caches = new WeakMap<Library, Map<string, UrlEntry>>();
-const keyFor = (item: Asset, thumb: boolean) => (thumb ? 't' : 'o') + item.id;
-function discard(entry: UrlEntry) {
-  entry.promise.then((url) => URL.revokeObjectURL(url)).catch(() => {});
+const decodes = new ReadQueue(4);
+const caches = new WeakMap<Library, MediaCache>();
+function mediaCache(lib: Library) {
+  let cache = caches.get(lib);
+  if (!cache) caches.set(lib, (cache = new MediaCache(lib)));
+  return cache;
 }
 export function clearUrls(lib: Library) {
-  const cache = caches.get(lib);
-  if (cache) for (const entry of cache.values()) discard(entry);
+  caches.get(lib)?.clear();
   caches.delete(lib);
 }
-function acquire(lib: Library, item: Asset, thumb: boolean) {
-  let cache = caches.get(lib);
-  if (!cache) {
-    cache = new Map();
-    caches.set(lib, cache);
-  }
-  const key = keyFor(item, thumb);
-  let entry = cache.get(key);
-  if (!entry) {
-    const load = () => lib.read(item, thumb).then((blob) => URL.createObjectURL(blob));
-    const promise = thumb ? queue.run(() => !entry || entry.users > 0, load) : load();
-    entry = { users: 0, promise };
-    const current = entry;
-    promise
-      .then((url) => {
-        current.loaded = url;
-      })
-      .catch(() => {
-        if (cache.get(key) === current) cache.delete(key);
-      });
-  }
-  cache.delete(key);
-  entry.users++;
-  cache.set(key, entry);
-  const hold = entry;
-  return {
-    entry,
-    release: () => {
-      hold.users--;
-      if (!thumb && !hold.users && cache.get(key) === hold) {
-        cache.delete(key);
-        discard(hold);
-      }
-      if (cache.size > 180) {
-        for (const [k, candidate] of cache) {
-          if (!candidate.users) {
-            cache.delete(k);
-            discard(candidate);
-          }
-          if (cache.size <= 160) break;
-        }
-      }
-    },
-  };
-}
+
 export function useMedia(lib: Library, item: Asset, thumb: boolean) {
-  const key = keyFor(item, thumb);
+  const key = (thumb ? 't' : 'o') + item.id;
   const [state, setState] = useState<{ key: string; url?: string; error?: boolean }>();
+  const last = useRef(-Infinity);
   useEffect(() => {
-    const { entry, release } = acquire(lib, item, thumb);
-    let alive = true;
-    if (entry.loaded) setState({ key, url: entry.loaded });
-    else
-      entry.promise
-        .then((url) => {
-          if (alive) setState({ key, url });
-        })
-        .catch(() => {
-          if (alive) setState({ key, error: true });
-        });
+    const cache = mediaCache(lib);
+    let active = true;
+    let release: (() => void) | undefined;
+    function start() {
+      const handle = cache.acquire(item, thumb);
+      release = handle.release;
+      handle.url().then(
+        (url) => {
+          if (active) setState({ key, url });
+        },
+        () => {
+          if (active) setState({ key, error: true });
+        },
+      );
+    }
+    // During key repeat, show the cached thumbnail immediately and skip
+    // expensive decodes of intermediate originals. A single step is immediate.
+    const now = performance.now();
+    let timer: number | undefined;
+    if (
+      !thumb &&
+      now - last.current < 110 &&
+      !cache.peek(item, false) &&
+      item.width * item.height > 1000000
+    )
+      timer = window.setTimeout(start, 70);
+    else start();
+    last.current = now;
     return () => {
-      alive = false;
-      release();
+      active = false;
+      clearTimeout(timer);
+      release?.();
     };
   }, [lib, key]);
-  if (state?.key === key) return state;
-  const url = caches.get(lib)?.get(key)?.loaded;
-  return url ? { key, url, error: false } : undefined;
+  const url = caches.get(lib)?.peek(item, thumb)?.url;
+  if (url) return { key, url, error: false };
+  if (state?.key === key && state.error) return state;
 }
-// Wait for navigation to settle, then share the next two original URLs with useMedia.
+
+// Hand the last original directly to its new neighbour slot. Prefetch only the
+// missing files after navigation settles. Forcing Image.decode() here pins
+// full-resolution pixels in the browser even after their URLs are revoked.
 export function useWarmPreviews(lib: Library, items: Asset[], index: number) {
   const previous = items[index - 1]?.id;
   const next = items[index + 1]?.id;
   useEffect(() => {
-    const held: ReturnType<typeof acquire>[] = [];
-    const images: HTMLImageElement[] = [];
-    let active = true;
+    if (document.hidden) return;
+    const cache = mediaCache(lib);
+    const releases: (() => void)[] = [];
+    function retain(item: Asset) {
+      const handle = cache.acquire(item, false);
+      releases.push(handle.release);
+      void handle.url().catch(() => {});
+    }
+    const pending: Asset[] = [];
+    for (const item of previewNeighbors(items, index)) {
+      if (cache.peek(item, false)) retain(item);
+      else pending.push(item);
+    }
     const timer = window.setTimeout(() => {
-      if (document.hidden) return;
-      for (const item of previewNeighbors(items, index)) {
-        const entry = acquire(lib, item, false);
-        held.push(entry);
-        void entry.entry.promise
-          .then(async (url) => {
-            if (!active) return;
-            const image = new Image();
-            images.push(image);
-            image.decoding = 'async';
-            image.src = url;
-            await image.decode();
-          })
-          .catch(() => {});
-      }
+      if (!document.hidden) pending.forEach(retain);
     }, 100);
     return () => {
-      active = false;
-      window.clearTimeout(timer);
-      for (const image of images) image.removeAttribute('src');
-      // Let useMedia on the newly selected file acquire its URL before releasing our hold.
-      queueMicrotask(() => held.forEach((entry) => entry.release()));
+      clearTimeout(timer);
+      releases.forEach((release) => release());
     };
   }, [lib, previous, next]);
 }
 
-export const Thumbnail = memo(function Thumbnail({ lib, item }: { lib: Library; item: Asset }) {
+type Props = { lib: Library; item: Asset; surface?: 'gallery' | 'strip' | 'preview' };
+
+function NativeThumbnail({ lib, item }: Props) {
   const state = useMedia(lib, item, true);
   const [broken, setBroken] = useState('');
   if (state?.error || broken === item.id)
@@ -140,4 +113,114 @@ export const Thumbnail = memo(function Thumbnail({ lib, item }: { lib: Library; 
       onError={() => setBroken(item.id)}
     />
   ) : null;
+}
+
+function GalleryThumbnail({ lib, item }: Props) {
+  const node = useRef<HTMLCanvasElement>(null);
+  const [failed, setFailed] = useState(false);
+  useLayoutEffect(() => {
+    if (failed) return;
+    const canvas = node.current!;
+    const ctx = canvas.getContext('bitmaprenderer');
+    if (!ctx) {
+      setFailed(true);
+      return;
+    }
+    const handle = mediaCache(lib).acquire(item, true);
+    let target = 0;
+    let alive = true;
+    const observer = new ResizeObserver(([box]) => {
+      const { width, height } = box.contentRect;
+      if (!width || !height) return;
+      const size = thumbnailSize(item, width, height, window.devicePixelRatio);
+      if (size === target) return;
+      target = size;
+      const needed = () => alive && target === size;
+      void handle.blob
+        .then(async (blob) => {
+          if (!needed()) return;
+          const options: ImageBitmapOptions =
+            size >= 512
+              ? {}
+              : item.width >= item.height
+                ? { resizeWidth: size }
+                : { resizeHeight: size };
+          const bitmap = await decodes.run(needed, async () => createImageBitmap(blob, options));
+          try {
+            if (!needed()) return;
+            canvas.width = bitmap.width;
+            canvas.height = bitmap.height;
+            ctx.transferFromImageBitmap(bitmap);
+            canvas.dataset.ready = 'true';
+          } finally {
+            bitmap.close();
+          }
+        })
+        .catch(() => {
+          if (needed()) setFailed(true);
+        });
+    });
+    try {
+      observer.observe(canvas, { box: 'device-pixel-content-box' });
+    } catch {
+      observer.observe(canvas);
+    }
+    return () => {
+      alive = false;
+      observer.disconnect();
+      handle.release();
+      ctx.transferFromImageBitmap(null);
+      canvas.width = canvas.height = 0;
+    };
+  }, [lib, item.id, failed]);
+  if (failed) return <NativeThumbnail lib={lib} item={item} />;
+  return <canvas ref={node} role="img" aria-label={item.name} />;
+}
+function PreviewThumbnail({ lib, item, surface }: Props) {
+  const node = useRef<HTMLCanvasElement>(null);
+  const [failed, setFailed] = useState(false);
+  useLayoutEffect(() => {
+    if (failed) return;
+    const canvas = node.current!;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      setFailed(true);
+      return;
+    }
+    const handle = mediaCache(lib).acquire(item, true);
+    const { frame, release } = acquireFrame(handle.blob);
+    let active = true;
+    const paint = (image: ImageBitmap) => {
+      if (!active) return;
+      const scale =
+        surface === 'strip'
+          ? Math.min(1, (96 * devicePixelRatio) / Math.max(image.width, image.height))
+          : 1;
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      canvas.dataset.ready = 'true';
+    };
+    if (frame.image) paint(frame.image);
+    else
+      frame.ready.then(paint).catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+      release();
+      handle.release();
+      delete canvas.dataset.ready;
+      canvas.width = canvas.height = 0;
+    };
+  }, [lib, item.id, surface, failed]);
+  if (failed) return <NativeThumbnail lib={lib} item={item} />;
+  return <canvas ref={node} role="img" aria-label={item.name} />;
+}
+
+export const Thumbnail = memo(function Thumbnail(props: Props) {
+  const { item, surface } = props;
+  if (!surface || item.width * item.height <= 16384 || typeof createImageBitmap !== 'function')
+    return <NativeThumbnail {...props} />;
+  return surface === 'gallery' ? <GalleryThumbnail {...props} /> : <PreviewThumbnail {...props} />;
 });

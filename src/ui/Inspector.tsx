@@ -394,7 +394,7 @@ export function Inspector({
           <div className="inspector-content" key={item.id}>
             {!many && !close && (
               <button className="hero-thumb checker" onClick={() => preview(item)} title="查看原图">
-                <Thumbnail lib={lib} item={item} />
+                <Thumbnail lib={lib} item={item} surface="preview" />
                 <span className="hero-hint" aria-hidden="true">
                   <Maximize size={13} />
                   空格预览
@@ -405,7 +405,7 @@ export function Inspector({
               <div className="mini-stack">
                 {selected.slice(0, 4).map((a) => (
                   <span key={a.id}>
-                    <Thumbnail lib={lib} item={a} />
+                    <Thumbnail lib={lib} item={a} surface="strip" />
                   </span>
                 ))}
               </div>

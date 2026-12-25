@@ -65,7 +65,7 @@
   );
   background-size: 16px 16px;
 }
-.hero-thumb img {
+.hero-thumb :is(img, canvas) {
   object-fit: contain;
 }
 .hero-hint {

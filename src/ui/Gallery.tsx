@@ -315,7 +315,7 @@ export function Gallery({ ref, view, size, setSize, labels, reset }: Props) {
                   className="asset-thumb"
                   style={{ backgroundColor: a.colors[0] ? a.colors[0] + '20' : undefined }}
                 >
-                  <Thumbnail lib={lib} item={a} />
+                  <Thumbnail lib={lib} item={a} surface="gallery" />
                   <button
                     className={'asset-check' + (on ? ' on' : '')}
                     aria-label={on ? '取消选中' : '选中素材'}
