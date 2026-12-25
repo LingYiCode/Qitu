@@ -23,6 +23,7 @@ import {
 import { covers } from '../art.ts';
 import { emptyFilters, formatBytes, formatDuration, isVideo, type Asset } from '../core/model.ts';
 import { useMarquee } from './useMarquee.ts';
+import { useGalleryMotion } from './useGalleryMotion.ts';
 import { layout, anchoredTop, verticalNeighbor, type View } from '../core/layout.ts';
 import { Floating, Rating } from './common.tsx';
 import { dragType, formatDate, useDesk } from './desk.ts';
@@ -127,6 +128,17 @@ export function Gallery({ ref, view, size, setSize, labels, reset }: Props) {
     pointer.current = undefined;
     if (!viewport.current || before.items !== items || before.grid === grid || (!top && !zoom))
       return;
+    // Scrolling a focused card into view may consume the top padding. Restore that
+    // gap when zooming the intact first row instead of pushing it under the toolbar.
+    if (
+      zoom &&
+      before.grid.tile(zoom.index).y === 0 &&
+      viewport.current.scrollTop <= surface.current!.offsetTop
+    ) {
+      viewport.current.scrollTop = 0;
+      setTop(0);
+      return;
+    }
     const next = anchoredTop(
       before.grid,
       grid,
@@ -138,6 +150,7 @@ export function Gallery({ ref, view, size, setSize, labels, reset }: Props) {
     viewport.current.scrollTop = next;
     setTop(viewport.current.scrollTop);
   }, [grid, items]);
+  useGalleryMotion(viewport, grid, items, view, top);
   useEffect(() => {
     const box = viewport.current!;
     if (view === 'list') return;
@@ -154,7 +167,7 @@ export function Gallery({ ref, view, size, setSize, labels, reset }: Props) {
         const rect = card.getBoundingClientRect();
         pointer.current = {
           index,
-          y: event.clientY - box.getBoundingClientRect().top - 2,
+          y: event.clientY - box.getBoundingClientRect().top - surface.current!.offsetTop,
           fraction: (event.clientY - rect.top) / Math.max(1, rect.height),
         };
       }

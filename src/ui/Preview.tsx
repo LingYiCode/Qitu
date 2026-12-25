@@ -25,6 +25,7 @@ import { IconButton, Rating } from './common.tsx';
 import { Inspector } from './Inspector.tsx';
 import { isEditable, useDesk } from './desk.ts';
 import { Thumbnail, useMedia, useWarmPreviews } from './media.tsx';
+import { usePreviewMotion } from './useGalleryMotion.ts';
 
 const centered = { scale: 0, x: 0, y: 0 };
 export function Preview({
@@ -119,6 +120,7 @@ export function Preview({
     node.showModal();
     return () => node.close();
   }, []);
+  usePreviewMotion(area, item.id, index);
   useLayoutEffect(() => {
     setPos(centered);
     setActive('');
