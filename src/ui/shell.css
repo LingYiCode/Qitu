@@ -79,12 +79,23 @@
   font-size: 11px;
 }
 .sidebar nav {
+  position: relative;
   flex: 1;
   overflow: auto;
   min-height: 0;
   margin-right: -7px;
   padding-right: 7px;
   padding-bottom: 16px;
+}
+.nav-rows {
+  position: relative;
+  overflow-anchor: none;
+}
+.nav-rows > div {
+  position: absolute;
+  inset-inline: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 .nav-link,
 .nav-placeholder {
@@ -267,6 +278,27 @@ nav > .nav-link {
 .sidebar .tag.active {
   background: var(--active);
   color: var(--primary-text);
+}
+.choice-search.field {
+  margin: 5px 0;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+.choice-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.choice-none {
+  padding: 10px;
+  color: var(--muted);
+  text-align: center;
+}
+.tag-management {
+  max-height: min(300px, 45dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 .toolbar {
   height: 64px;

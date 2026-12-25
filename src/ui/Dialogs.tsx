@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -12,7 +12,8 @@ import {
   Monitor,
   Play,
 } from 'lucide-react';
-import { descendantIds, folderPath, formatBytes } from '../core/model.ts';
+import { descendantIds, formatBytes, type Folder } from '../core/model.ts';
+import { Choices, useFolderPath } from './Choices.tsx';
 import { visualModule } from '../core/visual.ts';
 import { Rename } from './Rename.tsx';
 import { Jump } from './Jump.tsx';
@@ -51,6 +52,45 @@ const keys = [
   ['查看快捷键', '?'],
 ];
 
+function ParentFolder({
+  folders,
+  editing,
+  parent,
+  setParent,
+}: {
+  folders: Folder[];
+  editing?: string;
+  parent: string;
+  setParent: (id: string) => void;
+}) {
+  const pathFor = useFolderPath(folders);
+  const options = useMemo(() => {
+    if (!editing) return folders;
+    const exclude = descendantIds(folders, editing);
+    return folders.filter((f) => !exclude.has(f.id));
+  }, [folders, editing]);
+  return (
+    <Choices items={options} name={(f) => f.name} label="查找上级文件夹" limit={64}>
+      {(page) => (
+        <label className="dialog-label">
+          上级文件夹
+          <select value={parent} className="field" onChange={(e) => setParent(e.target.value)}>
+            <option value="">素材库根目录</option>
+            {parent && !page.some((f) => f.id === parent) && (
+              <option value={parent}>{pathFor(parent)}</option>
+            )}
+            {page.map((f) => (
+              <option key={f.id} value={f.id}>
+                {pathFor(f.id)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </Choices>
+  );
+}
+
 function EditorDialog({
   request,
   close,
@@ -72,10 +112,6 @@ function EditorDialog({
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const folders = lib.catalog.folders;
-  const exclude =
-    request.type === 'folder' && request.folder
-      ? descendantIds(folders, request.folder.id)
-      : new Set();
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (saving) return;
@@ -126,23 +162,12 @@ function EditorDialog({
               required
             />
             {request.type === 'folder' && (
-              <label className="dialog-label">
-                上级文件夹
-                <select
-                  value={parent}
-                  className="field"
-                  onChange={(e) => setParent(e.target.value)}
-                >
-                  <option value="">素材库根目录</option>
-                  {folders
-                    .filter((f) => !exclude.has(f.id))
-                    .map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {folderPath(folders, f.id)}
-                      </option>
-                    ))}
-                </select>
-              </label>
+              <ParentFolder
+                folders={folders}
+                editing={request.folder?.id}
+                parent={parent}
+                setParent={setParent}
+              />
             )}
             {request.type === 'text' && request.hint && (
               <p className="dialog-hint">{request.hint}</p>

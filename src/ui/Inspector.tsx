@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { MarkList } from './Marks.tsx';
+import { Choices, useFolderPath } from './Choices.tsx';
 import {
   folderPath,
   formatBytes,
@@ -39,7 +40,7 @@ import { Thumbnail } from './media.tsx';
 function FolderChoices({ items, close }: { items: Asset[]; close: () => void }) {
   const { lib, run, show } = useDesk();
   const folders = lib.catalog.folders;
-  const [query, setQuery] = useState('');
+  const pathFor = useFolderPath(folders);
   return (
     <>
       <MenuItem
@@ -51,39 +52,33 @@ function FolderChoices({ items, close }: { items: Asset[]; close: () => void }) 
       >
         新建文件夹并加入
       </MenuItem>
-      {folders.length > 7 && (
-        <input
-          className="field"
-          placeholder="查找文件夹"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      )}
       {folders.length > 0 && <hr />}
-      <div className="folder-choices">
-        {folders
-          .filter((f) => f.name.toLowerCase().includes(query.toLowerCase()))
-          .map((f) => {
-            const has = items.every((a) => a.folders.includes(f.id));
-            return (
-              <MenuItem
-                key={f.id}
-                icon={FolderClosed}
-                checked={has}
-                onClick={() => {
-                  close();
-                  run(
-                    lib.assign(idList(items), f.id, has),
-                    (has ? '已移出' : '已加入') + '「' + f.name + '」',
-                    true,
-                  );
-                }}
-              >
-                {folderPath(folders, f.id)}
-              </MenuItem>
-            );
-          })}
-      </div>
+      <Choices items={folders} name={(f) => f.name} threshold={7} label="查找文件夹">
+        {(page) => (
+          <div className="folder-choices">
+            {page.map((f) => {
+              const has = items.every((a) => a.folders.includes(f.id));
+              return (
+                <MenuItem
+                  key={f.id}
+                  icon={FolderClosed}
+                  checked={has}
+                  onClick={() => {
+                    close();
+                    run(
+                      lib.assign(idList(items), f.id, has),
+                      (has ? '已移出' : '已加入') + '「' + f.name + '」',
+                      true,
+                    );
+                  }}
+                >
+                  {pathFor(f.id)}
+                </MenuItem>
+              );
+            })}
+          </div>
+        )}
+      </Choices>
     </>
   );
 }

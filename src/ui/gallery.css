@@ -387,6 +387,15 @@
     transform: scale(0.86);
     margin-bottom: 7px;
   }
+  .welcome-art:before {
+    /* Confine the decorative dots to the available collection width. */
+    inset-inline: clamp(-68px, 141px - 50cqw, 0px);
+  }
+  .empty .button-pair {
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
   .welcome > p {
     max-width: 270px;
   }
@@ -398,6 +407,35 @@
   }
   .welcome .btn {
     padding: 0 12px;
+  }
+}
+@media (max-width: 610px) and (max-height: 590px) {
+  .welcome-art {
+    transform: scale(0.73);
+    margin-bottom: -10px;
+  }
+  .welcome {
+    padding-bottom: 50px;
+  }
+}
+@media (max-width: 610px) and (max-height: 500px) {
+  .welcome-art {
+    transform: scale(0.54);
+    margin: -36px 0 -27px;
+  }
+  .welcome {
+    padding: 8px 0 12px;
+  }
+  .welcome > p {
+    font-size: 12px;
+    margin: 2px 0 10px;
+  }
+  .demo-link {
+    margin-top: 9px;
+  }
+  .storage-tip {
+    position: static;
+    margin-top: 14px;
   }
 }
 .selection-bar,

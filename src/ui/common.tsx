@@ -217,13 +217,18 @@ export function Group({
   tools,
   children,
   initial = true,
+  reveal,
 }: {
   label: string;
   tools?: ReactNode;
   children: ReactNode;
   initial?: boolean;
+  reveal?: string;
 }) {
   const [open, setOpen] = useState(initial);
+  useLayoutEffect(() => {
+    if (reveal) setOpen(true);
+  }, [reveal]);
   return (
     <section className="nav-group">
       <div className="group-heading">
