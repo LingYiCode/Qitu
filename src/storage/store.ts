@@ -191,6 +191,8 @@ async function listRecords(dir: Directory) {
 }
 
 const recordBatch = 2048;
+const pageBytes = 768 * 1024;
+const recordStart = (rev: number) => '{"rev":' + rev + ',"change":{"put":[';
 // Preserve v1 JSON exactly while avoiding a single multi-megabyte UTF-8
 // conversion inside FileSystemWritableFileStream.write().
 function* encodeRecord(rev: number, change: Change) {
@@ -203,10 +205,59 @@ function* encodeRecord(rev: number, change: Change) {
   const suffix = tail === '{}' ? ']}}' : '],' + tail.slice(1) + '}';
   for (let i = 0; i < put.length; i += recordBatch) {
     const text = JSON.stringify(put.slice(i, i + recordBatch));
-    const start = i ? ',' : '{"rev":' + rev + ',"change":{"put":[';
+    const start = i ? ',' : recordStart(rev);
     yield start + text.slice(1, -1) + (i + recordBatch >= put.length ? suffix : '');
   }
 }
+
+// UTF-8 continuation bytes cannot match an ASCII separator. A separator may
+// still occur inside a note or nested mark, so only accept prefixes that
+// JSON.parse can decode as complete arrays. Other v1 layouts use whole JSON.
+async function decodeRecord(file: File, rev: number): Promise<RecordFile> {
+  const prefix = recordStart(rev);
+  if ((await file.slice(0, prefix.length).text()) !== prefix) return JSON.parse(await file.text());
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const text = new TextDecoder();
+  const [close, comma, open] = new TextEncoder().encode('},{');
+  const put: Asset[] = [];
+  function whole() {
+    put.length = 0;
+    return JSON.parse(text.decode(bytes));
+  }
+  let from = prefix.length,
+    start = performance.now();
+  while (bytes.length - from > pageBytes) {
+    let end = bytes.indexOf(close, from + pageBytes);
+    while (end >= 0 && (bytes[end + 1] !== comma || bytes[end + 2] !== open))
+      end = bytes.indexOf(close, end + 1);
+    if (end < 0) break;
+    let rows: Asset[];
+    try {
+      rows = JSON.parse('[' + text.decode(bytes.subarray(from, end + 1)) + ']');
+    } catch {
+      return whole();
+    }
+    for (const row of rows) put.push(row);
+    from = end + 2;
+    if (performance.now() - start >= 8) {
+      await yieldToBrowser();
+      start = performance.now();
+    }
+  }
+  if (!put.length) return whole();
+  // Duplicate object keys use the last value. Only prepend rows if our
+  // original put array survived parsing of the remaining change object.
+  const marker = newId();
+  const value = JSON.parse(
+    prefix + JSON.stringify(marker) + ',' + text.decode(bytes.subarray(from)),
+  );
+  if (value?.change?.put?.[0] !== marker) return whole();
+  value.change.put = put.concat(value.change.put.slice(1));
+  // Release the input before replaying the next index or building search rows.
+  (bytes.buffer as ArrayBuffer & { transfer?: (size: number) => ArrayBuffer }).transfer?.(0);
+  return value;
+}
+
 async function replay(catalog: Catalog, change: Change) {
   if (!Array.isArray(change.put) || change.put.length < recordBatch * 2) {
     validateChange(change);
@@ -242,16 +293,16 @@ async function loadCatalog(dir: Directory) {
       current.slice(i, i + 8).map(async (r) => {
         const file = await optionalFile(dir, r.name);
         if (!file) throw conflict();
-        const text = await file.text();
-        if (text.length > 2000000) await yieldToBrowser();
-        const value = JSON.parse(text) as RecordFile;
-        if (value?.rev !== r.rev) throw new Error('素材库索引序号不一致');
-        if (!value.change) throw new Error('素材库索引格式错误，请检查备份');
-        if (text.length > 2000000) await yieldToBrowser();
-        return { record: r, change: value.change };
+        // Read small edits in parallel, but expand only one large file at a time.
+        return { record: r, source: file.size >= 2 * pageBytes ? file : await file.text() };
       }),
     );
-    for (const { record, change } of batch) {
+    for (const { record, source } of batch) {
+      const value: RecordFile =
+        typeof source === 'string' ? JSON.parse(source) : await decodeRecord(source, record.rev);
+      if (value?.rev !== record.rev) throw new Error('素材库索引序号不一致');
+      const change = value.change;
+      if (!change) throw new Error('素材库索引格式错误，请检查备份');
       if (record.full && (!change.put || !change.folders || !change.smart))
         throw new Error('素材库快照不完整');
       if (!record.full && record.rev !== revision + 1)

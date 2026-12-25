@@ -216,6 +216,44 @@ test('large checkpoints stay atomic, readable as v1 JSON and validate every repl
   await assert.rejects(open(dir), /索引格式错误/);
 });
 
+test('large v1 records preserve JSON boundaries, repeated keys and nested notes', async (t) => {
+  const dir = await temporary(t);
+  await open(dir);
+  const file = join(dir.path, 'Qitu.library', 'index', 'full-0000000001.json');
+  const note = '中'.repeat(265000);
+  const mark = {
+    kind: 'area',
+    text: '引号 " 与换行\n',
+    region: { x: 0, y: 0, width: 1, height: 1 },
+  };
+  const row = sample(1, { note });
+  const last = sample(2, { note });
+  const record = (first) => ({ rev: 1, change: { put: [first, last], folders: [], smart: [] } });
+  const compact = JSON.stringify(record(row));
+  for (const raw of [
+    compact,
+    JSON.stringify(record({ ...row, note: note + '},{"转义"' })),
+    JSON.stringify(
+      record({
+        ...row,
+        marks: [
+          { ...mark, id: 'a' },
+          { ...mark, id: 'b' },
+        ],
+      }),
+    ),
+    JSON.stringify(record(row), null, 2),
+    compact.slice(0, -2) + ',"put":[]}}',
+    compact.slice(0, -1) + ',"change":{"put":[],"folders":[],"smart":[]}}',
+  ]) {
+    assert(Buffer.byteLength(raw) > 1536 * 1024);
+    await writeFile(file, raw);
+    assert.deepEqual([...(await open(dir)).catalog.assets.values()], JSON.parse(raw).change.put);
+  }
+  await writeFile(file, compact.slice(0, -1));
+  await assert.rejects(open(dir), SyntaxError);
+});
+
 test('copy is lossless and refuses to merge into a nonempty library', async (t) => {
   const from = new Library(new MemoryStore());
   const to = await open(await temporary(t));
