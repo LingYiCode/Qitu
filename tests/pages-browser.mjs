@@ -144,9 +144,86 @@ export async function pagesBrowser(page) {
     await fresh.edit([rows[1].id], '备注', () => ({ note: '重试成功' }));
     assert(retried === 2 && fresh.get(rows[1].id).note === '重试成功', 'quota retry failed');
     IDBObjectStore.prototype.put = put;
+
+    // Inject faults after the first request has succeeded and several batches
+    // have run. The public catalog, revision and both blobs must roll back.
+    const image = { ...rows[1], id: 'e'.repeat(64) };
+    const media = { original: new Blob(['original']), thumbnail: new Blob(['preview']) };
+    await fresh.ingest([{ id: image.id, asset: image, media, path: [] }]);
+    const ids = [image.id, ...rows.slice(1, 1300).map((row) => row.id)];
+    async function interrupt(method, write) {
+      const snapshot = fresh.snapshot();
+      const before = await meta('header');
+      const original = IDBObjectStore.prototype[method];
+      let started = false,
+        seen = 0;
+      IDBObjectStore.prototype[method] = function (...args) {
+        if (this.name !== 'assets') return original.apply(this, args);
+        if (++seen === 600) throw new Error('injected fault');
+        const request = original.apply(this, args);
+        if (seen === 1) request.addEventListener('success', () => (started = true));
+        return request;
+      };
+      try {
+        const result = await write().then(
+          () => false,
+          (e) => e.message === 'injected fault',
+        );
+        assert(started && result && fresh.snapshot() === snapshot, 'batch failure was published');
+        assert((await meta('header')).revision === before.revision, 'partial revision');
+      } finally {
+        IDBObjectStore.prototype[method] = original;
+      }
+    }
+    const favorite = () => fresh.edit(ids, '批量收藏', () => ({ favorite: true }));
+    await interrupt('put', favorite);
+    const stale = new Library(await IndexedStore.open(true));
+    assert(
+      ids.every((id) => !fresh.get(id).favorite && !stale.get(id).favorite),
+      'partial edit',
+    );
+    let writes = 0;
+    IDBObjectStore.prototype.put = function () {
+      if (this.name === 'assets' && ++writes === 600)
+        throw new DOMException('full', 'QuotaExceededError');
+      return put.apply(this, arguments);
+    };
+    await favorite();
+    IDBObjectStore.prototype.put = put;
+    assert(
+      writes === 600 + ids.length && ids.every((id) => fresh.get(id).favorite),
+      'incomplete retry',
+    );
+    const blocked = await stale
+      .edit(ids, '冲突', () => ({ rating: 4 }))
+      .then(
+        () => false,
+        (e) => e.message.includes('其他窗口'),
+      );
+    assert(blocked, 'stale batch committed');
+    stale.store.close();
+    assert(
+      (await fresh.undo()) === '批量收藏' && ids.every((id) => !fresh.get(id).favorite),
+      'batch undo',
+    );
+    await fresh.trash(ids);
+    await interrupt('delete', () => fresh.purge(ids));
+    const reopened = new Library(await IndexedStore.open(true));
+    assert(
+      ids.every((id) => reopened.get(id)?.removed),
+      'partial deletion',
+    );
+    assert((await (await reopened.read(image)).text()) === 'original', 'lost original');
+    assert((await (await reopened.read(image, true)).text()) === 'preview', 'lost thumbnail');
+    reopened.store.close();
+    await fresh.purge(ids);
+    assert(
+      ids.every((id) => !fresh.get(id)),
+      'batch deletion',
+    );
     fresh.store.close();
     IDBObjectStore.prototype.getAll = original;
     db.close();
   });
-  console.log('旧版索引、缓存命中、损坏回退、写入限额及彻底删除验证通过');
+  console.log('旧版索引、缓存命中、损坏回退、批量回滚、配额重试、撤销及彻底删除通过');
 }

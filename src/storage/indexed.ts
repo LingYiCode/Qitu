@@ -179,33 +179,53 @@ export class IndexedStore implements Store {
     const next = { ...this.header, revision: this.header.revision + 1 };
     let failure: unknown;
     let manifest: Manifest | undefined;
-    current.onsuccess = () => {
+    const put = change.put ?? [];
+    const total = put.length + remove.length;
+    // Queue the next batch from an IDB success event, where this same
+    // transaction is active. A timer or rendering callback could auto-commit
+    // the partial change. Media puts and deletions each touch three tables.
+    const batchSize = media.size || remove.length ? 96 : 256;
+    let position = 0;
+    type Tail = IDBRequest<IDBValidKey> | IDBRequest<undefined>;
+    const enqueue = () => {
       try {
-        const header: Header = current.result;
-        if (!validHeader(header)) throw invalid();
-        if (
-          header.id !== this.header.id ||
-          header.revision !== this.header.revision ||
-          header.count !== catalog.assets.size
-        )
-          throw new Error('素材库已在其他窗口更新，请重新打开该库');
-        for (const asset of change.put ?? []) {
-          const pair = media.get(asset.id);
-          if (!catalog.assets.has(asset.id)) {
-            if (!pair) throw new Error('缺少待保存的原件或缩略图');
-            next.count++;
-          }
-          if (pair) {
-            tx.objectStore(originals).put(pair.original, asset.id);
-            tx.objectStore(thumbnails).put(pair.thumbnail, asset.id);
-          }
-          records.put(asset);
+        if (position === 0) {
+          const header: Header = current.result;
+          if (!validHeader(header)) throw invalid();
+          if (
+            header.id !== this.header.id ||
+            header.revision !== this.header.revision ||
+            header.count !== catalog.assets.size
+          )
+            throw new Error('素材库已在其他窗口更新，请重新打开该库');
         }
-        for (const id of remove) {
-          if (catalog.assets.has(id)) next.count--;
-          records.delete(id);
-          tx.objectStore(originals).delete(id);
-          tx.objectStore(thumbnails).delete(id);
+        let tail: Tail | undefined;
+        const end = Math.min(total, position + batchSize);
+        while (position < end) {
+          const index = position++;
+          if (index < put.length) {
+            const asset = put[index];
+            const pair = media.get(asset.id);
+            if (!catalog.assets.has(asset.id)) {
+              if (!pair) throw new Error('缺少待保存的原件或缩略图');
+              next.count++;
+            }
+            if (pair) {
+              tx.objectStore(originals).put(pair.original, asset.id);
+              tx.objectStore(thumbnails).put(pair.thumbnail, asset.id);
+            }
+            tail = records.put(asset);
+          } else {
+            const id = remove[index - put.length];
+            if (catalog.assets.has(id)) next.count--;
+            records.delete(id);
+            tx.objectStore(originals).delete(id);
+            tail = tx.objectStore(thumbnails).delete(id);
+          }
+        }
+        if (tail && position < total) {
+          tail.onsuccess = enqueue;
+          return;
         }
         if (remove.length) this.pages.clear(settings);
         else manifest = this.pages.edits(settings, next, change);
@@ -217,6 +237,7 @@ export class IndexedStore implements Store {
         tx.abort();
       }
     };
+    current.onsuccess = enqueue;
     try {
       await completed(tx);
     } catch (err) {
