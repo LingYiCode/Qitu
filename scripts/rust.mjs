@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 
 export const target = 'wasm32-unknown-unknown';
@@ -23,14 +24,7 @@ export const localEnv = {
   PATH: join(root, 'cargo', 'bin') + delimiter + process.env.PATH,
 };
 const output = resolve('rust', 'target');
-const manifest = [
-  '--locked',
-  '--offline',
-  '--manifest-path',
-  'rust/Cargo.toml',
-  '--target-dir',
-  output,
-];
+const manifest = ['--locked', '--offline', '--manifest-path', 'rust/Cargo.toml'];
 
 export function run(command, args, env = process.env, capture = false) {
   return new Promise((res, rej) => {
@@ -68,9 +62,20 @@ export async function buildRust(required = false) {
     console.log(problem + '本次使用 TypeScript 检索。');
     return;
   }
-  await run('cargo', ['build', ...manifest, '--release', '--target', target], env);
-  const bytes = await readFile(join(output, target, 'release', 'qitu_visual.wasm'));
-  if (!WebAssembly.validate(bytes)) throw new Error('Rust 构建未生成有效的 Wasm');
-  console.log('Rust 视觉检索 · ' + bytes.length + ' 字节');
-  return bytes;
+  // wasm-ld treats '%' in its temporary output path as a placeholder.
+  const temp = output.includes('%') ? await mkdtemp(join(tmpdir(), 'qitu-wasm-')) : undefined;
+  const dir = temp ?? output;
+  try {
+    await run(
+      'cargo',
+      ['build', ...manifest, '--target-dir', dir, '--release', '--target', target],
+      env,
+    );
+    const bytes = await readFile(join(dir, target, 'release', 'qitu_visual.wasm'));
+    if (!WebAssembly.validate(bytes)) throw new Error('Rust 构建未生成有效的 Wasm');
+    console.log('Rust 视觉检索 · ' + bytes.length + ' 字节');
+    return bytes;
+  } finally {
+    if (temp) await rm(temp, { recursive: true, force: true });
+  }
 }

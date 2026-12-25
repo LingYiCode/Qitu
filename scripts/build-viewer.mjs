@@ -11,7 +11,11 @@ import { zip } from './zip.mjs';
 export function viewerOptions(args) {
   const { values } = parseArgs({
     args,
-    options: { target: { type: 'string' }, offline: { type: 'boolean' } },
+    options: {
+      target: { type: 'string' },
+      offline: { type: 'boolean' },
+      desktop: { type: 'boolean' },
+    },
   });
   const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
   const target = values.target ?? arch + '-pc-windows-msvc';
@@ -20,10 +24,12 @@ export function viewerOptions(args) {
   }
   const manifest = ['--manifest-path', 'viewer/Cargo.toml', '--locked'];
   if (values.offline) manifest.push('--offline');
+  const binary = values.desktop ? 'Qitu' : 'QituView';
   return {
+    binary,
     target,
     metadata: ['metadata', ...manifest, '--format-version', '1', '--filter-platform', target],
-    build: ['build', ...manifest, '--release', '--bin', 'QituView', '--target', target],
+    build: ['build', ...manifest, '--release', '--bin', binary, '--target', target],
   };
 }
 
@@ -47,14 +53,14 @@ const fallback = new Map([
 
 // Each document is reproduced once, including notices supplied alongside the
 // license. Only public package details appear in the index, never Cargo paths.
-export async function viewerNotices(metadata, target) {
+export async function viewerNotices(metadata, target, binary = 'QituView') {
   const packages = new Map(metadata.packages.map((pkg) => [pkg.id, pkg]));
   const dependencies = metadata.resolve.nodes
     .filter(({ id }) => id !== metadata.resolve.root)
     .map(({ id }) => packages.get(id))
     .sort((a, b) => a.name.localeCompare(b.name, 'en') || a.version.localeCompare(b.version, 'en'));
   const documents = new Map();
-  const index = ['QituView · 第三方许可和版权声明 · ' + target, ''];
+  const index = [binary + ' · 第三方许可和版权声明 · ' + target, ''];
   async function reference(path) {
     const text = (await readFile(path, 'utf8')).trim();
     if (!text) throw new Error('许可文件为空 ' + path);
@@ -72,6 +78,13 @@ export async function viewerNotices(metadata, target) {
   }
 
   for (const pkg of dependencies) {
+    // Only skip our own local kernel. Registry packages always need notices.
+    if (
+      !pkg.source &&
+      pkg.name === 'qitu-visual' &&
+      resolve(pkg.manifest_path) === resolve('rust/Cargo.toml')
+    )
+      continue;
     const label = pkg.name + ' ' + pkg.version;
     const dir = dirname(pkg.manifest_path);
     const files = (await readdir(dir, { withFileTypes: true }))
@@ -94,8 +107,33 @@ export async function viewerNotices(metadata, target) {
   return index.join('\n') + '\n';
 }
 
+// Both programs must launch as native Windows GUI applications without a console.
+export function checkExecutable(exe, target) {
+  const offset = exe.length >= 64 ? exe.readUInt32LE(60) : 0;
+  if (
+    exe.toString('ascii', 0, 2) !== 'MZ' ||
+    offset < 64 ||
+    offset + 94 > exe.length ||
+    exe.readUInt32LE(offset) !== 0x4550 ||
+    exe.readUInt16LE(offset + 4) !== (target.startsWith('aarch64') ? 0xaa64 : 0x8664) ||
+    exe.readUInt16LE(offset + 24) !== 0x20b ||
+    exe.readUInt16LE(offset + 24 + 68) !== 2
+  )
+    throw new Error('未生成目标架构的 Windows 图形应用');
+}
+
+export function nativeArchive(binary, { exe, readme, license, notices, source }) {
+  return zip([
+    { name: binary + '/' + binary + '.exe', contents: exe },
+    { name: binary + '/README.md', contents: readme },
+    { name: binary + '/LICENSE', contents: license },
+    { name: binary + '/' + binary + '-THIRD-PARTY.txt', contents: notices },
+    { name: binary + '/Qitu-source.zip', contents: source },
+  ]);
+}
+
 async function buildViewer() {
-  const { target, metadata, build } = viewerOptions(process.argv.slice(2));
+  const { binary, target, metadata, build } = viewerOptions(process.argv.slice(2));
   const env = metadata.includes('--offline')
     ? { ...process.env, RUSTUP_AUTO_INSTALL: '0' }
     : process.env;
@@ -104,12 +142,10 @@ async function buildViewer() {
     maxBuffer: 32 * 1024 * 1024,
   });
   const graph = JSON.parse(stdout);
-  const notices = Buffer.from(await viewerNotices(graph, target));
+  const notices = Buffer.from(await viewerNotices(graph, target, binary));
   await run('cargo', [...build, '--config', remapPaths(target, graph.target_directory)], env);
-  const exe = await readFile(join(graph.target_directory, target, 'release', 'QituView.exe'));
-  if (exe.toString('ascii', 0, 2) !== 'MZ' || exe.readUInt32LE(exe.readUInt32LE(60)) !== 0x4550) {
-    throw new Error('未生成有效的 Windows 可执行文件');
-  }
+  const exe = await readFile(join(graph.target_directory, target, 'release', binary + '.exe'));
+  checkExecutable(exe, target);
   const source = zip(
     await Promise.all(
       (await sources()).map(async (path) => ({
@@ -118,21 +154,18 @@ async function buildViewer() {
       })),
     ),
   );
-  const portable = zip([
-    { name: 'QituView/QituView.exe', contents: exe },
-    { name: 'QituView/README.md', contents: await readFile('viewer/README.md') },
-    { name: 'QituView/LICENSE', contents: await readFile('LICENSE') },
-    { name: 'QituView/QituView-THIRD-PARTY.txt', contents: notices },
-    { name: 'QituView/Qitu-source.zip', contents: source },
-  ]);
+  const readme = await readFile(binary === 'Qitu' ? 'viewer/desktop.md' : 'viewer/README.md');
+  const license = await readFile('LICENSE');
+  const portable = nativeArchive(binary, { exe, readme, license, notices, source });
+  const output = 'dist/' + binary;
   await mkdir('dist', { recursive: true });
   await Promise.all([
-    writeFile('dist/QituView.exe', exe),
-    writeFile('dist/QituView-THIRD-PARTY.txt', notices),
-    writeFile('dist/QituView-portable.zip', portable),
+    writeFile(output + '.exe', exe),
+    writeFile(output + '-THIRD-PARTY.txt', notices),
+    writeFile(output + '-portable.zip', portable),
   ]);
   console.log(
-    'dist/QituView-portable.zip · ' + target + ' · ' + Math.round(portable.length / 1024) + ' KiB',
+    output + '-portable.zip · ' + target + ' · ' + Math.round(portable.length / 1024) + ' KiB',
   );
 }
 

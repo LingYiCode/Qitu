@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Decode off the UI thread. Reclaim both the CPU buffer and GPUI's GPU allocation.
+#[path = "thumbs.rs"]
+mod thumbs;
+
 use crate::{app::Viewer, frame::Frame};
 use gpui::{App, Context, FutureExt, Task, Window};
 use qitu_view::{
     decode::{self, Failure, THUMB_EDGE},
-    model::Entry,
+    organizer::MediaSource,
 };
 use std::{
     collections::HashMap,
@@ -79,6 +82,7 @@ struct HeldArrow {
 pub struct Images {
     held: Option<Rc<HeldArrow>>,
     slots: HashMap<(usize, u32), Slot>,
+    thumbnails: thumbs::Thumbnails,
     upgrading: Option<(usize, Load)>,
     tick: u64,
     decoder: Limit,
@@ -89,6 +93,7 @@ impl Images {
         Self {
             held: None,
             slots: HashMap::new(),
+            thumbnails: thumbs::Thumbnails::default(),
             tick: 0,
             upgrading: None,
             decoder: Limit::new(1),
@@ -125,6 +130,10 @@ impl Images {
     }
     pub fn clear(&mut self, previews_only: bool, cx: &mut App) {
         self.finish_upgrade(cx);
+        if !previews_only {
+            self.thumbnails = thumbs::Thumbnails::default();
+            self.reset_hold();
+        }
         self.slots.retain(|&(_, edge), slot| {
             if previews_only && edge == THUMB_EDGE {
                 return true;
@@ -149,16 +158,33 @@ impl Images {
             .or_else(|| self.thumbnail(id))
     }
     pub fn prioritize(&mut self, visible: &[usize]) {
+        self.thumbnails.update(visible);
         // Discard stale queued work on a jump. Completed thumbnails are still useful on return.
         self.slots.retain(|&(id, edge), slot| {
-            edge != THUMB_EDGE || !matches!(slot.state, Load::Pending) || visible.contains(&id)
+            edge != THUMB_EDGE
+                || !matches!(slot.state, Load::Pending)
+                || self.thumbnails.visible(id)
         });
+    }
+
+    fn trim(&mut self, window: &mut Window, cx: &mut App) {
+        let slots = self
+            .slots
+            .iter()
+            .filter_map(|(&(id, edge), slot)| (edge == THUMB_EDGE).then_some((slot.last_used, id)));
+        for (_, id) in self.thumbnails.evict(self.slots.len(), slots) {
+            if let Some(slot) = self.slots.remove(&(id, THUMB_EDGE))
+                && let Load::Ready(image, ..) = slot.state
+            {
+                image.release(cx, Some(window));
+            }
+        }
     }
 
     pub fn get(
         &mut self,
         id: usize,
-        entry: &Entry,
+        entry: impl MediaSource,
         edge: u32,
         settling: bool,
         window: &mut Window,
@@ -169,23 +195,23 @@ impl Images {
         let preview = edge != THUMB_EDGE;
         if let Some(slot) = self.slots.get_mut(&key) {
             slot.last_used = self.tick;
-            return slot.state.clone();
+            let state = slot.state.clone();
+            self.trim(window, cx);
+            return state;
         }
         // Keep only a smaller same-item preview while a sharper one is requested.
         // Zooming out must immediately release the full-size tiles.
         if preview && self.upgrading.as_ref().is_some_and(|(old, _)| *old != id) {
             self.finish_upgrade(cx);
         }
-        // At most 112 × 256² × 4 bytes of thumbnails, plus one active preview.
-        if preview || self.slots.len() >= 112 {
+        if preview {
             let victim = self
                 .slots
                 .iter()
-                .filter(|((_, size), _)| (*size != THUMB_EDGE) == preview)
+                .filter(|((_, size), _)| *size != THUMB_EDGE)
                 .min_by_key(|(_, slot)| slot.last_used)
                 .map(|(key, _)| *key);
             if let Some(old) = victim
-                && preview
                 && old.0 == id
                 && let Load::Ready(_, w, h) = self.slots[&old].state
                 && w.max(h) <= old.1.min(edge)
@@ -197,7 +223,7 @@ impl Images {
                 && let Some(slot) = self.slots.remove(&key)
                 && let Load::Ready(image, w, h) = slot.state
             {
-                if preview && key.0 == id && key.1 < edge {
+                if key.0 == id && key.1 < edge {
                     self.finish_upgrade(cx);
                     self.upgrading = Some((id, Load::Ready(image, w, h)));
                 } else {
@@ -207,8 +233,7 @@ impl Images {
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let token = cancel.clone();
-        let path = entry.path.clone();
-        let thumb = entry.thumb.clone();
+        let (path, thumb) = entry.paths_for(edge);
         let limit = self.decoder.clone();
         let executor = cx.background_executor().clone();
         let held = if settling {
@@ -261,6 +286,7 @@ impl Images {
                 job: Job::new(cancel, task),
             },
         );
+        self.trim(window, cx);
         Load::Pending
     }
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { sources } from './sources.mjs';
 import { zip } from './zip.mjs';
 import { buildRust } from './rust.mjs';
@@ -64,9 +64,7 @@ const html = (await readFile('src/index.html', 'utf8'))
   .replace('@@SOURCE@@', source.toString('base64'))
   .replace('@@LICENSE@@', Buffer.from(license + '\n\n' + notices.join('\n\n')).toString('base64'))
   .replace(/<script>\s*@@SCRIPT@@\s*<\/script>/, () => '<script>' + js + '</script>');
-const launcher = await readFile('Qitu.cmd');
 const portable = zip([
-  { name: 'Qitu/Qitu.cmd', contents: launcher },
   { name: 'Qitu/Qitu.html', contents: Buffer.from(html) },
   { name: 'Qitu/LICENSE', contents: Buffer.from(license) },
   { name: 'Qitu/THIRD-PARTY.txt', contents: Buffer.from(notices.join('\n\n')) },
@@ -75,8 +73,8 @@ const portable = zip([
 await mkdir('dist', { recursive: true });
 await Promise.all([
   writeFile('dist/Qitu.html', html),
-  writeFile('dist/Qitu.cmd', launcher),
-  writeFile('dist/Qitu-portable.zip', portable),
+  rm('dist/Qitu.cmd', { force: true }),
+  writeFile('dist/Qitu-web.zip', portable),
   writeFile('dist/Qitu-source.zip', source),
   writeFile('dist/LICENSE', license),
   writeFile('dist/THIRD-PARTY.txt', notices.join('\n\n')),

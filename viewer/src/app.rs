@@ -22,6 +22,10 @@ mod gallery;
 mod help;
 mod preview;
 
+const LIKE: &str = "加入本次收藏";
+const UNLIKE: &str = "取消本次收藏";
+const PREVIEW_HINT: &str = "滚轮缩放    ·    F 本次收藏    ·    Esc 返回";
+
 #[link(name = "user32")]
 unsafe extern "system" {
     fn SystemParametersInfoW(action: u32, param: u32, value: *mut i32, flags: u32) -> i32;
@@ -104,6 +108,17 @@ pub struct Viewer {
 }
 
 impl Viewer {
+    // The companion shares the image stage but never edits a user's library.
+    fn preview_annotations(
+        &mut self,
+        _: Option<Bounds<f32>>,
+        _: Bounds<f32>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> (Option<gpui::AnyElement>, Option<gpui::AnyElement>) {
+        (None, None)
+    }
+
     fn new(initial: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);

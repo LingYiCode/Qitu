@@ -1,0 +1,692 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use super::expression::Expression;
+use super::{
+    Asset, Folder, Library, now,
+    store::valid_id,
+    visual::{Point, distance, rgb},
+};
+use icu_normalizer::ComposingNormalizer;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+const DAY: u64 = 86_400_000;
+
+pub(super) fn normalize(text: &str) -> String {
+    ComposingNormalizer::new_nfkc()
+        .normalize(text)
+        .trim()
+        .to_lowercase()
+}
+
+#[derive(Default, Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Sort {
+    #[default]
+    Created,
+    Modified,
+    Name,
+    Size,
+    Rating,
+    Area,
+}
+
+#[derive(Clone, Debug)]
+pub struct Query {
+    pub text: String,
+    pub tags: Vec<String>,
+    pub folder: String,
+    pub smart: String,
+    pub rating: u8,
+    pub favorite: bool,
+    pub recent: bool,
+    pub untagged: bool,
+    pub unfiled: bool,
+    pub trash: bool,
+    pub color: String,
+    pub tolerance: f32,
+    pub similar: String,
+    pub ext: String,
+    pub sort: Sort,
+    pub descending: bool,
+}
+impl Default for Query {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            tags: vec![],
+            folder: String::new(),
+            smart: String::new(),
+            rating: 0,
+            favorite: false,
+            recent: false,
+            untagged: false,
+            unfiled: false,
+            trash: false,
+            color: String::new(),
+            tolerance: 18.0,
+            similar: String::new(),
+            ext: String::new(),
+            sort: Sort::Created,
+            descending: true,
+        }
+    }
+}
+impl Query {
+    pub fn filters(&self) -> Value {
+        let scope = if self.trash {
+            "trash"
+        } else if self.favorite {
+            "starred"
+        } else if self.recent {
+            "recent"
+        } else if self.untagged {
+            "untagged"
+        } else if self.unfiled {
+            "loose"
+        } else if !self.folder.is_empty() {
+            "folder"
+        } else {
+            "all"
+        };
+        json!({"scope":scope,"folder":self.folder,"text":self.text,"tags":self.tags,"ext":self.ext,"shape":"",
+            "rating":self.rating,"minWidth":0,"minHeight":0,"color":self.color,"tolerance":self.tolerance,
+            "similar":self.similar,"field":"all","tagMode":"all","omitTags":[],"direct":false,"rules":[],"match":"all"})
+    }
+}
+#[derive(Default, Debug, Eq, PartialEq)]
+pub struct Counts {
+    pub all: usize,
+    pub recent: usize,
+    pub favorite: usize,
+    pub untagged: usize,
+    pub unfiled: usize,
+    pub trash: usize,
+    pub tags: BTreeMap<String, usize>,
+    pub folders: BTreeMap<String, usize>,
+}
+
+pub(super) fn subtree<'a>(folders: &'a [Folder], id: &'a str) -> HashSet<&'a str> {
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    for f in folders {
+        children.entry(&f.parent).or_default().push(&f.id);
+    }
+    let mut result = HashSet::new();
+    let mut stack = vec![id];
+    while let Some(next) = stack.pop() {
+        if result.insert(next)
+            && let Some(kids) = children.get(next)
+        {
+            stack.extend(kids);
+        }
+    }
+    result
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Filters {
+    scope: String,
+    folder: String,
+    text: String,
+    tags: Vec<String>,
+    ext: String,
+    shape: String,
+    rating: f64,
+    min_width: f64,
+    min_height: f64,
+    color: String,
+    tolerance: f32,
+    similar: String,
+    #[serde(default)]
+    field: String,
+    #[serde(default)]
+    tag_mode: String,
+    #[serde(default)]
+    omit_tags: Vec<String>,
+    #[serde(default)]
+    direct: bool,
+    #[serde(default)]
+    rules: Vec<Rule>,
+    #[serde(default, rename = "match")]
+    combine: String,
+}
+#[derive(Deserialize)]
+struct Rule {
+    field: String,
+    op: String,
+    value: String,
+}
+
+pub(super) fn valid_filters(value: &Value) -> bool {
+    let Ok(f) = Filters::deserialize(value) else {
+        return false;
+    };
+    matches!(
+        f.scope.as_str(),
+        "all" | "recent" | "starred" | "loose" | "untagged" | "trash" | "folder"
+    ) && matches!(
+        f.field.as_str(),
+        "" | "all" | "name" | "tags" | "note" | "source" | "marks"
+    ) && matches!(f.tag_mode.as_str(), "" | "all" | "any" | "exact")
+        && matches!(f.combine.as_str(), "" | "any" | "all")
+        && f.rating >= 0.0
+        && f.tolerance >= 0.0
+        && f.min_width >= 0.0
+        && f.min_height >= 0.0
+        && (f.color.is_empty() || rgb(&f.color).is_some())
+        && (f.similar.is_empty() || valid_id(&f.similar))
+        && f.rules.len() <= 20
+        && f.rules.iter().all(Rule::valid)
+}
+
+impl Filters {
+    fn as_query(&self) -> Query {
+        Query {
+            text: self.text.clone(),
+            tags: self.tags.clone(),
+            folder: if self.scope == "folder" {
+                self.folder.clone()
+            } else {
+                String::new()
+            },
+            favorite: self.scope == "starred",
+            recent: self.scope == "recent",
+            untagged: self.scope == "untagged",
+            unfiled: self.scope == "loose",
+            trash: self.scope == "trash",
+            rating: self.rating.ceil() as u8,
+            ext: self.ext.clone(),
+            color: self.color.clone(),
+            tolerance: self.tolerance,
+            similar: self.similar.clone(),
+            ..Default::default()
+        }
+    }
+}
+
+struct Test<'a> {
+    q: &'a Query,
+    folders: Option<HashSet<&'a str>>,
+    color: Option<Point>,
+    terms: Option<Expression>,
+    rules: Vec<RuleTest<'a>>,
+    more: Option<&'a Filters>,
+    since: u64,
+}
+impl<'a> Test<'a> {
+    fn new(q: &'a Query, folders: &'a [Folder], more: Option<&'a Filters>, since: u64) -> Self {
+        let folders = (!q.folder.is_empty()).then(|| {
+            if more.is_some_and(|f| f.direct) {
+                HashSet::from([q.folder.as_str()])
+            } else {
+                subtree(folders, &q.folder)
+            }
+        });
+        let terms = Expression::compile(&q.text);
+        let rules = more
+            .into_iter()
+            .flat_map(|f| &f.rules)
+            .map(|rule| rule.compile(since + 7 * DAY))
+            .collect();
+        Self {
+            q,
+            folders,
+            terms,
+            rules,
+            more,
+            since,
+            color: rgb(&q.color),
+        }
+    }
+    fn matches(&self, a: &Asset, index: &super::index::TextIndex, i: usize) -> bool {
+        let q = self.q;
+        if a.rating < q.rating
+            || q.favorite && !a.entry.favorite
+            || q.recent && a.created < self.since
+            || q.untagged && !a.tags.is_empty()
+            || q.unfiled && !a.folders.is_empty()
+        {
+            return false;
+        }
+        if let Some(folders) = &self.folders
+            && !a.folders.iter().any(|f| folders.contains(f.as_str()))
+        {
+            return false;
+        }
+        if !q.ext.is_empty() {
+            let video = matches!(a.ext.as_str(), "mp4" | "mov" | "m4v" | "webm");
+            if !match q.ext.as_str() {
+                "image" => !video,
+                "video" => video,
+                ext => ext == a.ext,
+            } {
+                return false;
+            }
+        }
+        if !q.tags.is_empty() {
+            let found = if self.more.is_some_and(|f| f.tag_mode == "any") {
+                q.tags.iter().any(|t| a.tags.contains(t))
+            } else {
+                q.tags.iter().all(|t| a.tags.contains(t))
+            };
+            if !found
+                || self
+                    .more
+                    .is_some_and(|f| f.tag_mode == "exact" && a.tags.len() != q.tags.len())
+            {
+                return false;
+            }
+        }
+        if let Some(f) = self.more {
+            let (w, h) = (a.entry.width, a.entry.height);
+            if (w as f64) < f.min_width
+                || (h as f64) < f.min_height
+                || f.omit_tags.iter().any(|t| a.tags.contains(t))
+            {
+                return false;
+            }
+            if !match f.shape.as_str() {
+                "" => true,
+                "landscape" => w > h,
+                "portrait" => w < h,
+                "wide" => w / 2 >= h,
+                _ => w == h,
+            } {
+                return false;
+            }
+            if !self.rules.is_empty() {
+                let any = f.combine == "any";
+                if self.rules.iter().any(|test| test(a) == any) != any {
+                    return false;
+                }
+            }
+        }
+        if let Some(color) = self.color
+            && !a
+                .colors
+                .iter()
+                .filter_map(|v| rgb(v))
+                .any(|p| distance(p, color) <= q.tolerance.powi(2))
+        {
+            return false;
+        }
+        if let Some(test) = &self.terms {
+            let field = self.more.map_or("all", |f| f.field.as_str());
+            let value = if matches!(field, "all" | "") {
+                index.text(i)
+            } else {
+                &search_text(a, field)
+            };
+            if !test.matches(value) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn search_text(a: &Asset, field: &str) -> String {
+    match field {
+        "name" => normalize(&format!("{}.{}", a.entry.title, a.ext)),
+        "note" => normalize(&a.note),
+        "source" => normalize(&a.source),
+        "tags" => normalize(&a.tags.join("\n")),
+        _ => {
+            let mut text = String::new();
+            if field != "marks" {
+                text.push_str(&a.entry.title);
+                text.push('.');
+                text.push_str(&a.ext);
+                for s in a.tags.iter().chain([&a.note, &a.source]) {
+                    text.push('\n');
+                    text.push_str(s);
+                }
+            }
+            for m in &a.marks {
+                if let Some(value) = m["text"].as_str() {
+                    text.push('\n');
+                    text.push_str(value);
+                }
+            }
+            normalize(&text)
+        }
+    }
+}
+
+impl Library {
+    pub fn counts(&self) -> Counts {
+        let mut counts = Counts::default();
+        let parents: HashMap<_, _> = self
+            .folders
+            .iter()
+            .map(|f| (f.id.as_str(), f.parent.as_str()))
+            .collect();
+        let mut seen = HashSet::new();
+        let mut tags: HashMap<&str, usize> = HashMap::new();
+        let mut folders: HashMap<&str, usize> = HashMap::new();
+        let since = now().saturating_sub(7 * DAY);
+        for a in &self.assets {
+            if a.removed != 0 {
+                counts.trash += 1;
+                continue;
+            }
+            counts.all += 1;
+            counts.favorite += usize::from(a.entry.favorite);
+            counts.recent += usize::from(a.created >= since);
+            counts.untagged += usize::from(a.tags.is_empty());
+            counts.unfiled += usize::from(a.folders.is_empty());
+            for tag in &a.tags {
+                *tags.entry(tag).or_default() += 1;
+            }
+            seen.clear();
+            for folder in &a.folders {
+                let mut id = folder.as_str();
+                while !id.is_empty() && (a.folders.len() == 1 || seen.insert(id)) {
+                    *folders.entry(id).or_default() += 1;
+                    id = parents.get(id).copied().unwrap_or_default();
+                }
+            }
+        }
+        counts.tags = tags.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+        counts.folders = folders
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect();
+        counts
+    }
+
+    fn sort_names(&self, ids: &mut [usize], descending: bool) {
+        if ids.len() < 2 {
+            return;
+        }
+        let order = |a: usize, b: usize, rank: std::cmp::Ordering| {
+            (if descending { rank.reverse() } else { rank })
+                .then_with(|| self.assets[b].created.cmp(&self.assets[a].created))
+                .then_with(|| a.cmp(&b))
+        };
+        let fallback = |list: &mut [usize]| {
+            list.sort_unstable_by(|&a, &b| {
+                order(a, b, compare_names(self.text.name(a), self.text.name(b)))
+            })
+        };
+
+        // Bound both temporary allocations together, even for long imported
+        // titles. The comparison fallback needs no key storage.
+        const BUDGET: usize = 8 * 1024 * 1024;
+        type Position = (usize, std::ops::Range<usize>);
+        let positions = ids.len().saturating_mul(size_of::<Position>());
+        if positions >= BUDGET {
+            return fallback(ids);
+        }
+        let limit = (BUDGET - positions).min(ids.len() * 64);
+        let mut keys = Vec::with_capacity(limit);
+        let mut rows = Vec::with_capacity(ids.len());
+        for &i in ids.iter() {
+            let title = self.text.name(i);
+            // Worst case: one marker, a four-byte length and one digit.
+            if title.len().saturating_mul(6) > limit - keys.len() {
+                return fallback(ids);
+            }
+            let start = keys.len();
+            natural_key(title, &mut keys);
+            rows.push((i, start..keys.len()));
+        }
+        rows.sort_unstable_by(|(a, x), (b, y)| {
+            order(*a, *b, keys[x.clone()].cmp(&keys[y.clone()]))
+        });
+        for (dst, (i, _)) in ids.iter_mut().zip(rows) {
+            *dst = i;
+        }
+    }
+
+    pub fn query(&self, q: &Query) -> Vec<usize> {
+        let since = now().saturating_sub(7 * DAY);
+        let current = Test::new(q, &self.folders, None, since);
+        let smart = if q.smart.is_empty() {
+            None
+        } else {
+            let Some(folder) = self.smart.iter().find(|f| f.id == q.smart) else {
+                return vec![];
+            };
+            let Ok(filters) = Filters::deserialize(&folder.filters) else {
+                return vec![];
+            };
+            Some((filters.as_query(), filters))
+        };
+        let extra = smart
+            .as_ref()
+            .map(|(q, f)| Test::new(q, &self.folders, Some(f), since));
+        let trash = q.trash || extra.as_ref().is_some_and(|test| test.q.trash);
+        let mut ids: Vec<_> = self
+            .assets
+            .iter()
+            .enumerate()
+            .filter_map(|(i, a)| {
+                ((a.removed != 0) == trash
+                    && current.matches(a, &self.text, i)
+                    && extra.as_ref().is_none_or(|f| f.matches(a, &self.text, i)))
+                .then_some(i)
+            })
+            .collect();
+        let similar = if !q.similar.is_empty() {
+            q.similar.as_str()
+        } else {
+            extra.as_ref().map_or("", |test| test.q.similar.as_str())
+        };
+        if q.sort == Sort::Name {
+            self.sort_names(&mut ids, q.descending);
+        } else {
+            let key = |a: &Asset| match q.sort {
+                Sort::Created if trash => a.removed,
+                Sort::Created => a.created,
+                Sort::Modified => a.modified,
+                Sort::Size => a.size,
+                Sort::Rating => u64::from(a.rating),
+                Sort::Area => u64::from(a.entry.width) * u64::from(a.entry.height),
+                Sort::Name => unreachable!(),
+            };
+            ids.sort_by_key(|&i| {
+                let a = &self.assets[i];
+                let v = key(a);
+                (if q.descending { !v } else { v }, !a.created)
+            });
+        }
+        // Equal similarity scores keep the active sort order, as in the web app.
+        if !similar.is_empty()
+            && let Some(seed) = self.assets.iter().find(|a| a.id == similar)
+        {
+            let hash = |a: &Asset| u64::from_str_radix(&a.fingerprint, 16).unwrap_or(0);
+            let color = |a: &Asset| a.colors.first().and_then(|v| rgb(v));
+            let (seed_hash, seed_color) = (hash(seed), color(seed));
+            ids.retain(|&i| self.assets[i].id != similar);
+            ids.sort_by_cached_key(|&i| {
+                let a = &self.assets[i];
+                let d = seed_color
+                    .zip(color(a))
+                    .map_or(20.0, |(a, b)| distance(a, b).sqrt());
+                (((seed_hash ^ hash(a)).count_ones() as f32) + d * 0.4).to_bits()
+            });
+            ids.truncate(100);
+        }
+        ids
+    }
+}
+
+// Encode each number once, with the significant digit count in front.
+// Lexicographic comparisons then sort arbitrary length numbers naturally.
+fn natural_key(input: &str, output: &mut Vec<u8>) {
+    let mut bytes = input.as_bytes();
+    while let Some(&first) = bytes.first() {
+        if first.is_ascii_digit() {
+            let len = bytes.iter().take_while(|v| v.is_ascii_digit()).count();
+            let (digits, tail) = bytes.split_at(len);
+            let zeros = digits.iter().take_while(|&&v| v == b'0').count();
+            let digits = &digits[zeros..];
+            output.push(b'0');
+            output.extend_from_slice(&(digits.len() as u32).to_be_bytes());
+            output.extend_from_slice(digits);
+            bytes = tail;
+        } else {
+            output.push(first);
+            bytes = &bytes[1..];
+        }
+    }
+}
+
+fn compare_names(left: &str, right: &str) -> std::cmp::Ordering {
+    fn numeric(bytes: &[u8]) -> (&[u8], &[u8]) {
+        let n = bytes.iter().take_while(|c| c.is_ascii_digit()).count();
+        let (digits, tail) = bytes.split_at(n);
+        let leading = digits.iter().take_while(|&&c| c == b'0').count();
+        (&digits[leading..], tail)
+    }
+    let (mut a, mut b) = (left.as_bytes(), right.as_bytes());
+    while !a.is_empty() && !b.is_empty() {
+        if a[0].is_ascii_digit() && b[0].is_ascii_digit() {
+            let (x, tail_a) = numeric(a);
+            let (y, tail_b) = numeric(b);
+            let order = x.len().cmp(&y.len()).then_with(|| x.cmp(y));
+            if !order.is_eq() {
+                return order;
+            }
+            a = tail_a;
+            b = tail_b;
+        } else {
+            if a[0] != b[0] {
+                return a[0].cmp(&b[0]);
+            }
+            a = &a[1..];
+            b = &b[1..];
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+type RuleTest<'a> = Box<dyn Fn(&Asset) -> bool + 'a>;
+impl Rule {
+    fn valid(&self) -> bool {
+        let field = self.field.as_str();
+        let op = self.op.as_str();
+        let text = self.value.trim();
+        if self.value.encode_utf16().take(1025).count() > 1024
+            || (text.is_empty() && !matches!(op, "present" | "empty"))
+        {
+            return false;
+        }
+        let number = || {
+            text.parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite() && *n >= 0.0)
+        };
+        match field {
+            "created" | "modified" => match op {
+                "within" => text.parse::<u32>().is_ok_and(|n| (1..=36500).contains(&n)),
+                "on" | "before" | "after" => {
+                    text.len() == 10 && text.parse::<jiff::civil::Date>().is_ok()
+                }
+                _ => false,
+            },
+            "size" | "duration" | "rating" | "width" | "height" => {
+                matches!(op, "min" | "max" | "exact")
+                    && number().is_some_and(|n| field != "rating" || (n <= 5.0 && n.fract() == 0.0))
+            }
+            "tags" | "marks" => {
+                matches!(op, "includes" | "excludes" | "exact" | "present" | "empty")
+            }
+            "name" | "note" | "source" | "ext" => matches!(
+                op,
+                "includes" | "excludes" | "exact" | "present" | "empty" | "begins" | "ends"
+            ),
+            _ => false,
+        }
+    }
+    // Resolve dates and units once per query. A live smart folder can
+    // contain twenty conditions over a six-figure catalog.
+    fn compile(&self, now: u64) -> RuleTest<'_> {
+        let op = self.op.as_str();
+        let field = self.field.as_str();
+        let value = self.value.trim();
+        if matches!(field, "created" | "modified") {
+            let interval = if op == "within" {
+                let days = value.parse::<u64>().unwrap_or(0);
+                now.saturating_sub(days.saturating_mul(DAY))..now.saturating_add(1)
+            } else {
+                let Ok(day) = value.parse::<jiff::civil::Date>() else {
+                    return Box::new(|_| false);
+                };
+                let zone = jiff::tz::TimeZone::system();
+                let midnight = |d: jiff::civil::Date| {
+                    d.at(0, 0, 0, 0)
+                        .to_zoned(zone.clone())
+                        .ok()
+                        .map(|v| v.timestamp().as_millisecond().max(0) as u64)
+                };
+                let Some(start) = midnight(day) else {
+                    return Box::new(|_| false);
+                };
+                match op {
+                    "before" => 0..start,
+                    "after" => start..u64::MAX,
+                    _ => start..day.tomorrow().ok().and_then(midnight).unwrap_or(u64::MAX),
+                }
+            };
+            return Box::new(move |a| {
+                interval.contains(if field == "created" {
+                    &a.created
+                } else {
+                    &a.modified
+                })
+            });
+        }
+        if matches!(field, "size" | "width" | "height" | "rating" | "duration") {
+            let target = value.parse::<f64>().unwrap_or(f64::NAN)
+                * if field == "size" { 1_048_576.0 } else { 1.0 };
+            return Box::new(move |a| {
+                let n = match field {
+                    "size" => a.size as f64,
+                    "width" => a.entry.width as f64,
+                    "height" => a.entry.height as f64,
+                    "rating" => a.rating as f64,
+                    _ if a.duration == 0.0 => return false,
+                    _ => a.duration,
+                };
+                match op {
+                    "min" => n >= target,
+                    "max" => n <= target,
+                    _ => n == target,
+                }
+            });
+        }
+        let want = normalize(value);
+        let matches = move |input: &str| {
+            if matches!(op, "present" | "empty") {
+                return !input.is_empty();
+            }
+            let text = ComposingNormalizer::new_nfkc()
+                .normalize(input)
+                .to_lowercase();
+            match op {
+                "begins" => text.starts_with(&want),
+                "ends" => text.ends_with(&want),
+                "exact" => text == want,
+                _ => text.contains(&want),
+            }
+        };
+        Box::new(move |a| {
+            let found = match field {
+                "name" => matches(&a.entry.title),
+                "source" => matches(&a.source),
+                "ext" => matches(&a.ext),
+                "note" => matches(&a.note),
+                "tags" if matches!(op, "present" | "empty") => !a.tags.is_empty(),
+                "tags" => a.tags.iter().any(|t| matches(t)),
+                "marks" => a
+                    .marks
+                    .iter()
+                    .any(|m| m["text"].as_str().is_some_and(&matches)),
+                _ => false,
+            };
+            found != matches!(op, "empty" | "excludes")
+        })
+    }
+}

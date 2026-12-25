@@ -72,7 +72,6 @@ for (const path of [
   'LICENSE',
   'README.md',
   'AGENTS.md',
-  'Qitu.cmd',
   'scripts/build.mjs',
   'scripts/sources.mjs',
   'scripts/verify-all.mjs',
@@ -108,8 +107,12 @@ assert.equal(
   Buffer.from(encodedLicense, 'base64').toString(),
   license + '\n\n' + (await readFile('dist/THIRD-PARTY.txt', 'utf8')),
 );
-const portable = readArchive(await readFile('dist/Qitu-portable.zip'));
-assert.equal(portable.length, 5);
+await assert.rejects(readFile('dist/Qitu.cmd'), { code: 'ENOENT' });
+const portable = readArchive(await readFile('dist/Qitu-web.zip'));
+assert.deepEqual(
+  portable.map((file) => file.name),
+  ['Qitu/Qitu.html', 'Qitu/LICENSE', 'Qitu/THIRD-PARTY.txt', 'Qitu/Qitu-source.zip'],
+);
 for (const { name, contents } of portable)
   assert.deepEqual(contents, await readFile('dist/' + name.slice(5)));
 console.log('离线包校验通过 · ' + files.length + ' 个源码文件 · 脚本、许可证、源码及便携包一致');

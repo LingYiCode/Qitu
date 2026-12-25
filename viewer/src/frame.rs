@@ -4,15 +4,10 @@ use gpui::{
     App, Bounds, ContentMask, Div, Pixels, RenderImage, Window, canvas, div, point, prelude::*, px,
 };
 use image::RgbaImage;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
-
-// GPUI's D3D atlas packs textures up to 512². The gutter keeps bilinear samples
-// inside the source frame at shared edges when the zoom is fractional.
-const BORDER: u32 = 4;
-const TILE: u32 = 512 - BORDER * 2;
+use std::sync::{Arc, atomic::AtomicBool};
+#[path = "tiles.rs"]
+mod tiles;
+use tiles::{BORDER, TILE};
 
 struct Piece {
     x: u32,
@@ -28,43 +23,11 @@ pub struct Frame {
 impl Frame {
     pub fn new(raw: RgbaImage, full: bool, cancel: &AtomicBool) -> Option<Arc<Self>> {
         let (width, height) = raw.dimensions();
-        let mut parts = Vec::new();
-        let mut push = |x, y, buffer| {
-            parts.push(Piece {
-                x,
-                y,
-                image: Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])),
-            })
-        };
-        if !full || width * height <= 2_560_000 {
-            push(0, 0, raw);
-        } else {
-            for y in (0..height).step_by(TILE as usize) {
-                if cancel.load(Ordering::Relaxed) {
-                    return None;
-                }
-                for x in (0..width).step_by(TILE as usize) {
-                    let (left, top) = (x.saturating_sub(BORDER), y.saturating_sub(BORDER));
-                    let (right, bottom) = (
-                        (x + TILE + BORDER).min(width),
-                        (y + TILE + BORDER).min(height),
-                    );
-                    let mut bytes =
-                        Vec::with_capacity(((right - left) * (bottom - top) * 4) as usize);
-                    for row in top..bottom {
-                        let from = ((row * width + left) * 4) as usize;
-                        bytes.extend_from_slice(
-                            &raw.as_raw()[from..from + ((right - left) * 4) as usize],
-                        );
-                    }
-                    push(
-                        x,
-                        y,
-                        RgbaImage::from_raw(right - left, bottom - top, bytes)?,
-                    );
-                }
-            }
-        }
+        let parts = tiles::split(raw, full, cancel, |x, y, buffer| Piece {
+            x,
+            y,
+            image: Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])),
+        })?;
         Some(Arc::new(Self {
             width,
             height,

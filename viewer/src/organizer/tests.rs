@@ -1,0 +1,825 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use super::*;
+use image::{Rgba, RgbaImage};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    sync::atomic::{AtomicBool, Ordering},
+};
+use uuid::Uuid;
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("栖图 # 数据测试 {}", Uuid::new_v4()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+    fn image(&self, path: &str, rgb: [u8; 3]) -> PathBuf {
+        let path = self.0.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let [r, g, b] = rgb;
+        RgbaImage::from_pixel(12, 7, Rgba([r, g, b, 255]))
+            .save(&path)
+            .unwrap();
+        path
+    }
+    fn library(&self) -> Library {
+        Library::open_or_create(&self.0).unwrap()
+    }
+    fn one(&self) -> Library {
+        let mut lib = self.library();
+        let path = self.image("山谷.png", [230, 15, 23]);
+        assert_eq!(
+            lib.import(&[path], &AtomicBool::new(false), |_, _| {})
+                .unwrap()
+                .added,
+            1
+        );
+        lib
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn import_keeps_all_folder_memberships_and_restores_duplicates() {
+    let temp = Temp::new();
+    let path = temp.image("合集/第一组/山谷.png", [1, 2, 3]);
+    temp.image("合集/第二组/森林.png", [1, 2, 3]);
+    temp.image("合集/第二组/城市.png", [5, 6, 7]);
+    fs::write(temp.0.join("合集/损坏.png"), b"bad").unwrap();
+    let mut lib = temp.library();
+    let cancel = AtomicBool::new(false);
+    let report = lib
+        .import(&[temp.0.join("合集")], &cancel, |_, _| {})
+        .unwrap();
+    assert_eq!(
+        (
+            report.added,
+            report.duplicates,
+            report.skipped,
+            report.first
+        ),
+        (2, 1, 1, Some(0))
+    );
+    let id = format!("{:x}", Sha256::digest(fs::read(&path).unwrap()));
+    let row = &lib.assets[0];
+    assert_eq!(row.id, id);
+    assert_eq!(row.folders.len(), 2);
+    assert_eq!(row.colors, ["#010203"]);
+    assert_eq!(row.fingerprint, "0000000000000000");
+    assert_eq!(
+        fs::read(lib.entry(0).paths().0).unwrap(),
+        fs::read(&path).unwrap()
+    );
+    assert_eq!(
+        image::open(lib.entry(0).paths().1.unwrap())
+            .unwrap()
+            .to_rgba8()[(0, 0)],
+        Rgba([1, 2, 3, 255])
+    );
+    let parent = lib
+        .folders
+        .iter()
+        .find(|f| f.name == "合集")
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(lib.counts().folders[&parent], 2);
+    lib.apply(&[0, 0], Edit::Trash(true)).unwrap();
+    assert_eq!(lib.counts().trash, 1);
+    let report = lib.import(&[path], &cancel, |_, _| {}).unwrap();
+    assert_eq!((report.restored, report.added), (1, 0));
+    let mut lib = Library::reopen(&lib.root).unwrap();
+    assert_eq!(lib.counts().all, 2);
+    lib.remove_folder(&parent).unwrap();
+    assert_eq!(lib.counts().unfiled, 2);
+    lib.undo().unwrap();
+    let counts = temp.library().counts();
+    assert_eq!(counts.folders[&parent], 2);
+    assert_eq!(counts.unfiled, 0);
+}
+
+#[test]
+fn edits_and_smart_filters_round_trip_through_a_full_snapshot() {
+    let temp = Temp::new();
+    let mut lib = temp.one();
+    let folder = lib.create_folder("画册", "").unwrap();
+    let child = lib.create_folder("海报", &folder).unwrap();
+    assert!(lib.create_folder(" 海报 ", &folder).is_err());
+    assert!(lib.apply(&[0], Edit::Rating(6)).is_err());
+    assert!(lib.apply(&[0, 42], Edit::Favorite(true)).is_err());
+    assert!(!lib.assets[0].entry.favorite);
+    for edit in [
+        Edit::AddFolder(child.clone()),
+        Edit::Favorite(true),
+        Edit::Rating(5),
+        Edit::Note("第一行\n第二行".into()),
+        Edit::Source("本地来源".into()),
+        Edit::Tags(vec!["Ａ".into(), "a".into(), "海报".into()]),
+    ] {
+        assert_eq!(lib.apply(&[0, 0], edit).unwrap(), 1);
+    }
+    assert_eq!(lib.assets[0].tags, ["Ａ", "海报"]);
+    let q = Query {
+        folder: folder.clone(),
+        favorite: true,
+        rating: 4,
+        untagged: false,
+        recent: true,
+        text: "(森林 OR 山谷) 第二行 -秋天".into(),
+        color: "#e60f17".into(),
+        tolerance: 0.01,
+        ..Default::default()
+    };
+    assert_eq!(lib.query(&q), [0]);
+    let mut filters = Query {
+        folder: folder.clone(),
+        rating: 4,
+        ..Default::default()
+    }
+    .filters();
+    filters["rules"] = json!([{"field":"rating","op":"min","value":"4"},{"field":"note","op":"includes","value":"第二行"}]);
+    let smart = lib.save_smart("高分", filters).unwrap();
+    let smart_query = Query {
+        smart,
+        ..Default::default()
+    };
+    assert_eq!(lib.query(&smart_query), [0]);
+    assert!(
+        lib.query(&Query {
+            text: "无匹配".into(),
+            ..smart_query.clone()
+        })
+        .is_empty()
+    );
+    lib.apply(&[0], Edit::Trash(true)).unwrap();
+    assert!(lib.query(&q).is_empty());
+    assert_eq!(
+        lib.query(&Query {
+            trash: true,
+            ..Default::default()
+        }),
+        [0]
+    );
+    lib.undo().unwrap();
+    while lib.revision < 65 {
+        lib.apply(&[0], Edit::Rename(format!("山谷 {}", lib.revision)))
+            .unwrap();
+    }
+    assert_eq!(lib.undo.len(), 30);
+    assert!(lib.root.join("index/full-0000000064.json").is_file());
+    assert!(lib.root.join("index/delta-0000000065.json").is_file());
+    let mut reopened = Library::reopen(&lib.root).unwrap();
+    assert_eq!(reopened.query(&q), [0]);
+    assert_eq!(reopened.query(&smart_query), [0]);
+    assert_eq!(reopened.assets[0].source, "本地来源");
+    assert!(!reopened.can_undo());
+    reopened.remove_smart(&smart_query.smart).unwrap();
+    assert!(reopened.query(&smart_query).is_empty());
+    reopened.undo().unwrap();
+    assert_eq!(reopened.query(&smart_query), [0]);
+}
+
+#[test]
+fn concurrent_writers_and_failed_undo_leave_the_live_state_unchanged() {
+    let temp = Temp::new();
+    let mut first = temp.one();
+    let mut second = temp.library();
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .open(first.root.join(".qitu-write.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    assert!(first.apply(&[0], Edit::Favorite(true)).is_err());
+    assert!(!first.can_undo());
+    drop(lock);
+    first.apply(&[0], Edit::Favorite(true)).unwrap();
+    assert!(second.apply(&[0], Edit::Note("过时".into())).is_err());
+    assert!(!second.can_undo());
+    let mut newer = temp.library();
+    newer.apply(&[0], Edit::Rating(4)).unwrap();
+    assert!(first.undo().is_err());
+    assert!(first.can_undo());
+    assert!(first.assets[0].entry.favorite);
+    let latest = temp.library();
+    assert_eq!(latest.assets[0].rating, 4);
+    assert_eq!(latest.assets[0].note, "");
+}
+
+#[test]
+fn cancellation_is_resumable_and_export_never_overwrites_files() {
+    let temp = Temp::new();
+    let paths = vec![
+        temp.image("1.png", [11, 0, 0]),
+        temp.image("2.png", [12, 0, 0]),
+    ];
+    let cancel = AtomicBool::new(false);
+    let mut lib = temp.library();
+    let report = lib
+        .import(&paths, &cancel, |n, _| {
+            if n == 1 {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        })
+        .unwrap();
+    assert!(report.cancelled);
+    assert_eq!(report.added, 1);
+    let mut lib = Library::reopen(&lib.root).unwrap();
+    cancel.store(false, Ordering::Relaxed);
+    let report = lib.import(&paths, &cancel, |_, _| {}).unwrap();
+    assert_eq!((report.duplicates, report.added), (1, 1));
+    assert_eq!(
+        lib.query(&Query {
+            similar: lib.assets[0].id.clone(),
+            ..Default::default()
+        }),
+        [1]
+    );
+    let dir = temp.0.join("导出");
+    fs::create_dir(&dir).unwrap();
+    let keep = dir.join("1.png");
+    fs::write(&keep, b"old").unwrap();
+    assert_eq!(lib.export(&[0, 1], &dir, &cancel, |_, _| {}).unwrap(), 2);
+    assert_eq!(fs::read(&keep).unwrap(), b"old");
+    assert_eq!(
+        fs::read(dir.join("1 (2).png")).unwrap(),
+        fs::read(&paths[0]).unwrap()
+    );
+    let path = &lib.entry(1).paths().0;
+    let mut modified = fs::read(path).unwrap();
+    modified[5] ^= 1;
+    fs::write(path, modified).unwrap();
+    assert!(lib.export(&[1], &dir, &cancel, |_, _| {}).is_err());
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
+}
+
+#[test]
+fn orphaned_media_and_foreign_roots_are_not_treated_as_empty() {
+    let temp = Temp::new();
+    let root = temp.one().root;
+    let index = root.join("index");
+    fs::remove_dir_all(&index).unwrap();
+    fs::create_dir(&index).unwrap();
+    assert!(Library::open_or_create(&root).is_err());
+    fs::remove_file(root.join("qitu.json")).unwrap();
+    assert!(Library::open_or_create(&root).is_err());
+    assert!(!root.join("Qitu.library").exists());
+    let other = temp.0.join("Eagle 库");
+    fs::create_dir_all(other.join("images/test.info")).unwrap();
+    fs::write(other.join("metadata.json"), b"{}").unwrap();
+    assert!(Library::open_or_create(&other).is_err());
+    assert!(!other.join("Qitu.library").exists());
+    let missing = temp.0.join("lost");
+    assert!(Library::reopen(&missing).is_err());
+    assert!(!missing.exists());
+}
+
+#[test]
+fn staged_media_can_be_reimported_without_replacing_originals() {
+    let temp = Temp::new();
+    let root = temp.one().root;
+    // Simulate a crash after publishing both blobs but before the delta.
+    fs::remove_file(root.join("index/delta-0000000001.json")).unwrap();
+    let mut lib = Library::reopen(&root).unwrap();
+    assert!(lib.assets.is_empty());
+    let path = temp.0.join("山谷.png");
+    let report = lib
+        .import(&[path], &AtomicBool::new(false), |_, _| {})
+        .unwrap();
+    assert_eq!((report.added, report.duplicates), (1, 0));
+    assert_eq!(temp.library().counts().all, 1);
+}
+
+#[test]
+fn malformed_snapshots_invalid_ids_and_missing_deltas_fail_closed() {
+    let temp = Temp::new();
+    let root = temp.one().root;
+    let file = root.join("index/delta-0000000001.json");
+    let mut record: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let write = |path: &Path, v: &Value| fs::write(path, serde_json::to_vec(v).unwrap()).unwrap();
+    let third = root.join("index/delta-0000000003.json");
+    write(&third, &json!({"rev":3,"change":{}}));
+    assert!(Library::reopen(&root).is_err());
+    fs::remove_file(third).unwrap();
+    let second = root.join("index/full-0000000002.json");
+    write(&second, &json!({"rev":2,"change":{"put":[]}}));
+    assert!(Library::reopen(&root).is_err());
+    fs::remove_file(second).unwrap();
+    let old = record["change"]["put"][0]["id"].clone();
+    for (field, bad) in [
+        ("id", json!("../../escape")),
+        ("ext", json!("../x")),
+        ("marks", json!([{}])),
+        ("rating", json!(6)),
+    ] {
+        let mut bad_row = record.clone();
+        bad_row["change"]["put"][0][field] = bad;
+        write(&file, &bad_row);
+        assert!(Library::reopen(&root).is_err());
+    }
+    let extra = json!({"key":"新字段","值":[1,2,3]});
+    record["change"]["put"][0]["custom"] = extra.clone();
+    let marks = json!([{"kind":"area","id":"mark","text":"测试标注","region":{"x":0.0,"y":0.1,"width":0.2,"height":0.5}}]);
+    record["change"]["put"][0]["marks"] = marks.clone();
+    write(&file, &record);
+    let mut lib = Library::reopen(&root).unwrap();
+    assert_eq!(
+        lib.query(&Query {
+            text: "标注".into(),
+            ..Default::default()
+        }),
+        [0]
+    );
+    fs::write(root.join("index/delta-0000000002.json"), []).unwrap();
+    lib.apply(&[0], Edit::Note("第一行\n新行".into())).unwrap();
+    let saved: Value =
+        serde_json::from_slice(&fs::read(root.join("index/full-0000000002.json")).unwrap())
+            .unwrap();
+    let row = &saved["change"]["put"][0];
+    assert_eq!(row["custom"], extra);
+    assert_eq!(row["marks"], marks);
+    assert_eq!(row["id"], old);
+    let alias = temp.0.join("素材资料");
+    fs::rename(&root, &alias).unwrap();
+    assert_eq!(
+        Library::open_or_create(&alias).unwrap().assets[0].note,
+        "第一行\n新行"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symbolic_links_never_redirect_an_import_or_export() {
+    use std::os::unix::fs::symlink;
+    let temp = Temp::new();
+    let mut lib = temp.one();
+    let original = lib.entry(0).paths().0;
+    let shard = original.parent().unwrap();
+    let outside = temp.0.join("outside");
+    fs::rename(shard, &outside).unwrap();
+    symlink(&outside, shard).unwrap();
+    assert!(Library::reopen(&lib.root).is_err());
+    let cancel = AtomicBool::new(false);
+    assert!(lib.export(&[0], &temp.0, &cancel, |_, _| {}).is_err());
+    let link = temp.0.join("shortcut.png");
+    symlink(outside.join(original.file_name().unwrap()), &link).unwrap();
+    assert_eq!(lib.import(&[link], &cancel, |_, _| {}).unwrap().skipped, 1);
+    assert_eq!(fs::read_dir(outside).unwrap().count(), 1);
+}
+
+#[test]
+fn settings_round_trip_without_overwriting_corrupt_files() {
+    let temp = Temp::new();
+    let mut prefs = Preferences::read(&temp.0).unwrap();
+    assert!(prefs.dark && prefs.root.is_none());
+    prefs.root = Some(temp.library().root);
+    prefs.zoom = 230;
+    prefs.layout = "grid".into();
+    prefs.write(&temp.0).unwrap();
+    assert_eq!(Preferences::read(&temp.0).unwrap(), prefs);
+    let path = temp.0.join("settings.json");
+    fs::write(&path, b"broken").unwrap();
+    assert!(prefs.write(&temp.0).is_err());
+    assert_eq!(fs::read(path).unwrap(), b"broken");
+}
+
+#[test]
+fn eagle_migration_only_reads_selected_roots_and_merges_duplicates() {
+    let temp = Temp::new();
+    let mut lib = temp.library();
+    let root = temp.0.join("迁入 演示.library");
+    let info = |id: &str| root.join(format!("images/{id}.info"));
+    let write = |id: &str, meta: Value| {
+        fs::create_dir_all(info(id)).unwrap();
+        fs::write(info(id).join("metadata.json"), meta.to_string()).unwrap();
+    };
+    write(
+        "a",
+        json!({"name":"月色","tags":["配色","海边"],"folders":["poster","art"],"star":4,"annotation":"月光","url":"本地来源","ext":"png"}),
+    );
+    write(
+        "b",
+        json!({"name":"月色 2","tags":["海边","海报"],"folders":["art"],"star":1,"ext":"png"}),
+    );
+    write("c", json!({"name":"不应迁入","isDeleted":true,"ext":"png"}));
+    write("d", json!({"name":"仅缩略图","ext":"png"}));
+    write("e", json!({"name":"书签","ext":"url"}));
+    let marker = json!({"folders":[{"id":"design","name":"设计","children":[{"id":"poster","name":"海报"}]},{"id":"art","name":"插画"}]});
+    let marker = format!("\u{feff}{marker}");
+    fs::write(root.join("metadata.json"), &marker).unwrap();
+    let png = |id: &str, name: &str, color: u8| {
+        let path = info(id).join(name);
+        RgbaImage::from_pixel(12, 8, Rgba([color, 5, 6, 255]))
+            .save(path)
+            .unwrap();
+    };
+    png("a", "月亮.png", 5);
+    png("b", "另一份.png", 5);
+    png("c", "已删除.png", 6);
+    png("d", "thumbnail_02.png", 7);
+    png("e", "书签_thumbnail.png", 8);
+    png("a", "月色_thumbnail.png", 9);
+    let cancel = AtomicBool::new(false);
+    let report = lib
+        .import(std::slice::from_ref(&temp.0), &cancel, |_, _| {})
+        .unwrap();
+    assert_eq!(report.added, 0);
+    let report = lib
+        .import(std::slice::from_ref(&root), &cancel, |_, _| {})
+        .unwrap();
+    assert_eq!((report.added, report.duplicates, report.skipped), (1, 1, 3));
+    assert_eq!(lib.folders.len(), 4);
+    let a = &lib.assets[0];
+    assert_eq!(a.entry.title, "月色");
+    assert_eq!(a.colors, ["#050506"]);
+    assert_eq!(a.folders.len(), 2);
+    assert_eq!(a.tags, ["配色", "海边", "海报"]);
+    assert_eq!(a.rating, 4);
+    assert_eq!(a.note, "月光");
+    assert_eq!(a.source, "本地来源");
+    lib.apply(&[0], Edit::Note("新备注".into())).unwrap();
+    assert_eq!(
+        lib.import(std::slice::from_ref(&root), &cancel, |_, _| {})
+            .unwrap()
+            .added,
+        0
+    );
+    assert_eq!(temp.library().assets[0].note, "新备注");
+    assert_eq!(
+        fs::read_to_string(root.join("metadata.json")).unwrap(),
+        marker
+    );
+    assert_eq!(fs::read_dir(info("a")).unwrap().count(), 3);
+}
+
+#[test]
+fn selected_folder_creation_is_one_undo_and_the_index_tracks_all_edits() {
+    let temp = Temp::new();
+    let mut lib = temp.one();
+    let first = lib.revision;
+    assert!(lib.create_folder_with_assets("无效", "", &[0, 4]).is_err());
+    assert_eq!(lib.revision, first);
+    let id = lib.create_folder_with_assets("精选", "", &[0, 0]).unwrap();
+    assert_eq!(lib.revision, first + 1);
+    assert_eq!(lib.undo_len(), 1);
+    assert_eq!(lib.assets[0].folders, [id]);
+    lib.undo().unwrap();
+    assert!(lib.folders.is_empty() && lib.assets[0].folders.is_empty());
+    let query = |s: &str| Query {
+        text: s.into(),
+        ..Default::default()
+    };
+    lib.apply(&[0], Edit::Rename("森林".into())).unwrap();
+    assert_eq!(lib.query(&query("森林")), [0]);
+    assert!(lib.query(&query("山谷")).is_empty());
+    lib.undo().unwrap();
+    assert_eq!(lib.query(&query("山谷")), [0]);
+    assert!(lib.query(&query("森林")).is_empty());
+    lib.apply(&[0], Edit::AddTags(vec!["新标签".into()]))
+        .unwrap();
+    assert_eq!(lib.query(&query("新标签")), [0]);
+    lib.undo().unwrap();
+    assert!(lib.query(&query("新标签")).is_empty());
+    lib.revision = 63;
+    assert!(lib.needs_snapshot());
+}
+
+// A synthetic metadata benchmark. It never opens a personal library or launches
+// the UI. Run the release test alone for useful process-memory measurements.
+#[test]
+#[ignore = "cargo test --release --locked --lib benchmark_catalog -- --ignored --nocapture"]
+fn benchmark_catalog() {
+    use std::{
+        hint::black_box,
+        io::{BufWriter, Write},
+        time::Instant,
+    };
+    const N: usize = 100_000;
+    let temp = Temp::new();
+    let root = {
+        let mut lib = temp.one();
+        let mut asset = lib.assets.pop().unwrap();
+        asset.colors = vec!["#222222".into(), "#ffffff".into(), "#41ba6c".into()];
+        asset.tags = vec!["素材".into(), "旅行".into()];
+        asset.folders = vec!["nature".into()];
+        let mut file =
+            BufWriter::new(File::create(lib.root.join("index/full-0000000032.json")).unwrap());
+        file.write_all(br#"{"rev":32,"change":{"smart":[],"folders":[{"id":"nature","parent":"","name":"Nature"}],"put":["#).unwrap();
+        for i in 0..N {
+            if i > 0 {
+                file.write_all(b",").unwrap();
+            }
+            asset.id = format!("{i:064x}");
+            asset.entry.title = format!("{} {i}", ["山谷", "森林", "城市", "建筑"][i % 4]);
+            asset.created -= 1;
+            asset.entry.favorite = i % 20 == 0;
+            asset.rating = (i % 6) as u8;
+            asset.note = if i % 5 == 0 { "海报设计" } else { "" }.into();
+            serde_json::to_writer(&mut file, &asset).unwrap();
+        }
+        file.write_all(b"]}}").unwrap();
+        file.flush().unwrap();
+        lib.root
+    };
+    let start = Instant::now();
+    let lib = Library::reopen(&root).unwrap();
+    let elapsed = start.elapsed();
+    assert_eq!(lib.assets.len(), N);
+    println!("{N} 条合成元数据，重开 {elapsed:.2?}");
+    #[cfg(target_os = "linux")]
+    for line in fs::read_to_string("/proc/self/status")
+        .unwrap_or_default()
+        .lines()
+        .filter(|s| s.starts_with("VmRSS") || s.starts_with("VmHWM"))
+    {
+        println!("{line}");
+    }
+    for (label, q, expected) in [
+        (
+            "关键词",
+            Query {
+                text: "山谷".into(),
+                ..Default::default()
+            },
+            25_000,
+        ),
+        (
+            "组合搜索",
+            Query {
+                text: "(山谷 OR 森林) -海报".into(),
+                ..Default::default()
+            },
+            40_000,
+        ),
+        (
+            "收藏",
+            Query {
+                favorite: true,
+                ..Default::default()
+            },
+            5_000,
+        ),
+        (
+            "按名称排序",
+            Query {
+                sort: Sort::Name,
+                ..Default::default()
+            },
+            N,
+        ),
+    ] {
+        let mut samples = [std::time::Duration::ZERO; 7];
+        for duration in &mut samples {
+            let start = Instant::now();
+            let result = black_box(lib.query(&q));
+            *duration = start.elapsed();
+            assert_eq!(result.len(), expected);
+        }
+        samples.sort_unstable();
+        println!("{label}中位耗时 {:.2?}", samples[3]);
+    }
+}
+
+#[test]
+fn web_smart_folder_dates_sorting_and_undo_preserve_the_original_selection() {
+    let temp = Temp::new();
+    let mut lib = temp.library();
+    let paths = [
+        temp.image("海报 11.png", [1, 2, 3]),
+        temp.image("海报 2.png", [1, 2, 4]),
+        temp.image("海报 8.png", [1, 2, 5]),
+    ];
+    lib.import(&paths, &AtomicBool::new(false), |_, _| {})
+        .unwrap();
+    let start = jiff::civil::date(2026, 9, 7)
+        .at(0, 0, 0, 0)
+        .to_zoned(jiff::tz::TimeZone::system())
+        .unwrap()
+        .timestamp()
+        .as_millisecond() as u64;
+    // Distinct timestamps and equal similarity scores reproduce a web snapshot.
+    for (i, a) in lib.assets.iter_mut().enumerate() {
+        a.created = start - 1 + i as u64;
+        a.modified = start - 1;
+        a.colors = vec!["#123456".into()];
+    }
+    let name = Query {
+        sort: Sort::Name,
+        descending: false,
+        ..Default::default()
+    };
+    assert_eq!(lib.query(&name), [1, 2, 0]);
+    assert_eq!(
+        lib.query(&Query {
+            similar: lib.assets[0].id.clone(),
+            ..Default::default()
+        }),
+        [2, 1]
+    );
+    let folder = lib
+        .create_folder_with_assets("父文件夹", "", &[0, 1, 2])
+        .unwrap();
+    let mut filters = Query {
+        folder: folder.clone(),
+        ..Default::default()
+    }
+    .filters();
+    filters["rules"] = json!([{"field":"created","op":"on","value":"2026-09-07"},{"field":"rating","op":"exact","value":"0"}]);
+    let id = lib.save_smart("当天", filters).unwrap();
+    let q = Query {
+        smart: id,
+        ..Default::default()
+    };
+    assert_eq!(lib.query(&q), [2, 1]);
+    let before = lib.assets[1].modified;
+    lib.apply(&[1], Edit::Rating(3)).unwrap();
+    assert_eq!(lib.query(&q), [2]);
+    lib.undo().unwrap();
+    assert_eq!(lib.assets[1].modified, before);
+    lib.remove_folder(&folder).unwrap();
+    assert!(lib.smart.is_empty());
+    lib.undo().unwrap();
+    assert_eq!(temp.library().query(&q), [2, 1]);
+}
+
+#[test]
+fn annotations_are_independent_searchable_and_preserved_across_reopen_and_undo() {
+    let temp = Temp::new();
+    let mut lib = temp.one();
+    let area = |id: &str, text: &str| json!({"id":id,"kind":"area","region":{"x":0.1,"y":0.4,"width":0.7,"height":0.5},"text":text});
+    let first = area("a", "构图");
+    let second = area("b", "强调色");
+    lib.apply(&[0], Edit::AddMark(first.clone())).unwrap();
+    let revision = lib.revision;
+    let mut invalid = second.clone();
+    invalid["region"]["width"] = json!(3.0);
+    for bad in [
+        invalid,
+        area("a", "覆盖"),
+        area("c", " "),
+        json!({"kind":"time","id":"d","time":1,"text":"视频"}),
+    ] {
+        assert!(lib.apply(&[0], Edit::AddMark(bad)).is_err());
+    }
+    assert!(lib.apply(&[0, 0], Edit::AddMark(second.clone())).is_err());
+    assert!(lib.apply(&[0], Edit::DeleteMark("missing".into())).is_err());
+    assert_eq!(lib.revision, revision);
+    assert_eq!(lib.assets[0].marks, std::slice::from_ref(&first));
+    lib.apply(&[0], Edit::AddMark(second.clone())).unwrap();
+    let query = Query {
+        text: "强调色".into(),
+        ..Default::default()
+    };
+    assert_eq!(lib.query(&query), [0]);
+    lib.undo().unwrap();
+    assert!(lib.query(&query).is_empty());
+    lib.apply(&[0], Edit::AddMark(second.clone())).unwrap();
+    let mut lib = temp.library();
+    lib.apply(&[0], Edit::DeleteMark("a".into())).unwrap();
+    assert_eq!(lib.assets[0].marks, std::slice::from_ref(&second));
+    lib.undo().unwrap();
+    assert_eq!(temp.library().assets[0].marks, [first, second]);
+    lib.apply(&[0], Edit::Trash(true)).unwrap();
+    assert!(lib.apply(&[0], Edit::DeleteMark("b".into())).is_err());
+}
+
+#[test]
+fn a_failed_thumbnail_never_publishes_an_incomplete_batch() {
+    let temp = Temp::new();
+    let mut lib = temp.one();
+    let paths = [
+        temp.image("one.png", [8, 9, 10]),
+        temp.image("two.png", [30, 40, 50]),
+    ];
+    let media = paths.each_ref().map(|path| {
+        let id = format!("{:x}", Sha256::digest(fs::read(path).unwrap()));
+        store::paths(&lib.root, &id, "png")
+    });
+    // A directory occupies the second thumbnail destination.
+    fs::create_dir_all(&media[1].1).unwrap();
+    let revision = lib.revision;
+    let cancel = AtomicBool::new(false);
+    assert!(lib.import(&paths, &cancel, |_, _| {}).is_err());
+    assert_eq!(lib.revision, revision);
+    assert_eq!(temp.library().assets.len(), 1);
+    assert!(!media[0].0.exists() && !media[0].1.exists() && !media[1].0.exists());
+    assert!(media[1].1.is_dir());
+    fs::remove_dir(&media[1].1).unwrap();
+    assert_eq!(lib.import(&paths, &cancel, |_, _| {}).unwrap().added, 2);
+}
+
+#[test]
+fn web_coordinates_duration_and_future_fields_keep_every_fraction_bit() {
+    let temp = Temp::new();
+    let root = temp.one().root;
+    let first = root.join("index/delta-0000000001.json");
+    let mut saved: Value = serde_json::from_slice(&fs::read(&first).unwrap()).unwrap();
+    let row = &mut saved["change"]["put"][0];
+    let width = 0.23391808403862846_f64;
+    let y = 0.11929824338321797_f64;
+    let mark = json!({"id":"position","kind":"area","text":"检查位置","region":{"x":0.12,"y":y,"width":width,"height":0.41}});
+    row["marks"] = json!([mark]);
+    row["duration"] = json!(y);
+    row["extraV1"] = json!({"fraction":width,"pair":[y,width]});
+    fs::write(&first, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let mut reopened = Library::reopen(&root).unwrap();
+    reopened
+        .apply(&[0], Edit::DeleteMark("position".into()))
+        .unwrap();
+    reopened.undo().unwrap();
+    let latest = Library::reopen(&root).unwrap();
+    let a = &latest.assets[0];
+    assert_eq!(a.marks, [mark]);
+    assert_eq!(
+        a.marks[0]["region"]["y"].as_f64().unwrap().to_bits(),
+        y.to_bits()
+    );
+    assert_eq!(
+        a.marks[0]["region"]["width"].as_f64().unwrap().to_bits(),
+        width.to_bits()
+    );
+    assert_eq!(a.duration.to_bits(), y.to_bits());
+    assert_eq!(
+        a.extra["extraV1"],
+        json!({"fraction":width,"pair":[y,width]})
+    );
+}
+
+#[test]
+fn only_new_validated_svg_files_render_the_original_and_legacy_svg_keeps_its_poster() {
+    let temp = Temp::new();
+    let mut lib = temp.library();
+    let path = temp.0.join("静态图形.svg");
+    let invalid = temp.0.join("含外链.svg");
+    let input = r##"<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="720" height="440" fill="#ff1100"/></svg>"##;
+    fs::write(&path, input).unwrap();
+    fs::write(
+        &invalid,
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><image href="file:///omitted.png"/></svg>"#,
+    )
+    .unwrap();
+    let token = std::sync::Arc::new(AtomicBool::new(false));
+    let report = lib.import(&[path, invalid], &token, |_, _| {}).unwrap();
+    assert_eq!((report.added, report.skipped), (1, 1));
+    let mut lib = temp.library();
+    assert!(!lib.entry(0).thumbnail_only());
+    let (path, thumb) = lib.entry(0).paths_for(1280);
+    let image = crate::decode::load(&path, thumb.as_deref(), 1280, &token).unwrap();
+    assert_eq!(image.bgra.dimensions(), (900, 600));
+    assert_eq!(fs::read_to_string(&path).unwrap(), input);
+    lib.assets[0].extra.clear();
+    assert!(lib.entry(0).thumbnail_only());
+    let (path, thumb) = lib.entry(0).paths_for(1280);
+    fs::remove_file(&path).unwrap();
+    let poster = crate::decode::load(&path, thumb.as_deref(), 1280, &token).unwrap();
+    assert_eq!(poster.bgra.width(), 512);
+}
+
+#[test]
+fn natural_sort_handles_multiple_and_very_long_numbers_and_keeps_ties_stable() {
+    let temp = Temp::new();
+    let mut lib = temp.library();
+    let names = [
+        "图 11-5",
+        "图 2-13",
+        "图 ２-002",
+        "图 2-2",
+        "图 001-31",
+        "图 1000000000000000000000-01",
+    ];
+    let paths: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| temp.image(&format!("{name}.png"), [i as u8, 20, 30]))
+        .collect();
+    lib.import(&paths, &AtomicBool::new(false), |_, _| {})
+        .unwrap();
+    for item in &mut lib.assets {
+        item.created = 73;
+    }
+    let mut q = Query {
+        sort: Sort::Name,
+        descending: false,
+        ..Default::default()
+    };
+    assert_eq!(lib.query(&q), [4, 2, 3, 1, 0, 5]);
+    q.descending = true;
+    assert_eq!(lib.query(&q), [5, 0, 1, 2, 3, 4]);
+    lib.assets[3].created = 74;
+    assert_eq!(lib.query(&q), [5, 0, 1, 3, 2, 4]);
+    lib.apply(&[0], Edit::Rename("图 1-1".into())).unwrap();
+    assert_eq!(lib.query(&q), [5, 1, 3, 2, 4, 0]);
+    // The very long title forces the allocation-free comparator.
+    lib.apply(&[0], Edit::Rename(format!("图 0 {}", "长".repeat(2048))))
+        .unwrap();
+    assert_eq!(lib.query(&q), [5, 1, 3, 2, 4, 0]);
+    q.descending = false;
+    assert_eq!(lib.query(&q), [0, 4, 3, 2, 1, 5]);
+}

@@ -207,6 +207,14 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    pub fn entry(&self, id: usize) -> &Entry {
+        &self.entries[id]
+    }
+
+    pub fn liked(&self, id: usize) -> bool {
+        self.favorites.contains(&id)
+    }
+
     pub fn new(entries: Vec<Entry>, selected: Option<&Path>) -> Self {
         let mut out = Self {
             formats: Vec::with_capacity(entries.len()),

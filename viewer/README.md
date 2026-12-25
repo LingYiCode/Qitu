@@ -1,6 +1,6 @@
 # 栖图速览
 
-`QituView.exe` 是可独立运行的 Windows x64 只读图片浏览器，使用 Rust、GPUI 和 Direct3D 11。双击启动后选择位置，或将图片、文件夹、`Qitu.library` 拖到窗口或程序图标上。也可以在命令行运行 `QituView.exe ".\图片"`。
+`QituView.exe` 是可独立运行的 Windows x64 只读图片浏览器，使用 Rust、GPUI 和 Direct3D 11。双击启动后选择位置，或将图片、文件夹、`Qitu.library` 拖到窗口或程序图标上。也可以在命令行运行 `QituView.exe ".\图片"`。需要导入和整理图片时请用栖图桌面版的 `Qitu.exe`。
 
 ## 浏览与预览
 
@@ -29,7 +29,7 @@
 cargo test --locked
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
-cargo build --release --locked
+cargo build --release --locked --bin QituView
 ```
 
 窗口和程序图标使用同一个线条标识，矢量源为 `src/logo.svg`，多尺寸图标 `src/QituView.ico` 随程序嵌入。默认输出为 `target\release\QituView.exe`。若找不到着色器编译器，将 `GPUI_FXC_PATH` 设为 SDK 内 `fxc.exe` 的完整路径。首次构建需取得锁文件中的依赖。缓存齐全后可加 `--offline`。

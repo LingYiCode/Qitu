@@ -5,7 +5,6 @@ import { readdir } from 'node:fs/promises';
 // symlinks or include personal libraries that sit inside a source directory.
 const roots = [
   'AGENTS.md',
-  'Qitu.cmd',
   'README.md',
   'LICENSE',
   'package.json',
@@ -17,7 +16,9 @@ const roots = [
   'viewer/Cargo.lock',
   'viewer/Cargo.toml',
   'viewer/README.md',
+  'viewer/desktop.md',
   'viewer/build.rs',
+  'viewer/src/manager/art.json',
   'viewer/src/logo.svg',
   'viewer/src/QituView.ico',
   'viewer/src/QituView.rc',

@@ -1,5 +1,6 @@
 node_modules/
 dist/
+/Qitu.exe
 coverage/
 .qitu-*/
 *.library/

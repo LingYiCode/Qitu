@@ -1,0 +1,500 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use super::*;
+use gpui::PathPromptOptions;
+
+pub(super) enum Destination {
+    Demo,
+    Personal,
+    Existing(PathBuf),
+    Create(PathBuf),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Picker {
+    Open,
+    Create,
+    Files,
+    Folder,
+    Eagle,
+    Export,
+}
+
+pub(super) struct Work {
+    pub title: &'static str,
+    pub progress: Option<(usize, usize)>,
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
+enum Operation {
+    Import(Vec<PathBuf>),
+    Export(Vec<usize>, PathBuf),
+    Apply(Vec<usize>, Edit),
+    Undo,
+    Create(Menu, String, Vec<usize>, serde_json::Value),
+    Rename(String, String),
+    Remove(FolderRef),
+}
+
+fn library_path(paths: &[PathBuf]) -> bool {
+    let [path] = paths else { return false };
+    if path.join("metadata.json").is_file() && path.join("images").is_dir() {
+        return false;
+    }
+    path.extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("library"))
+        || path.join("qitu.json").is_file()
+}
+
+fn formats(lib: &Library) -> Vec<String> {
+    let defaults = ["jpg", "png", "webp", "gif", "bmp", "ico"];
+    let others = lib
+        .assets
+        .iter()
+        .map(|a| a.ext.as_str())
+        .filter(|e| !defaults.contains(e))
+        .collect::<BTreeSet<_>>();
+    defaults
+        .into_iter()
+        .chain(others)
+        .map(str::to_owned)
+        .collect()
+}
+
+impl Viewer {
+    pub(super) fn persist(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) = self.prefs.save() {
+            self.message(error, cx);
+        }
+    }
+
+    pub(super) fn launch(&mut self, args: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let open = |path: &PathBuf| Destination::Existing(path.clone());
+        let target = match args.as_slice() {
+            [] => self
+                .prefs
+                .root
+                .as_ref()
+                .map(open)
+                .unwrap_or(Destination::Demo),
+            [flag] if flag.as_os_str() == "--demo" => Destination::Demo,
+            [flag] if flag.as_os_str() == "--personal" => Destination::Personal,
+            [flag, path] if flag.as_os_str() == "--library" => Destination::Create(path.clone()),
+            [path] if library_path(&args) => open(path),
+            _ => {
+                self.import(args, cx);
+                return;
+            }
+        };
+        self.open(target, Vec::new(), cx);
+    }
+
+    pub(super) fn personal(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let target = self
+            .prefs
+            .root
+            .clone()
+            .map(Destination::Existing)
+            .unwrap_or(Destination::Personal);
+        self.open(target, files, cx);
+    }
+
+    pub(super) fn open(
+        &mut self,
+        target: Destination,
+        files: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.work.is_some() || !self.commit_input(cx) {
+            return;
+        }
+        self.popup = None;
+        self.notice = None;
+        self.problem = None;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.work = Some(Work {
+            title: if matches!(target, Destination::Demo) {
+                "正在准备示例素材…"
+            } else {
+                "正在打开素材库…"
+            },
+            progress: None,
+            cancel: Some(cancel.clone()),
+        });
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |weak, cx| {
+            let stopped = cancel.clone();
+            let result = executor
+                .spawn(async move {
+                    let (lib, dir) = match target {
+                        Destination::Demo => {
+                            demo::open(&stopped).map(|(lib, dir)| (lib, Some(dir)))?
+                        }
+                        Destination::Personal => (Library::open_default()?, None),
+                        Destination::Create(root) => (Library::open_or_create(&root)?, None),
+                        Destination::Existing(root) => (Library::reopen(&root)?, None),
+                    };
+                    let counts = lib.counts();
+                    let formats = formats(&lib);
+                    let rows = quick::folder_rows(&lib.folders);
+                    Ok::<_, String>((lib, dir, counts, formats, rows))
+                })
+                .await;
+            let _ = weak.update(cx, |s, cx| {
+                s.work = None;
+                if cancel.load(Ordering::Relaxed) {
+                    cx.notify();
+                    return;
+                }
+                match result {
+                    Ok((lib, demo, counts, formats, rows)) => {
+                        s.images.clear(false, cx);
+                        s.show_preview(false, cx);
+                        s.query = Query::default();
+                        s.history.clear();
+                        s.forward.clear();
+                        s.selection.clear();
+                        s.catalog = Catalog::default();
+                        s.demo = demo;
+                        if s.demo.is_none() {
+                            s.prefs.root = Some(lib.root.clone());
+                            s.persist(cx);
+                        }
+                        s.counts = Some(counts);
+                        s.formats = formats;
+                        s.catalog.folders = rows;
+                        s.catalog.library = Some(lib);
+                        s.rebuild(None, false, cx);
+                        if !files.is_empty() {
+                            s.import(files, cx);
+                        }
+                    }
+                    Err(error) => {
+                        if s.catalog.library.is_none() {
+                            s.problem = Some(error);
+                        } else {
+                            s.message(error, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn choose(&mut self, kind: Picker, cx: &mut Context<Self>) {
+        if self.work.is_some() {
+            return;
+        }
+        self.popup = None;
+        let root = self.catalog.library.as_ref().map(|lib| lib.root.clone());
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: kind == Picker::Files,
+            directories: kind != Picker::Files,
+            multiple: matches!(kind, Picker::Files | Picker::Folder),
+            prompt: Some(
+                match kind {
+                    Picker::Open => "打开栖图素材库",
+                    Picker::Create => "在此创建或打开 Qitu.library",
+                    Picker::Files => "导入图片",
+                    Picker::Folder => "导入文件夹",
+                    Picker::Eagle => "选择 Eagle 资源库根目录（.library）",
+                    Picker::Export => "导出到此文件夹",
+                }
+                .into(),
+            ),
+        });
+        cx.spawn(async move |weak, cx| {
+            let selected = paths.await;
+            let _ = weak.update(cx, |s, cx| {
+                if s.work.is_some()
+                    || s.catalog.library.as_ref().map(|lib| &lib.root) != root.as_ref()
+                {
+                    return;
+                }
+                match selected {
+                    Ok(Ok(Some(paths))) if !paths.is_empty() => match kind {
+                        Picker::Open => s.open(Destination::Existing(paths[0].clone()), vec![], cx),
+                        Picker::Create => s.open(Destination::Create(paths[0].clone()), vec![], cx),
+                        Picker::Files | Picker::Folder => s.import(paths, cx),
+                        Picker::Eagle => {
+                            if paths[0].join("metadata.json").is_file()
+                                && paths[0].join("images").is_dir()
+                            {
+                                s.import(paths, cx);
+                            } else {
+                                s.message(
+                                    "请选择含 metadata.json 和 images 的 Eagle 资源库根目录。",
+                                    cx,
+                                );
+                            }
+                        }
+                        Picker::Export => {
+                            s.run_work(Operation::Export(s.selected_ids(), paths[0].clone()), cx)
+                        }
+                    },
+                    Ok(Ok(_)) => {}
+                    _ => s.message("无法打开文件选择窗口，请重试。", cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn dropped(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        self.close_compare(cx);
+        self.duplicates = None;
+        self.peeking = false;
+        if !self.commit_input(cx) {
+            return;
+        }
+        if self.work.is_some() {
+            return;
+        }
+        if library_path(paths) {
+            self.open(Destination::Existing(paths[0].clone()), Vec::new(), cx);
+        } else {
+            self.import(paths.to_vec(), cx);
+        }
+    }
+
+    fn import(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if paths.is_empty() || self.work.is_some() {
+            return;
+        }
+        // Imported files must never land in a temporary sample directory.
+        if self.catalog.library.is_none() || self.demo.is_some() {
+            self.personal(paths, cx);
+        } else {
+            self.run_work(Operation::Import(paths), cx);
+        }
+    }
+
+    fn run_work(&mut self, task: Operation, cx: &mut Context<Self>) {
+        if self.work.is_some() {
+            return;
+        }
+        let Some(mut lib) = self.catalog.library.take() else {
+            return;
+        };
+        self.popup = None;
+        self.notice = None;
+        let (title, interruptible) = match task {
+            Operation::Import(_) => ("正在导入素材…", true),
+            Operation::Export(..) => ("正在导出原文件…", true),
+            Operation::Undo => ("正在撤销上一步…", false),
+            Operation::Create(..)
+            | Operation::Apply(..)
+            | Operation::Rename(..)
+            | Operation::Remove(_) => ("正在保存更改…", false),
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.work = Some(Work {
+            title,
+            progress: None,
+            cancel: interruptible.then(|| cancel.clone()),
+        });
+        let executor = cx.background_executor().clone();
+        let folder = self.query.folder.clone();
+        cx.spawn(async move |weak, cx| {
+            let (progress, updates) = async_channel::bounded(1);
+            let worker = executor.spawn(async move {
+                let old_count = lib.folders.len();
+                let mut last_update = Instant::now();
+                let report = move |n, total| {
+                    if n == total || last_update.elapsed() >= Duration::from_millis(40) {
+                        let _ = progress.try_send((n, total));
+                        last_update = Instant::now();
+                    }
+                };
+                let importing = matches!(task, Operation::Import(..));
+                let mut created = None;
+                let mut added = None;
+                let result = match task {
+                    Operation::Import(paths) => {
+                        lib.import_into(&paths, &folder, &cancel, report).map(|r| {
+                            added = r.first;
+                            format!(
+                                "{} {} 项 · 恢复 {} · 重复 {} · 跳过 {}",
+                                if r.cancelled {
+                                    "已停止，导入"
+                                } else {
+                                    "已导入"
+                                },
+                                r.added,
+                                r.restored,
+                                r.duplicates,
+                                r.skipped
+                            )
+                        })
+                    }
+                    Operation::Export(ids, path) => lib
+                        .export(&ids, &path, &cancel, report)
+                        .map(|n| format!("已导出 {n} 个原文件")),
+                    Operation::Undo => lib.undo().map(|_| "已撤销上一步".to_string()),
+                    Operation::Rename(id, name) => lib
+                        .rename_folder(&id, &name)
+                        .map(|_| "文件夹已重命名".to_string()),
+                    Operation::Remove(folder) => {
+                        let id = folder.info(&lib).0.to_owned();
+                        match folder {
+                            FolderRef::Folder(_) => lib.remove_folder(&id),
+                            FolderRef::Smart(_) => lib.remove_smart(&id),
+                        }
+                        .map(|_| "文件夹已删除，素材已保留。可用 Ctrl+Z 撤销。".to_owned())
+                    }
+                    Operation::Create(menu, name, ids, filters) => {
+                        let new = match menu {
+                            Menu::Smart => lib.save_smart(&name, filters),
+                            Menu::Child(i) => {
+                                let parent = lib.folders[i].id.clone();
+                                lib.create_folder(&name, &parent)
+                            }
+                            _ => lib.create_folder_with_assets(&name, "", &ids),
+                        };
+                        new.map(|id| {
+                            created = Some((menu, id));
+                            if ids.is_empty() {
+                                "已创建文件夹".to_string()
+                            } else {
+                                format!("已创建文件夹并加入 {} 项素材", ids.len())
+                            }
+                        })
+                    }
+                    Operation::Apply(ids, edit) => {
+                        lib.apply(&ids, edit).map(|n| format!("已更新 {n} 项素材"))
+                    }
+                };
+                let counts = lib.counts();
+                let formats = importing.then(|| formats(&lib));
+                let rows =
+                    (lib.folders.len() != old_count).then(|| quick::folder_rows(&lib.folders));
+                (lib, result, added, created, counts, formats, rows)
+            });
+            while let Ok(progress) = updates.recv().await {
+                let _ = weak.update(cx, |s, cx| {
+                    if let Some(work) = &mut s.work {
+                        work.progress = Some(progress);
+                        cx.notify();
+                    }
+                });
+            }
+            let (lib, result, added, created, counts, formats, rows) = worker.await;
+            let _ = weak.update(cx, |s, cx| {
+                s.work = None;
+                s.counts = Some(counts);
+                if let Some(rows) = rows {
+                    s.catalog.folders = rows;
+                }
+                s.catalog.library = Some(lib);
+                if result.is_ok() {
+                    s.draft = None;
+                }
+                if let Some(formats) = formats {
+                    s.formats = formats;
+                }
+                if let Some((menu, id)) = created {
+                    s.browse(
+                        |q| {
+                            if menu == Menu::Smart {
+                                q.smart = id
+                            } else {
+                                q.folder = id
+                            }
+                        },
+                        cx,
+                    );
+                } else if let Some(first) = added {
+                    s.query = Query::default();
+                    s.show_preview(false, cx);
+                    s.rebuild(Some(first), false, cx);
+                } else {
+                    s.rebuild(s.catalog.current(), true, cx);
+                }
+                if result.is_ok()
+                    && let Some(report) = s.duplicates.as_ref()
+                {
+                    s.scan_duplicates(report.level, cx);
+                }
+                s.message(result.unwrap_or_else(|e| e), cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn create(&mut self, menu: Menu, name: String, cx: &mut Context<Self>) {
+        if let Menu::Rename(i) = menu {
+            let id = self.catalog.library().folders[i].id.clone();
+            self.run_work(Operation::Rename(id, name), cx);
+            return;
+        }
+        let ids = if menu == Menu::AddFolder {
+            self.selected_ids()
+        } else {
+            Vec::new()
+        };
+        self.run_work(Operation::Create(menu, name, ids, self.query.filters()), cx);
+    }
+
+    pub(super) fn remove_folder(&mut self, folder: FolderRef, cx: &mut Context<Self>) {
+        self.run_work(Operation::Remove(folder), cx);
+    }
+
+    pub(super) fn edit_ids(&mut self, ids: Vec<usize>, edit: Edit, cx: &mut Context<Self>) -> bool {
+        if ids.is_empty() || self.work.is_some() {
+            return false;
+        }
+        if ids.len() > 128 || self.catalog.library().needs_snapshot() {
+            self.run_work(Operation::Apply(ids, edit), cx);
+            return true;
+        }
+        let Some(lib) = self.catalog.library.as_mut() else {
+            return false;
+        };
+        match lib.apply(&ids, edit) {
+            Ok(_) => {
+                self.counts = Some(lib.counts());
+                self.rebuild(self.catalog.current(), true, cx);
+                if let Some(report) = self.duplicates.as_ref() {
+                    self.scan_duplicates(report.level, cx);
+                }
+                true
+            }
+            Err(error) => {
+                self.message(error, cx);
+                false
+            }
+        }
+    }
+
+    pub(super) fn edit(&mut self, edit: Edit, cx: &mut Context<Self>) {
+        self.edit_ids(self.selected_ids(), edit, cx);
+    }
+
+    pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
+        if let Some(lib) = self.catalog.library.as_mut()
+            && lib.can_undo()
+        {
+            if lib.undo_len() > 128 || lib.needs_snapshot() {
+                self.run_work(Operation::Undo, cx);
+                return;
+            }
+            match lib.undo() {
+                Ok(_) => {
+                    self.counts = Some(lib.counts());
+                    if self.catalog.folders.len() != lib.folders.len() {
+                        self.catalog.folders = quick::folder_rows(&lib.folders);
+                    }
+                    self.rebuild(self.catalog.current(), true, cx);
+                    if let Some(report) = self.duplicates.as_ref() {
+                        self.scan_duplicates(report.level, cx);
+                    }
+                    self.message("已撤销上一步", cx);
+                }
+                Err(error) => self.message(error, cx),
+            }
+        }
+    }
+}

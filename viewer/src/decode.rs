@@ -87,7 +87,7 @@ fn checked(cancel: &AtomicBool) -> Result<(), Failure> {
     }
 }
 
-fn dimensions(w: u32, h: u32) -> Result<(), Failure> {
+pub(crate) fn dimensions(w: u32, h: u32) -> Result<(), Failure> {
     if w == 0 || h == 0 {
         return Err(Failure::Corrupt);
     }
@@ -183,6 +183,19 @@ fn decode(path: &Path, edge: u32, cancel: &Arc<AtomicBool>) -> Result<Picture, F
         return Err(Failure::TooLarge);
     }
     let file = File::open(path).map_err(|_| Failure::Missing)?;
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    {
+        if metadata.len() > crate::organizer::svg::MAX_BYTES {
+            return Err(Failure::TooLarge);
+        }
+        let mut data = Vec::with_capacity(metadata.len() as usize);
+        file.take(metadata.len() + 1)
+            .read_to_end(&mut data)
+            .map_err(|_| Failure::Missing)?;
+        return crate::organizer::svg::render(&data, edge, cancel);
+    }
     let mut input = BufReader::with_capacity(64 * 1024, Reader { file, cancel });
     // Peek without seeking back to zero or rereading the buffered prefix.
     let peek = input.fill_buf();
@@ -198,6 +211,33 @@ fn decode(path: &Path, edge: u32, cancel: &Arc<AtomicBool>) -> Result<Picture, F
         read.map_err(|_| Failure::Missing)?;
         return jpeg(bytes, edge, cancel);
     }
+    raster(input, format, edge, cancel)
+}
+
+// Import already owns the exact bytes used for the digest. Reuse them
+// rather than opening the staged copy, with the same limits as a preview.
+pub(crate) fn load_bytes(
+    bytes: Vec<u8>,
+    edge: u32,
+    cancel: &Arc<AtomicBool>,
+) -> Result<Picture, Failure> {
+    checked(cancel)?;
+    if bytes.len() as u64 > FILE_LIMIT || edge == 0 || edge > PREVIEW_EDGE {
+        return Err(Failure::TooLarge);
+    }
+    let format = image::guess_format(&bytes).map_err(|_| Failure::Corrupt)?;
+    if format == ImageFormat::Jpeg {
+        return jpeg(bytes, edge, cancel);
+    }
+    raster(io::Cursor::new(bytes), format, edge, cancel)
+}
+
+fn raster(
+    input: impl BufRead + Seek,
+    format: ImageFormat,
+    edge: u32,
+    cancel: &AtomicBool,
+) -> Result<Picture, Failure> {
     if !matches!(
         format,
         ImageFormat::Png
@@ -325,6 +365,12 @@ fn finish(
     })
 }
 
+pub(crate) fn thumbnail_only(ext: &str) -> bool {
+    ["svg", "avif", "mp4", "webm", "mov", "m4v"]
+        .iter()
+        .any(|format| ext.eq_ignore_ascii_case(format))
+}
+
 pub fn load(
     path: &Path,
     thumb: Option<&Path>,
@@ -334,6 +380,16 @@ pub fn load(
     checked(cancel)?;
     if edge == 0 || edge > PREVIEW_EDGE {
         return Err(Failure::TooLarge);
+    }
+    // Legacy web libraries retain raster posters for video and images that
+    // the native decoder cannot open. Never try to play or load that original.
+    if let Some(thumb) = thumb
+        && path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(thumbnail_only)
+    {
+        return decode(thumb, edge, cancel);
     }
     if edge <= THUMB_EDGE
         && let Some(thumb) = thumb
@@ -508,6 +564,51 @@ mod tests {
         assert_eq!(get(&bad, THUMB_EDGE).bgra[(0, 0)].0, [122, 91, 12, 155]);
         assert_eq!(get(&thumb, THUMB_EDGE).bgra[(0, 0)].0, [10, 0, 60, 255]);
         assert_eq!(get(&thumb, 1280).bgra.dimensions(), (7, 6));
+    }
+
+    #[test]
+    fn web_posters_are_available_at_their_full_size_even_for_an_offline_original() {
+        let thumb = Input::new(&jpeg_bytes(512, 320));
+        let token = Arc::new(AtomicBool::new(false));
+        for ext in ["mp4", "webm", "mov", "m4v", "SVG", "avif"] {
+            let original = thumb.0.with_extension(ext);
+            let image = load(&original, Some(&thumb.0), 1280, &token).unwrap();
+            assert_eq!(image.bgra.dimensions(), (512, 320));
+            assert_eq!(
+                load(&original, Some(&thumb.0), THUMB_EDGE, &token)
+                    .unwrap()
+                    .bgra
+                    .width(),
+                256
+            );
+        }
+        assert_eq!(
+            load(&thumb.0.with_extension("png"), Some(&thumb.0), 1280, &token).unwrap_err(),
+            Failure::Missing
+        );
+    }
+
+    #[test]
+    fn import_bytes_match_disk_decode_and_obey_cancellation() {
+        let bytes = jpeg_bytes(349, 239);
+        let token = Arc::new(AtomicBool::new(false));
+        let disk = Input::new(&bytes).load(128).unwrap();
+        let memory = load_bytes(bytes.clone(), 128, &token).unwrap();
+        assert_eq!((disk.width, disk.height), (memory.width, memory.height));
+        assert_eq!(disk.bgra, memory.bgra);
+        assert_eq!(
+            load_bytes(vec![], 128, &token).unwrap_err(),
+            Failure::Corrupt
+        );
+        assert_eq!(
+            load_bytes(bytes.clone(), 0, &token).unwrap_err(),
+            Failure::TooLarge
+        );
+        token.store(true, Ordering::Relaxed);
+        assert_eq!(
+            load_bytes(bytes, 128, &token).unwrap_err(),
+            Failure::Cancelled
+        );
     }
 
     #[test]

@@ -9,6 +9,7 @@ use gpui::{
     MouseMoveEvent, Role, ScrollEvent, Window, div, ease_in_out, point, prelude::*, px, rgb, size,
 };
 use qitu_view::decode::{PREVIEW_EDGE, THUMB_EDGE};
+use qitu_view::organizer::MediaSource;
 use std::time::Duration;
 
 fn tool(
@@ -42,8 +43,9 @@ impl Viewer {
     pub(super) fn stage(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let index = self.catalog.selected;
         let id = self.catalog.visible[index];
-        let item = &self.catalog.entries[id];
-        let liked = self.catalog.favorites.contains(&id);
+        let item = self.catalog.entry(id);
+        let thumbnail_only = item.thumbnail_only();
+        let liked = self.catalog.liked(id);
         let width = (f32::from(window.viewport_size().width) - 32.).max(1.);
         let height = (f32::from(window.viewport_size().height) - 136.).max(1.);
         let dpi = window.scale_factor();
@@ -65,7 +67,7 @@ impl Viewer {
         // This also gives a directly opened file a fallback when returning from 1:1.
         self.images.get(id, item, THUMB_EDGE, false, window, cx);
         let (w, h) = match self.images.thumbnail(id) {
-            Some(Load::Ready(_, w, h)) if item.thumb.is_none() => (w, h),
+            Some(Load::Ready(_, w, h)) if !item.has_thumbnail() => (w, h),
             _ => (item.width, item.height),
         };
         let span = if w > 0 && h > 0 {
@@ -86,7 +88,7 @@ impl Viewer {
             // During a key repeat, prepare just the next thumbnail in the current direction.
             self.images.get(
                 ahead,
-                &self.catalog.entries[ahead],
+                self.catalog.entry(ahead),
                 THUMB_EDGE,
                 false,
                 window,
@@ -98,6 +100,7 @@ impl Viewer {
         } else {
             result
         };
+        let mut photo_bounds = None;
         let content = match result {
             Load::Ready(image, w, h) => {
                 let is_thumbnail = pending
@@ -114,6 +117,8 @@ impl Viewer {
                 let scale = fit(w, h) * self.zoom;
                 dimensions = if pending {
                     "正在读取图片…".into()
+                } else if thumbnail_only {
+                    format!("仅缩略图 · 原件 {} × {} px", item.width, item.height)
                 } else if limit < 1. && (self.actual || self.zoom > 1.) {
                     format!("{w} × {h} px   ·   预览上限 {PREVIEW_EDGE} px")
                 } else {
@@ -131,10 +136,12 @@ impl Viewer {
                 self.pan.y = clamp(self.pan.y, ph, height);
                 let left = (((width - pw) / 2. + self.pan.x + 16.) * dpi).round() / dpi - 16.;
                 let top = (((height - ph) / 2. + self.pan.y + 74.) * dpi).round() / dpi - 74.;
-                let photo = image.draw(Bounds {
+                let bounds = Bounds {
                     origin: point(left, top),
                     size: size(pw, ph),
-                });
+                };
+                photo_bounds = Some(bounds);
+                let photo = image.draw(bounds);
                 if self.motion && !self.rapid && !pending {
                     photo
                         .with_animation(
@@ -184,15 +191,16 @@ impl Viewer {
             .child(format!("{} / {}", index + 1, self.catalog.visible.len()))
             .child(tool(
                 "heart",
-                if liked {
-                    "取消本次收藏"
-                } else {
-                    "加入本次收藏"
-                },
+                if liked { super::UNLIKE } else { super::LIKE },
                 liked,
                 |s, cx| s.favorite(s.catalog.selected, cx),
                 cx,
             ));
+        let viewport = Bounds {
+            origin: point(16., 74.),
+            size: size(width, height),
+        };
+        let (tools, annotations) = self.preview_annotations(photo_bounds, viewport, window, cx);
         let stage = div()
             .relative()
             .w_full()
@@ -261,7 +269,8 @@ impl Viewer {
                     cx.notify();
                 }),
             )
-            .child(content);
+            .child(content)
+            .children(annotations);
         let footer = div()
             .flex_none()
             .h(px(34.))
@@ -284,7 +293,11 @@ impl Viewer {
                 div()
                     .id("actual")
                     .role(Role::Button)
-                    .aria_label("切换原图像素与适应窗口")
+                    .aria_label(if thumbnail_only {
+                        "切换缩略图像素与适应窗口"
+                    } else {
+                        "切换原图像素与适应窗口"
+                    })
                     .w(px(64.))
                     .h(px(34.))
                     .flex()
@@ -311,7 +324,7 @@ impl Viewer {
                 cx,
             ))
             .child(div().flex_1().text_right().child(if width >= 880. {
-                "滚轮缩放    ·    F 本次收藏    ·    Esc 返回"
+                super::PREVIEW_HINT
             } else {
                 "Esc 返回"
             }));
@@ -323,7 +336,7 @@ impl Viewer {
             .text_color(rgb(0xf3f4fc))
             .p(px(16.))
             .gap(px(12.))
-            .child(header)
+            .child(header.children(tools))
             .child(stage)
             .child(footer)
             .into_any_element()
