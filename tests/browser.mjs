@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 import { launchChromium } from './chromium.mjs';
+import { eagleBrowser } from './eagle-browser.mjs';
 import { scanBrowser } from './scan-browser.mjs';
 
 // The only files and data opened by this suite live in its isolated browser context.
@@ -401,6 +402,7 @@ try {
   assert(await player.evaluate((v) => v.paused && v.currentTime < 0.35));
   await button('关闭预览').click();
   await scanBrowser(browser, shots);
+  await eagleBrowser();
   assert.deepEqual(errors, []);
   console.log('Offline interaction checks passed. Screenshots in ' + shots);
 } finally {
