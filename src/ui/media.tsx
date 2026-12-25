@@ -77,8 +77,10 @@ export function useMedia(
       release?.();
     };
   }, [lib, key]);
-  const url = caches.get(lib)?.peek(item, thumb)?.url;
-  if (url) return { key, url, error: false };
+  // An unclaimed URL can be revoked between render and the effect above.
+  // URLs held by the gallery or a prefetch are safe to show immediately.
+  const entry = caches.get(lib)?.peek(item, thumb);
+  if (entry?.users && entry.url) return { key, url: entry.url, error: false };
   if (state?.key === key && state.error) return state;
 }
 
@@ -115,21 +117,22 @@ export function useWarmPreviews(lib: Library, items: Asset[], index: number) {
 type Props = { lib: Library; item: Asset; surface?: 'gallery' | 'strip' | 'inspector' | 'preview' };
 
 function NativeThumbnail({ lib, item }: Props) {
-  const state = useMedia(lib, item, true);
+  const { url, error } = useMedia(lib, item, true) ?? {};
   const [broken, setBroken] = useState('');
-  if (state?.error || broken === item.id)
+  if (error || broken === url)
     return (
       <span className="image-error" title="找不到缩略图">
         <ImageOff size={22} />
       </span>
     );
-  return state?.url ? (
+  return url ? (
     <img
-      src={state.url}
+      key={url}
+      src={url}
       alt={item.name}
       draggable={false}
       decoding="async"
-      onError={() => setBroken(item.id)}
+      onError={() => setBroken(url)}
     />
   ) : null;
 }

@@ -241,8 +241,63 @@ try {
     await page.waitForFunction(() => document.querySelector('.original')?.naturalWidth === 1536);
     await page.keyboard.press('Escape');
   }
+  // The last mode uses native images. Fit only a few cards in the viewport.
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.reload();
+  await page.waitForFunction(
+    () => document.querySelector('.asset[aria-posinset="1"] img')?.naturalWidth,
+  );
+  // Hold queued URL cleanup across a virtualized jump. Run it just as the
+  // recycled thumbnail gets its src, before Chromium starts decoding it.
+  await page.evaluate(() => {
+    const queue = window.queueMicrotask,
+      pending = [];
+    window.imageFailures = 0;
+    document.addEventListener('error', () => window.imageFailures++, true);
+    const original = document.querySelector('.asset[aria-posinset="1"] img').src;
+    const box = document.querySelector('.viewport');
+    window.queueMicrotask = (fn) => pending.push(fn);
+    box.scrollTop = box.scrollHeight;
+    window.returnToStart = () => {
+      window.queueMicrotask = queue;
+      const proto = HTMLImageElement.prototype;
+      const src = Object.getOwnPropertyDescriptor(proto, 'src');
+      Object.defineProperty(proto, 'src', {
+        ...src,
+        set(url) {
+          if (url === original) {
+            Object.defineProperty(proto, 'src', src);
+            window.releases = pending.length;
+            pending.forEach((fn) => fn());
+          }
+          src.set.call(this, url);
+        },
+      });
+      box.scrollTop = 0;
+    };
+  });
+  await page.waitForFunction(
+    () => document.querySelector('.asset[aria-posinset="12"] img')?.naturalWidth,
+  );
+  await page.evaluate(() => returnToStart());
+  await page.waitForFunction(
+    () =>
+      window.releases &&
+      (window.imageFailures ||
+        document.querySelector('.asset[aria-posinset="1"] img')?.naturalWidth),
+  );
+  assert.equal(await page.evaluate(() => imageFailures), 0);
+  assert.equal(await page.locator('.image-error').count(), 0);
+  // A fresh but genuinely invalid blob must still show a read error.
+  await page.evaluate(() => {
+    const create = URL.createObjectURL;
+    URL.createObjectURL = () => create(new Blob(['bad'], { type: 'image/png' }));
+    const box = document.querySelector('.viewport');
+    box.scrollTop = box.scrollHeight;
+  });
+  await page.locator('.asset[aria-posinset="12"] .image-error').waitFor();
   assert.deepEqual(errors, []);
-  console.log('缩略图透明度、缩放、高分屏、相邻图复用、长按松键和位图回退通过');
+  console.log('缩略图透明度、缩放、高分屏、相邻图复用、长按松键及缩略图回退和释放通过');
 } finally {
   await browser.close();
 }
