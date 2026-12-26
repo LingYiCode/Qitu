@@ -3,6 +3,31 @@ use super::*;
 
 const SLIDER_BUTTON: f32 = 26.;
 const THUMB_RADIUS: f32 = 6.;
+const TOOL_SIZE: f32 = 28.;
+const TOOL_GAP: f32 = 8.;
+const VIEWS_WIDTH: f32 = TOOL_SIZE * 4. + 4.;
+const FIELD_WIDTH: f32 = 80.;
+
+struct GalleryTools {
+    field_width: f32,
+    summary_width: f32,
+}
+
+impl GalleryTools {
+    fn new(width: f32, filtered: bool) -> Self {
+        let field_width = if width >= if filtered { 560. } else { 496. } {
+            FIELD_WIDTH
+        } else if filtered && width < 444. {
+            TOOL_SIZE
+        } else {
+            54.
+        };
+        Self {
+            field_width,
+            summary_width: (width - 478.).clamp(28., 156.),
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct TopLayout {
@@ -471,10 +496,83 @@ impl Viewer {
             )
     }
 
-    pub(super) fn toolbar(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    pub(in crate::app) fn set_order(
+        &mut self,
+        sort: Sort,
+        descending: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.query.sort != sort || self.query.descending != descending {
+            self.query.sort = sort;
+            self.query.descending = descending;
+            self.rebuild(self.catalog.current(), true, cx);
+        }
+    }
+
+    fn order_controls(&self, tools: &GalleryTools, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let q = &self.query;
+        let (arrow, direction, reverse) = if q.descending {
+            ("desc", "降序", "升序")
+        } else {
+            ("asc", "升序", "降序")
+        };
+        let expanded = self
+            .popup
+            .as_ref()
+            .is_some_and(|p| p.menu == Menu::Sort && p.anchor.y <= px(TOP + TOOLBAR));
+        let ink = if expanded { t.ink } else { t.muted };
+        let field = sort_name(q.sort);
+        let order = self
+            .button(
+                "reverse-sort",
+                format!("切换为{reverse}"),
+                cx,
+                |s, _, _, cx| s.set_order(s.query.sort, !s.query.descending, cx),
+            )
+            .size(px(TOOL_SIZE))
+            .rounded(px(5.))
+            .workspace_tip(self, format!("按{field}{direction}排列，点击改为{reverse}"))
+            .child(icon(arrow, 16., t.muted));
+        let sort = self
+            .button("sort", "排序与显示", cx, |s, _, w, cx| {
+                let width = f32::from(w.viewport_size().width);
+                let right = s.sides(width).1;
+                let anchor = point(
+                    px(width - right - INSET - VIEWS_WIDTH - TOOL_GAP),
+                    px(TOP + TOOLBAR - 4.),
+                );
+                s.show_menu(Menu::Sort, anchor, w, cx)
+            })
+            .aria_expanded(expanded)
+            .h(px(TOOL_SIZE))
+            .w(px(tools.field_width))
+            .gap(px(4.))
+            .rounded(px(5.))
+            .text_color(rgb(ink))
+            .when(expanded, |d| d.bg(rgb(t.hover)))
+            .workspace_tip(self, format!("排序与显示    {field}{direction}"))
+            .when(tools.field_width > TOOL_SIZE, |d| {
+                d.child(if tools.field_width == FIELD_WIDTH {
+                    field
+                } else {
+                    "排序"
+                })
+            })
+            .child(icon(if expanded { "up" } else { "down" }, 12., ink));
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .child(order)
+            .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(t.edge)))
+            .child(sort)
+    }
+
+    pub(super) fn toolbar(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
         let filtered = self.query.has_media_filters();
+        let tools = GalleryTools::new(width, filtered);
         let title = self.title();
         let views = [
             (View::Grid, "网格"),
@@ -482,35 +580,13 @@ impl Viewer {
             (View::Masonry, "瀑布流"),
             (View::List, "列表"),
         ];
-        let sort = self
-            .button("sort", "排序与显示", cx, |s, _, w, cx| {
-                let width = f32::from(w.viewport_size().width);
-                let right = s.sides(width).1;
-                let anchor = point(px(width - right - INSET - 124.), px(TOP + TOOLBAR - 4.));
-                s.show_menu(Menu::Sort, anchor, w, cx)
-            })
-            .h(px(28.))
-            .px(px(6.))
-            .gap(px(5.))
-            .rounded(px(5.))
-            .text_color(rgb(t.muted))
-            .workspace_tip(
-                self,
-                format!(
-                    "按{}{}排列",
-                    sort_name(q.sort),
-                    if q.descending { "降序" } else { "升序" }
-                ),
-            )
-            .child(icon("sort", 15., t.muted))
-            .when(width >= if filtered { 620. } else { 496. }, |d| {
-                d.child(sort_name(q.sort))
-            })
-            .child(icon("down", 11., t.muted));
         let modes = div()
             .flex_none()
             .flex()
-            .gap(px(1.))
+            .p(px(2.))
+            .rounded(px(7.))
+            .bg(rgb(t.bar))
+            .w(px(VIEWS_WIDTH))
             .items_center()
             .children(views.map(|(mode, label)| {
                 let active = self.view == mode;
@@ -519,7 +595,7 @@ impl Viewer {
                 })
                 .aria_selected(active)
                 .workspace_tip(self, label)
-                .size(px(28.))
+                .size(px(TOOL_SIZE))
                 .rounded(px(5.))
                 .when(active, |d| d.bg(rgb(t.active)))
                 .child(icon(
@@ -534,24 +610,32 @@ impl Viewer {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(TOOL_GAP))
             .px(px(INSET))
             .child(
                 div()
-                    .id("scope-title")
+                    .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .workspace_tip(self, title.clone())
-                    .child(title),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(12.))
-                    .text_color(rgb(t.muted))
-                    .child(self.catalog.visible.len().to_string()),
+                    .flex()
+                    .items_center()
+                    .gap(px(TOOL_GAP))
+                    .child(
+                        div()
+                            .id("scope-title")
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .workspace_tip(self, title.clone())
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(12.))
+                            .text_color(rgb(t.muted))
+                            .child(self.catalog.visible.len().to_string()),
+                    ),
             )
             .when(filtered, |d| {
                 let summary = self.filter_summary();
@@ -574,22 +658,17 @@ impl Viewer {
                     .text_color(rgb(t.accent))
                     .text_size(px(12.))
                     .workspace_tip(self, format!("{summary}，点击清除筛选"))
-                    .child(
-                        div()
-                            .max_w(px((width - 432.).clamp(32., 164.)))
-                            .truncate()
-                            .child(if width < 500. && summary.chars().count() > 3 {
-                                "筛选".to_owned()
-                            } else {
-                                summary
-                            }),
-                    )
+                    .child(div().max_w(px(tools.summary_width)).truncate().child(
+                        if tools.summary_width < 52. && summary.chars().count() > 2 {
+                            "筛选".to_owned()
+                        } else {
+                            summary
+                        },
+                    ))
                     .child(icon("close", 12., t.accent)),
                 )
             })
-            .child(div().flex_1())
-            .child(sort)
-            .child(div().flex_none().w(px(1.)).h(px(16.)).bg(rgb(t.line)))
+            .child(self.order_controls(&tools, cx))
             .child(modes)
     }
 
@@ -665,6 +744,27 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gallery_controls_leave_room_for_scope_and_six_digit_count() {
+        for width in 408..=1600 {
+            let width = width as f32;
+            for filtered in [false, true] {
+                let tools = GalleryTools::new(width, filtered);
+                let filter = if filtered {
+                    tools.summary_width + 2. * 6. + 4. + 12. + TOOL_GAP
+                } else {
+                    0.
+                };
+                let order = TOOL_SIZE + 1. + tools.field_width;
+                let left = width - 2. * INSET - VIEWS_WIDTH - order - filter - 2. * TOOL_GAP;
+                assert!(
+                    left >= 60. + TOOL_GAP + 48.,
+                    "width={width}, filtered={filtered}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn toolbar_controls_never_overlap_and_slider_matches_pointer() {

@@ -248,8 +248,7 @@ impl Viewer {
                         sort == q.sort,
                         cx,
                         move |s, _, cx| {
-                            s.query.sort = sort;
-                            s.rebuild(s.catalog.current(), true, cx);
+                            s.set_order(sort, s.query.descending, cx);
                         },
                     )
                 });
@@ -257,12 +256,10 @@ impl Viewer {
                     .children(rows)
                     .child(divider())
                     .child(self.item("升序", "asc", !q.descending, cx, |s, _, cx| {
-                        s.query.descending = false;
-                        s.rebuild(s.catalog.current(), true, cx);
+                        s.set_order(s.query.sort, false, cx);
                     }))
                     .child(self.item("降序", "desc", q.descending, cx, |s, _, cx| {
-                        s.query.descending = true;
-                        s.rebuild(s.catalog.current(), true, cx);
+                        s.set_order(s.query.sort, true, cx);
                     }))
                     .child(divider())
                     .child(self.item(
