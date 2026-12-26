@@ -257,10 +257,11 @@ pub struct Viewer {
 
 impl Viewer {
     fn new(args: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (prefs, load_error) = match Preferences::try_load() {
+        let (mut prefs, load_error) = match Preferences::try_load() {
             Ok(prefs) => (prefs, None),
             Err(error) => (Preferences::default(), Some(error)),
         };
+        settings::sync_system_theme(&mut prefs, window.appearance());
         appearance(window, prefs.dark);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -351,6 +352,16 @@ impl Viewer {
         .detach();
         cx.on_release(|s, _| s.preference_writer.flush(&s.prefs))
             .detach();
+        cx.observe_window_appearance(window, |s, w, cx| {
+            if settings::sync_system_theme(&mut s.prefs, w.appearance()) {
+                s.theme = Theme::new(s.prefs.dark);
+                cx.notify();
+            }
+            // GPUI also updates native title bars when Windows changes theme.
+            // Reassert the chosen color even when the workspace is pinned.
+            appearance(w, s.prefs.dark);
+        })
+        .detach();
         state.settings.narrow = f32::from(window.viewport_size().width) < BOTH_PANELS;
         cx.observe_window_bounds(window, |s, w, cx| {
             if s.panel_drag.is_some() {
@@ -467,13 +478,6 @@ impl Viewer {
         self.captions = !self.captions;
         self.prefs.captions = self.captions;
         self.transition = None;
-        self.persist(cx);
-    }
-
-    fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.prefs.dark = !self.prefs.dark;
-        self.theme = Theme::new(self.prefs.dark);
-        appearance(window, self.prefs.dark);
         self.persist(cx);
     }
 }

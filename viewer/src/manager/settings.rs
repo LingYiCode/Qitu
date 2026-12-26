@@ -2,7 +2,7 @@
 //! A modeless native window. The workspace owns all changes and the library;
 //! the settings view only keeps a display snapshot and built-in previews.
 use super::*;
-use gpui::{Focusable, Image, WindowHandle};
+use gpui::{Focusable, Image, WindowAppearance, WindowHandle};
 
 pub(super) mod interaction;
 mod preview;
@@ -14,8 +14,57 @@ const VIEWS: [(View, &str); 4] = [
     (View::Masonry, "瀑布流"),
     (View::List, "列表"),
 ];
-const THEMES: [(bool, &str, &str); 2] =
-    [(true, "theme-dark", "深色"), (false, "theme-light", "浅色")];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ThemeMode {
+    Dark,
+    Light,
+    System,
+}
+
+const THEMES: [(ThemeMode, &str, &str); 3] = [
+    (ThemeMode::Dark, "theme-dark", "深色"),
+    (ThemeMode::Light, "theme-light", "浅色"),
+    (ThemeMode::System, "theme-system", "跟随系统"),
+];
+
+fn system_dark(appearance: WindowAppearance) -> bool {
+    matches!(
+        appearance,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
+}
+
+impl ThemeMode {
+    fn fixed(dark: bool) -> Self {
+        if dark { Self::Dark } else { Self::Light }
+    }
+
+    fn selected(prefs: &Preferences) -> Self {
+        if prefs.follow_system {
+            Self::System
+        } else {
+            Self::fixed(prefs.dark)
+        }
+    }
+
+    fn apply(self, prefs: &mut Preferences, appearance: WindowAppearance) -> bool {
+        let dark = match self {
+            Self::Dark => true,
+            Self::Light => false,
+            Self::System => system_dark(appearance),
+        };
+        let changed = self != Self::selected(prefs) || prefs.dark != dark;
+        prefs.follow_system = self == Self::System;
+        prefs.dark = dark;
+        changed
+    }
+}
+
+// System notifications update the rendered color, never the preference writer.
+pub(super) fn sync_system_theme(prefs: &mut Preferences, appearance: WindowAppearance) -> bool {
+    prefs.follow_system && ThemeMode::System.apply(prefs, appearance)
+}
 
 #[derive(Default)]
 pub(super) struct Connection {
@@ -57,7 +106,7 @@ impl Page {
 
 #[derive(Clone, Copy)]
 enum Change {
-    Theme(bool),
+    Theme(ThemeMode),
     Motion,
     Sidebar,
     Details,
@@ -75,6 +124,7 @@ enum Change {
 struct Settings {
     main: WindowHandle<Viewer>,
     prefs: Preferences,
+    system_dark: bool,
     pending: bool,
     motion: bool,
     switches: interaction::Switches,
@@ -160,6 +210,18 @@ impl Viewer {
         .detach();
     }
 
+    pub(super) fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.choose_theme(ThemeMode::fixed(!self.prefs.dark), window, cx);
+    }
+
+    fn choose_theme(&mut self, mode: ThemeMode, window: &Window, cx: &mut Context<Self>) {
+        if mode.apply(&mut self.prefs, window.appearance()) {
+            self.theme = Theme::new(self.prefs.dark);
+            appearance(window, self.prefs.dark);
+            self.persist(cx);
+        }
+    }
+
     fn apply_setting(
         &mut self,
         change: Change,
@@ -173,10 +235,8 @@ impl Viewer {
             return Err("请先完成主窗口中的操作，再调整设置。");
         }
         match change {
-            Change::Theme(dark) => {
-                if dark != self.prefs.dark {
-                    self.toggle_theme(window, cx);
-                }
+            Change::Theme(mode) => {
+                self.choose_theme(mode, window, cx);
                 return Ok(());
             }
             Change::Motion => {
@@ -255,6 +315,7 @@ impl Settings {
         let mut state = Self {
             main,
             prefs: Preferences::default(),
+            system_dark: system_dark(window.appearance()),
             pending: false,
             motion: false,
             switches: Default::default(),
@@ -304,6 +365,17 @@ impl Settings {
             window.remove_window();
         }
         appearance(window, state.prefs.dark);
+        cx.observe_window_appearance(window, |s, w, cx| {
+            // This window may receive the OS event before or after the workspace.
+            // Its palette is always supplied by the workspace via sync().
+            let dark = system_dark(w.appearance());
+            if s.system_dark != dark {
+                s.system_dark = dark;
+                cx.notify();
+            }
+            appearance(w, s.prefs.dark);
+        })
+        .detach();
         state
     }
 
@@ -346,7 +418,7 @@ impl Settings {
         if self.layout_focus.iter().any(|f| f.is_focused(window)) {
             self.layout_focus[self.layout_index()].focus(window, cx);
         } else if self.theme_focus.iter().any(|f| f.is_focused(window)) {
-            self.theme_focus[usize::from(!self.prefs.dark)].focus(window, cx);
+            self.theme_focus[ThemeMode::selected(&self.prefs) as usize].focus(window, cx);
         }
     }
 
@@ -506,4 +578,71 @@ impl Settings {
 fn cycle(index: usize, back: bool) -> Page {
     let n = Page::ALL.len();
     Page::ALL[(index + if back { n - 1 } else { 1 }) % n]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_modes_ignore_desktop_changes_until_explicitly_enabled() {
+        for (dark, appearance) in [
+            (true, WindowAppearance::Dark),
+            (false, WindowAppearance::Light),
+        ] {
+            let mut prefs = Preferences {
+                dark,
+                ..Preferences::default()
+            };
+            let opposite = if dark {
+                WindowAppearance::Light
+            } else {
+                WindowAppearance::Dark
+            };
+            assert!(!sync_system_theme(&mut prefs, opposite));
+            assert_eq!(prefs.dark, dark);
+            // An identical palette still needs a preference save in either direction.
+            assert!(ThemeMode::System.apply(&mut prefs, appearance));
+            assert_eq!(ThemeMode::selected(&prefs), ThemeMode::System);
+            assert!(!ThemeMode::System.apply(&mut prefs, appearance));
+            assert!(ThemeMode::fixed(dark).apply(&mut prefs, appearance));
+            assert!(!prefs.follow_system);
+            assert!(!sync_system_theme(&mut prefs, opposite));
+            assert_eq!(prefs.dark, dark);
+        }
+    }
+
+    #[test]
+    fn following_reads_current_appearance_on_reopen_and_only_repaints_on_change() {
+        let mut prefs = Preferences {
+            dark: true,
+            follow_system: true,
+            ..Preferences::default()
+        };
+        for (appearance, dark, changed) in [
+            (WindowAppearance::Light, false, true),
+            (WindowAppearance::VibrantLight, false, false),
+            (WindowAppearance::VibrantDark, true, true),
+            (WindowAppearance::Dark, true, false),
+            (WindowAppearance::VibrantLight, false, true),
+        ] {
+            assert_eq!(sync_system_theme(&mut prefs, appearance), changed);
+            assert_eq!(prefs.dark, dark);
+            assert!(prefs.follow_system);
+        }
+        let manual = ThemeMode::fixed(!prefs.dark);
+        assert!(manual.apply(&mut prefs, WindowAppearance::Light));
+        assert!(prefs.dark && !prefs.follow_system);
+        assert!(!sync_system_theme(&mut prefs, WindowAppearance::Light));
+    }
+
+    #[test]
+    fn theme_focus_and_arrow_keys_match_the_visible_order() {
+        let mut i = ThemeMode::Dark as usize;
+        for expected in [ThemeMode::Light, ThemeMode::System, ThemeMode::Dark] {
+            i = interaction::radio_key("right", i, THEMES.len()).unwrap();
+            assert_eq!(THEMES[i].0, expected);
+            assert_eq!(i, expected as usize);
+        }
+    }
 }

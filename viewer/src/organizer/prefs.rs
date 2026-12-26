@@ -12,7 +12,10 @@ use std::{
 #[serde(default)]
 pub struct Preferences {
     pub root: Option<PathBuf>,
+    // Keep the effective color readable by earlier versions. Only an explicit
+    // opt-in should override it with the desktop appearance on launch.
     pub dark: bool,
+    pub follow_system: bool,
     pub reduce_motion: bool,
     pub sidebar: bool,
     pub details: bool,
@@ -43,6 +46,7 @@ impl Default for Preferences {
         Self {
             root: None,
             dark: true,
+            follow_system: false,
             reduce_motion: false,
             sidebar: true,
             details: true,

@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn layout_and_theme_keys_stop_at_group_boundaries_and_let_tab_exit() {
-        for n in [2, 4] {
+        for n in [super::super::THEMES.len(), super::super::VIEWS.len()] {
             for key in ["up", "left"] {
                 assert_eq!(radio_key(key, 0, n), Some(n - 1));
             }

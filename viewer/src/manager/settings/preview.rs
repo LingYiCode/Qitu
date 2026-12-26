@@ -199,11 +199,11 @@ impl Settings {
             .child(self.gallery_preview(width - 14., height - 12., t))
     }
 
-    pub(super) fn workspace_preview(&self, dark: bool, width: f32) -> Div {
+    pub(super) fn workspace_preview(&self, dark: bool, width: f32, max_height: f32) -> Div {
         let t = Theme::new(dark);
         let p = &self.prefs;
         let width = width.max(96.);
-        let height = (width * 0.4).clamp(76., 152.);
+        let height = (width * 0.4).min(max_height).clamp(76., 152.);
         let left = self.sidebar_visible();
         let right = p.details && !p.panels_hidden;
         let side = (width * 0.2).min(86.);

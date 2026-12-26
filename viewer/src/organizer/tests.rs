@@ -809,8 +809,9 @@ fn portable_marker_data_and_library_reject_redirects() {
 fn settings_round_trip_without_overwriting_corrupt_files() {
     let temp = Temp::new();
     let mut prefs = Preferences::read(&temp.0).unwrap();
-    assert!(prefs.dark && prefs.root.is_none());
+    assert!(prefs.dark && !prefs.follow_system && prefs.root.is_none());
     prefs.root = Some(temp.library().root);
+    prefs.follow_system = true;
     prefs.zoom = 230;
     prefs.layout = "grid".into();
     prefs.sidebar = false;
@@ -858,6 +859,8 @@ fn settings_upgrade_and_reset_keep_the_library() {
     assert!(!prefs.reduce_motion && !prefs.show_palette);
     assert_eq!(prefs.gap, 12);
     assert_eq!((prefs.sidebar_width, prefs.details_width), (220, 254));
+    assert!(!prefs.follow_system);
+    prefs.follow_system = true;
     prefs.sidebar_width = 367;
     prefs.details_width = 418;
     prefs.write(&temp.0).unwrap();

@@ -332,58 +332,104 @@ impl Settings {
         line
     }
 
-    fn themes(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    fn themes(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
         let t = Theme::new(self.prefs.dark);
+        let selected = ThemeMode::selected(&self.prefs);
+        let choice = |mode: ThemeMode, cx: &mut Context<Self>| {
+            let i = mode as usize;
+            let (_, id, title) = THEMES[i];
+            let checked = mode == selected;
+            self.command(id, title, Change::Theme(mode), cx)
+                .track_focus(&self.theme_focus[i].clone().tab_stop(checked))
+                .role(Role::RadioButton)
+                .aria_toggled(checked.into())
+                .rounded(px(9.))
+                .border_2()
+                .border_color(rgb(if checked { t.accent } else { t.line }))
+                .bg(rgb(if checked { t.active } else { t.bar }))
+                .focus_visible(move |d| d.border_color(rgb(t.ink)))
+        };
         let w = ((width - 12.) * 0.5).floor();
-        let mut choices = div()
-            .id("settings-themes")
-            .role(Role::RadioGroup)
-            .aria_label("界面主题")
-            .flex()
-            .gap(px(12.))
-            .w_full();
-        for (i, (dark, id, title)) in THEMES.into_iter().enumerate() {
-            let checked = self.prefs.dark == dark;
-            choices = choices.child(
-                self.command(id, title, Change::Theme(dark), cx)
-                    .track_focus(&self.theme_focus[i].clone().tab_stop(checked))
-                    .role(Role::RadioButton)
-                    .aria_toggled(checked.into())
-                    .flex_col()
-                    .w(px(w))
-                    .p(px(4.))
-                    .gap(px(4.))
-                    .rounded(px(9.))
-                    .border_2()
-                    .border_color(rgb(if checked { t.accent } else { t.line }))
-                    .bg(rgb(if checked { t.active } else { t.bar }))
-                    .focus_visible(move |d| d.border_color(rgb(t.ink)))
-                    .child(self.workspace_preview(dark, w - 12.))
-                    .child(
-                        div()
-                            .flex()
-                            .w_full()
-                            .h(px(32.))
-                            .px(px(8.))
-                            .items_center()
-                            .gap(px(6.))
-                            .child(icon(
-                                if dark { "moon" } else { "sun" },
-                                16.,
-                                if checked { t.accent } else { t.muted },
-                            ))
-                            .child(title)
-                            .child(div().flex_1())
-                            .when(checked, |d| d.child(icon("done", 16., t.accent))),
-                    ),
+        // Keyboard navigation reveals the group as a whole. In a short window
+        // reserve space for the header, footer, labels and the system row.
+        let max_height = height - 262.;
+        let previews = [ThemeMode::Dark, ThemeMode::Light].map(|mode| {
+            let dark = mode == ThemeMode::Dark;
+            let checked = selected == mode;
+            choice(mode, cx)
+                .flex_col()
+                .w(px(w))
+                .p(px(4.))
+                .gap(px(4.))
+                .child(self.workspace_preview(dark, w - 12., max_height))
+                .child(
+                    div()
+                        .flex()
+                        .w_full()
+                        .h(px(32.))
+                        .px(px(8.))
+                        .items_center()
+                        .gap(px(6.))
+                        .child(icon(
+                            if dark { "moon" } else { "sun" },
+                            16.,
+                            if checked { t.accent } else { t.muted },
+                        ))
+                        .child(THEMES[mode as usize].2)
+                        .child(div().flex_1())
+                        .when(checked, |d| d.child(icon("done", 16., t.accent))),
+                )
+        });
+        // Keep the large previews usable at the minimum settings width. The
+        // system option belongs to the same radio group and has one tab stop.
+        let follows = selected == ThemeMode::System;
+        let current = if self.system_dark {
+            "系统当前为深色"
+        } else {
+            "系统当前为浅色"
+        };
+        let system = choice(ThemeMode::System, cx)
+            .aria_description(current)
+            .w_full()
+            .h(px(42.))
+            .px(px(12.))
+            .gap(px(8.))
+            .child(icon(
+                "settings",
+                16.,
+                if follows { t.accent } else { t.muted },
+            ))
+            .child(THEMES[ThemeMode::System as usize].2)
+            .child(div().flex_1())
+            .child(
+                div()
+                    .text_color(rgb(t.muted))
+                    .text_size(px(12.))
+                    .child(current),
+            )
+            .child(
+                div()
+                    .size(px(16.))
+                    .flex_none()
+                    .when(follows, |d| d.child(icon("done", 16., t.accent))),
             );
-        }
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(heading("界面主题"))
-            .child(choices)
+            .child(
+                div()
+                    .id("settings-themes")
+                    .role(Role::RadioGroup)
+                    .aria_label("界面主题")
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .w_full()
+                    .child(div().w_full().flex().gap(px(12.)).children(previews))
+                    .child(system),
+            )
     }
 
     fn layouts(&self, width: f32, preview: Div, cx: &mut Context<Self>) -> Div {
@@ -482,9 +528,9 @@ impl Settings {
         let mut rows = Vec::new();
         if self.matches(
             Page::Appearance,
-            "界面主题 深色 浅色 白色 黑色 夜间 配色 明暗",
+            "界面主题 深色 浅色 跟随系统主题 自动切换 白色 黑色 夜间 配色 明暗",
         ) {
-            blocks.push(self.themes(width, cx));
+            blocks.push(self.themes(width, height, cx));
         }
         if self.matches(
             Page::Appearance,
@@ -557,7 +603,7 @@ impl Settings {
         }
         if !rows.is_empty() {
             if self.query.is_empty() {
-                blocks.push(self.workspace_preview(p.dark, width));
+                blocks.push(self.workspace_preview(p.dark, width, height));
             }
             blocks.push(card(t, std::mem::take(&mut rows)));
             if self.query.is_empty() {
@@ -851,7 +897,7 @@ impl Render for Settings {
         };
         let content = self.content(
             (width - side - 2. * padding).clamp(246., 726.),
-            window.viewport_size().height.into(),
+            crate::platform::content_height(window),
             cx,
         );
         self.groups.resize_with(content.len(), || cx.focus_handle());

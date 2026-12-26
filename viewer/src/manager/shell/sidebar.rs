@@ -511,6 +511,12 @@ impl Viewer {
             .navigation
             .prepare(&self.catalog, counts, &self.query.folder);
         let expanded = self.menu_open(Menu::Library);
+        let theme_tip = match (self.prefs.follow_system, self.prefs.dark) {
+            (true, true) => "切换到浅色并停止跟随系统",
+            (true, false) => "切换到深色并停止跟随系统",
+            (false, true) => "切换到浅色",
+            (false, false) => "切换到深色",
+        };
         let location = self
             .button("locations", "切换素材库", cx, |s, _, w, cx| {
                 s.show_menu(Menu::Library, point(px(8.), px(TOP + TOOLBAR - 4.)), w, cx)
@@ -598,14 +604,8 @@ impl Viewer {
                     cx,
                     |s, w, cx| s.toggle_theme(w, cx),
                 )
-                .workspace_tip(
-                    self,
-                    if self.prefs.dark {
-                        "切换到浅色"
-                    } else {
-                        "切换到深色"
-                    },
-                ),
+                .aria_description(theme_tip)
+                .workspace_tip(self, theme_tip),
             )
             .child(
                 self.button("help", "帮助与关于", cx, |s, e, w, cx| {
