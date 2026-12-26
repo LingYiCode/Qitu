@@ -421,12 +421,13 @@ impl Viewer {
                 .child(self.selection_preview(content_width, window, cx))
                 .child(self.rating_controls(false, cx));
         }
+        let tags = self.tags(id, content_width, window, cx);
         let item = self.catalog.asset(id);
         body = body
             .when(single && !item.colors.is_empty(), |d| {
                 d.child(self.palette(id, cx))
             })
-            .child(self.tags(id, content_width, window, cx))
+            .child(tags)
             .child(self.folders(id, cx))
             .when(single, |d| {
                 d.child(self.property_editor(id, Field::Note, cx))

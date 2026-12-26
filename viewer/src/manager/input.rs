@@ -69,6 +69,27 @@ impl Input {
         &self.editor.line.value
     }
 
+    pub(super) fn composing(&self) -> bool {
+        self.editor.marked.is_some()
+    }
+
+    pub(super) fn at_end(&self) -> bool {
+        self.editor.at_end()
+    }
+
+    /// Replace only the final token as one local undo step, without blurring.
+    pub(super) fn complete_suffix(
+        &mut self,
+        start: usize,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editor.replace_suffix(start, value) {
+            self.edited(window, cx);
+        }
+    }
+
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.editor.line.select(0, self.text().len());
         cx.notify();

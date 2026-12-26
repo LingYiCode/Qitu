@@ -42,6 +42,7 @@ mod review;
 mod settings;
 mod shell;
 mod storage;
+mod suggestions;
 use storage::{Destination, Picker, Work};
 
 const LIKE: &str = "加入收藏";
@@ -210,6 +211,7 @@ pub struct Viewer {
     theme: Theme,
     catalog: Catalog,
     counts: Option<Counts>,
+    tag_suggestions: suggestions::Suggestions,
     formats: Vec<String>,
     demo: Option<demo::DemoDir>,
     work: Option<Work>,
@@ -301,6 +303,7 @@ impl Viewer {
             navigation: Default::default(),
             catalog: Catalog::default(),
             counts: None,
+            tag_suggestions: Default::default(),
             formats: Vec::new(),
             demo: None,
             work: None,

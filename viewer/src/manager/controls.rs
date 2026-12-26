@@ -180,6 +180,7 @@ impl Viewer {
         // Do not deliver a held mouse press to its replacement on mouse-up.
         self.stale_press = true;
         self.selection_summary.set(None);
+        self.tag_suggestions.selection_changed();
         self.set_field(Field::Search, &self.query.text, cx);
         let selected = self
             .catalog
@@ -229,7 +230,13 @@ impl Viewer {
             }
             (Field::Prompt, InputEvent::Change) => self.update_quick(cx),
             (Field::Prompt, InputEvent::Blur) => {}
-            (_, InputEvent::Change) => self.draft = Some(field),
+            (_, InputEvent::Change) => {
+                if field == Field::Tags {
+                    self.tag_suggestions.invalidate();
+                    self.stale_press = true;
+                }
+                self.draft = Some(field);
+            }
             (_, InputEvent::Cancel) => {
                 self.draft = None;
                 self.sync_inputs(cx);
@@ -308,7 +315,7 @@ impl Viewer {
             Field::Title => Edit::Rename(value.trim().to_owned()),
             Field::Tags => Edit::AddTags(
                 value
-                    .split([',', '，', ';', '；'])
+                    .split(suggestions::SEPARATORS)
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned)

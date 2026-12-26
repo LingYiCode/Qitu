@@ -62,8 +62,90 @@ impl Viewer {
             )
     }
 
+    fn recommended_tags(&mut self, cx: &App) -> &[SharedString] {
+        let input = self.field(Field::Tags);
+        self.tag_suggestions.list(
+            &self.counts.as_ref().expect("active library").tags,
+            self.selection
+                .iter()
+                .map(|&id| self.catalog.asset(id).tags.as_slice()),
+            input.read(cx).text(),
+        )
+    }
+
+    fn complete_tag(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.field(Field::Tags);
+        let text = input.read(cx).text();
+        let start = text.len() - suggestions::fragment(text).len();
+        input.update(cx, |field, cx| {
+            field.complete_suffix(start, &format!("{name}，"), window, cx);
+        });
+    }
+
+    fn completion_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = &event.keystroke;
+        let input = self.field(Field::Tags);
+        let field = input.read(cx);
+        if key.key == "right"
+            && !event.is_held
+            && key.modifiers == Default::default()
+            && self.work.is_none()
+            && self.draft == Some(Field::Tags)
+            && field.is_focused(window)
+            && field.at_end()
+            && !suggestions::fragment(field.text()).is_empty()
+            && let Some(name) = self.recommended_tags(cx).first().cloned()
+        {
+            cx.stop_propagation();
+            window.prevent_default();
+            self.complete_tag(&name, window, cx);
+        }
+    }
+
+    // button_base commits open editors. While completing a tag the draft must
+    // stay focused and editable, even when the active filter depends on tags.
+    fn suggestion_click(
+        &mut self,
+        name: &str,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.work.is_some()
+            || self.selection.is_empty()
+            || event.click_count() > 1
+            || self.stale_press && matches!(event, ClickEvent::Mouse(_))
+        {
+            return;
+        }
+        let input = self.field(Field::Tags);
+        let field = input.read(cx);
+        if field.composing() {
+            return;
+        }
+        if self.draft == Some(Field::Tags) && !field.text().is_empty() {
+            if field.is_focused(window)
+                && self
+                    .recommended_tags(cx)
+                    .iter()
+                    .any(|tag| tag.as_ref() == name)
+            {
+                self.complete_tag(name, window, cx);
+            }
+        } else if self.prepare_click(event, window, cx) {
+            self.focus.focus(window, cx);
+            self.popup = None;
+            self.edit(Edit::AddTags(vec![name.to_owned()]), cx);
+        }
+    }
+
     pub(super) fn tags(
-        &self,
+        &mut self,
         id: usize,
         width: f32,
         window: &Window,
@@ -97,7 +179,7 @@ impl Viewer {
                 .h(px(24.))
                 .child(label),
             );
-        } else {
+        } else if !focused {
             heading = heading.child(
                 self.button("focus-tags", "编辑标签", cx, |s, _, window, cx| {
                     s.focus_input(Field::Tags, window, cx);
@@ -118,45 +200,76 @@ impl Viewer {
                 ),
             );
         }
-        let suggestions = self
-            .counts
-            .as_ref()
-            .unwrap()
-            .tags
-            .keys()
-            .take(32)
-            .filter(|name| !single || !row.tags.contains(name))
-            .take(5)
+        let field = input.read(cx);
+        let draft = self.draft == Some(Field::Tags) && !field.text().is_empty();
+        let keyboard =
+            draft && focused && field.at_end() && !suggestions::fragment(field.text()).is_empty();
+        let session = self.catalog.session;
+        let action = if draft {
+            "补全标签"
+        } else {
+            "添加标签"
+        };
+        let names = self.recommended_tags(cx).to_vec();
+        let suggestions = names
+            .iter()
             .enumerate()
             .map(|(i, name)| {
                 let tag = name.clone();
-                self.button(
-                    ("suggest", i),
-                    format!("添加标签 {name}"),
-                    cx,
-                    move |s, _, _, cx| s.edit(Edit::AddTags(vec![tag.clone()]), cx),
-                )
-                .min_w_0()
-                .max_w(px(width - 2.))
-                .overflow_hidden()
-                .workspace_tip(self, format!("添加标签「{name}」"))
-                .gap(px(4.))
-                .px(px(6.))
-                .h(px(24.))
-                .rounded(px(4.))
-                .bg(rgb(t.soft))
-                .text_color(rgb(t.muted))
-                .text_size(px(12.))
-                .child(icon("larger", 11., t.muted))
-                .child(
-                    div()
-                        .min_w_0()
-                        .max_w(px(width - 30.))
-                        .truncate()
-                        .child(name.clone()),
-                )
+                let shortcut = i == 0 && keyboard;
+                div()
+                    .id(("suggest", i))
+                    .role(Role::Button)
+                    .aria_label(format!("{action} {name}"))
+                    .when(shortcut, |d| d.aria_keyshortcuts("ArrowRight"))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .capture_any_mouse_down(cx.listener(Self::begin_press))
+                    .on_click(cx.listener(move |s, event: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        if s.catalog.session == session && s.catalog.current() == Some(id) {
+                            s.suggestion_click(&tag, event, window, cx);
+                        }
+                    }))
+                    .min_w_0()
+                    .max_w(px(width - 2.))
+                    .overflow_hidden()
+                    .workspace_tip(self, format!("{action}「{name}」"))
+                    .gap(px(4.))
+                    .px(px(6.))
+                    .h(px(24.))
+                    .rounded(px(4.))
+                    .bg(rgb(t.soft))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .active(move |d| d.bg(rgb(t.active)))
+                    .text_color(rgb(t.muted))
+                    .text_size(px(12.))
+                    .child(icon("larger", 11., t.muted))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .max_w(px(width - 30.))
+                            .truncate()
+                            .child(name.clone()),
+                    )
             })
             .collect::<Vec<_>>();
+        if keyboard && !suggestions.is_empty() {
+            let hint = if width < 210. && (!single || count > SHOWN) {
+                "→ 补全"
+            } else {
+                "→ 补全首项"
+            };
+            heading = heading.child(
+                div()
+                    .flex_none()
+                    .text_size(px(11.))
+                    .text_color(rgb(t.muted))
+                    .child(hint),
+            );
+        }
         div()
             .text_size(px(12.))
             .pb(px(8.))
@@ -210,12 +323,18 @@ impl Viewer {
                                 ),
                         )
                     })
-                    .child(div().text_color(rgb(t.ink)).child(input)),
+                    .child(
+                        div()
+                            .text_color(rgb(t.ink))
+                            .capture_key_down(cx.listener(Self::completion_key))
+                            .child(input),
+                    ),
             )
             .when(!suggestions.is_empty(), |d| {
                 d.child(
                     div()
                         .id(("suggested-tags", id))
+                        .track_scroll(&self.tag_suggestions.scroll)
                         .flex()
                         .mt(px(6.))
                         .max_h(px(52.))

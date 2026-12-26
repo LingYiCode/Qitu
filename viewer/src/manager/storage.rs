@@ -240,6 +240,7 @@ impl Viewer {
                             s.persist(cx);
                         }
                         s.counts = Some(counts);
+                        s.tag_suggestions = Default::default();
                         s.formats = formats;
                         s.catalog.folders = rows;
                         s.catalog.library = Some(lib);
@@ -476,6 +477,7 @@ impl Viewer {
             let _ = weak.update(cx, |s, cx| {
                 s.work = None;
                 s.counts = Some(counts);
+                s.tag_suggestions = Default::default();
                 if let Some(rows) = rows {
                     s.catalog.folders = rows;
                 }
@@ -556,8 +558,15 @@ impl Viewer {
         let Some(lib) = self.catalog.library.as_mut() else {
             return EditResult::Failed;
         };
+        let changes_tags = matches!(
+            edit,
+            Edit::AddTags(_) | Edit::Tags(_) | Edit::RemoveTags(_) | Edit::Trash(_)
+        );
         match lib.apply_and_refresh(&ids, edit, &self.query, &mut self.counts) {
             Ok(same_rows) => {
+                if changes_tags {
+                    self.tag_suggestions = Default::default();
+                }
                 let current = self.catalog.current();
                 if same_rows && self.catalog.can_reuse_selection(&self.selection) {
                     // Keep the existing tiles and selection. Mirror rebuild's
@@ -599,6 +608,7 @@ impl Viewer {
             match lib.undo() {
                 Ok(_) => {
                     self.counts = Some(lib.counts());
+                    self.tag_suggestions = Default::default();
                     if self.catalog.folders.len() != lib.folders.len() {
                         self.catalog.folders = quick::folder_rows(&lib.folders);
                     }

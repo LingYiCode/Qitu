@@ -105,6 +105,20 @@ impl Editor {
         }
     }
 
+    pub fn at_end(&self) -> bool {
+        self.marked.is_none()
+            && self.line.caret == self.line.value.len()
+            && self.line.selected().is_empty()
+    }
+
+    pub fn replace_suffix(&mut self, start: usize, value: &str) -> bool {
+        if self.marked.is_some() || !self.line.value.is_char_boundary(start) {
+            return false;
+        }
+        let range = self.line.to_utf16(start..self.line.value.len());
+        self.replace(Some(range), value, false, None)
+    }
+
     pub fn history(&mut self, redo: bool) -> bool {
         let (from, to) = if redo {
             (&mut self.redo, &mut self.undo)
@@ -171,5 +185,37 @@ impl Editor {
             None
         };
         self.replace(range, "", false, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completion_is_one_undo_step_after_multibyte_text_and_preserves_the_prefix() {
+        let mut editor = Editor::new("🌄, 旅途；风");
+        assert!(editor.at_end());
+        assert!(editor.replace_suffix("🌄, 旅途；".len(), "风景摄影，"));
+        assert_eq!(editor.line.value, "🌄, 旅途；风景摄影，");
+        assert!(editor.at_end());
+        assert!(editor.history(false));
+        assert_eq!(editor.line.value, "🌄, 旅途；风");
+        assert!(editor.history(true));
+        assert_eq!(editor.line.value, "🌄, 旅途；风景摄影，");
+    }
+
+    #[test]
+    fn right_arrow_must_leave_selections_cursor_movement_and_composition_alone() {
+        let mut editor = Editor::new("风景");
+        editor.line.select(0, "风景".len());
+        assert!(!editor.at_end());
+        editor.line.select(0, 0);
+        assert!(!editor.at_end());
+        editor.line.move_to(editor.line.value.len(), false);
+        assert!(editor.replace(None, "shan", true, None));
+        assert!(!editor.at_end());
+        assert!(!editor.replace_suffix(0, "山野，"));
+        assert_eq!(editor.line.value, "风景shan");
     }
 }
