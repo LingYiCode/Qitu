@@ -4,6 +4,34 @@ use super::*;
 
 const DURATION: Duration = Duration::from_millis(150);
 
+pub(super) fn can_animate(motion: bool, from: View, to: View) -> bool {
+    // List rows are text first and have no matching photo rectangle to interpolate.
+    motion && from != View::List && to != View::List
+}
+
+pub(super) fn zoom_pin(
+    layout: &Layout,
+    scroll: f32,
+    cursor: Point<f32>,
+    painted: Option<&[(usize, Tile)]>,
+) -> Option<(usize, f32, f32)> {
+    let (index, tile) = if let Some(tiles) = painted {
+        // Later cards paint on top. A gap in this frame must not hit a future card.
+        tiles.iter().rev().copied().find(|(_, t)| {
+            cursor.x >= t.x && cursor.x < t.x + t.w && cursor.y >= t.y && cursor.y < t.y + t.h
+        })?
+    } else {
+        let index = layout.hit(cursor.x, scroll + cursor.y)?;
+        let mut tile = layout.tiles[index];
+        tile.y -= scroll;
+        (index, tile)
+    };
+    if scroll <= 0. && tile.y <= 0. {
+        return None;
+    }
+    Some((index, (cursor.y - tile.y) / tile.h, cursor.y))
+}
+
 pub(in crate::app) struct Transition {
     began: Option<Instant>,
     from: Vec<(usize, Tile)>,
@@ -133,6 +161,72 @@ mod tests {
                 [next.x, next.y, next.w, next.h]
             );
         }
+    }
+
+    #[test]
+    fn wheel_zoom_uses_the_visible_photo_and_fraction_at_both_interruptions() {
+        let masonry = layout(View::Masonry, 100_000);
+        let grid = layout(View::Grid, 100_000);
+        let index = 54_321;
+        let old_scroll = masonry.tiles[index].y - 96.;
+        let scroll = grid.tiles[index].y - 96.;
+        let start = Instant::now();
+        let mut transition = Transition::start(&masonry, old_scroll, HEIGHT, None);
+        transition.advance(start);
+        for ms in [45, 105] {
+            transition.advance(start + Duration::from_millis(ms));
+            let painted = visible_tiles(&grid, scroll, HEIGHT, Some(&transition));
+            let &(_, tile) = painted.iter().find(|&&(i, _)| i == index).unwrap();
+            let cursor = point(tile.x + tile.w * 0.5, tile.y + tile.h * 0.5);
+            let (id, fraction, local) = zoom_pin(&grid, scroll, cursor, Some(&painted)).unwrap();
+            assert_eq!(id, index);
+            assert!((fraction - 0.5).abs() < 0.001);
+            assert_eq!(local, cursor.y);
+            assert_ne!(
+                zoom_pin(&grid, scroll, cursor, None),
+                Some((id, fraction, local))
+            );
+        }
+    }
+
+    #[test]
+    fn moving_cards_hit_the_topmost_photo_and_leave_gaps_empty() {
+        let grid = layout(View::Grid, 100);
+        let back = Tile {
+            x: 10.,
+            y: 10.,
+            w: 80.,
+            h: 120.,
+        };
+        let front = Tile {
+            x: 20.,
+            y: 40.,
+            ..back
+        };
+        let painted = [(1, back), (2, front)];
+        let hit = |x, y| zoom_pin(&grid, 10., point(x, y), Some(&painted));
+        assert_eq!(hit(20., 40.), Some((2, 0., 40.)));
+        assert_eq!(hit(50., 100.), Some((2, 0.5, 100.)));
+        assert_eq!(hit(10., 10.), Some((1, 0., 10.)));
+        assert!(hit(100., 100.).is_none());
+        assert!(hit(50., 160.).is_none());
+        assert!(hit(2., 2.).is_none());
+    }
+
+    #[test]
+    fn reduced_motion_and_list_changes_skip_interpolation() {
+        assert!(can_animate(true, View::Grid, View::Masonry));
+        assert!(!can_animate(false, View::Grid, View::Masonry));
+        assert!(!can_animate(true, View::Grid, View::List));
+        assert!(!can_animate(true, View::List, View::Justified));
+        let grid = layout(View::Grid, 100);
+        let tile = grid.tiles[0];
+        let cursor = point(tile.w * 0.5, tile.h * 0.25);
+        assert!(zoom_pin(&grid, 0., cursor, None).is_none());
+        assert_eq!(
+            zoom_pin(&grid, tile.h * 0.25, cursor, None),
+            Some((0, 0.5, cursor.y))
+        );
     }
 
     #[test]

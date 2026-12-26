@@ -8,7 +8,7 @@ mod drag;
 mod transition;
 pub(super) use drag::DragAssets;
 pub(super) use transition::Transition;
-use transition::visible_tiles;
+use transition::{visible_tiles, zoom_pin};
 
 const HEADROOM: f32 = 4.;
 const TAIL: f32 = 8.;
@@ -19,39 +19,27 @@ impl Viewer {
         if self.view == view {
             return;
         }
-        // Only interpolate photos between compatible layouts. List rows are text first.
-        self.transition = (self.motion
-            && !self.layout.tiles.is_empty()
-            && self.view != View::List
-            && view != View::List)
-            .then(|| {
-                Transition::start(
-                    &self.layout,
-                    self.scroll,
-                    self.canvas.size.height,
-                    self.transition.as_ref(),
-                )
-            });
+        self.transition = (!self.layout.tiles.is_empty()
+            && transition::can_animate(self.motion, self.view, view))
+        .then(|| {
+            Transition::start(
+                &self.layout,
+                self.scroll,
+                self.canvas.size.height,
+                self.transition.as_ref(),
+            )
+        });
         self.view = view;
         self.prefs.layout = view.key().into();
         self.persist(cx);
     }
 
-    pub(super) fn set_density(&mut self, target: f32, cursor: Option<Point<Pixels>>) {
+    pub(super) fn set_density(&mut self, target: f32, pin: Option<(usize, f32, f32)>) {
         let target = target.clamp(128., 328.).round() as u32;
         if target == self.prefs.zoom || self.view == View::List {
             return;
         }
-        self.pin = cursor.and_then(|p| {
-            let x = f32::from(p.x) - self.canvas.origin.x;
-            let y = f32::from(p.y) - self.canvas.origin.y;
-            let index = self.layout.hit(x, self.scroll + y)?;
-            let tile = self.layout.tiles[index];
-            if self.scroll <= 0. && tile.y <= 0. {
-                return None;
-            }
-            Some((index, (self.scroll + y - tile.y) / tile.h, y))
-        });
+        self.pin = pin;
         self.prefs.zoom = target;
         self.transition = None;
     }
@@ -323,23 +311,39 @@ impl Viewer {
                     .bg(rgb(t.edge))
                     .group_hover("scroll-thumb", |d| d.bg(rgb(t.muted))),
             );
+        let surface = surface.children(tiles.iter().map(|&(index, mut tile)| {
+            tile.y += HEADROOM;
+            self.card(index, tile, window, cx)
+        }));
+        // Keep only the moving frame's existing visible tiles with its event handler.
+        // Several wheel events can arrive before the next paint.
+        let painted = self.transition.is_some().then_some(tiles);
+        let origin = self.canvas.origin;
         surface
-            .on_scroll(cx.listener(|s, e: &ScrollEvent, _, cx| {
-                s.peeking = false;
+            .on_scroll(cx.listener(move |s, e: &ScrollEvent, _, cx| {
+                cx.stop_propagation();
                 let delta = f32::from(e.delta.pixel_delta(px(36.)).y);
+                if delta == 0. {
+                    return;
+                }
+                s.peeking = false;
                 if e.modifiers.alt || e.modifiers.control {
                     let before = s.prefs.zoom;
-                    s.set_density(before as f32 + delta.clamp(-20., 20.), Some(e.position));
+                    let cursor = point(
+                        f32::from(e.position.x) - origin.x,
+                        f32::from(e.position.y) - origin.y,
+                    );
+                    let pin = zoom_pin(&s.layout, scroll, cursor, painted.as_deref());
+                    s.set_density(before as f32 + delta.clamp(-20., 20.), pin);
                     if s.prefs.zoom != before {
                         s.persist(cx);
                     }
                 } else {
                     s.pin = None;
                     s.scroll = (s.scroll - delta).max(0.);
+                    s.transition = None;
                 }
-                s.transition = None;
                 s.reveal = false;
-                cx.stop_propagation();
                 cx.notify();
             }))
             .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
@@ -365,10 +369,6 @@ impl Viewer {
                 MouseButton::Left,
                 cx.listener(|s, _, _, _| s.scroll_drag = None),
             )
-            .children(tiles.into_iter().map(|(index, mut tile)| {
-                tile.y += HEADROOM;
-                self.card(index, tile, window, cx)
-            }))
             .when(max_scroll > 0., |d| d.child(thumb))
             .into_any_element()
     }
