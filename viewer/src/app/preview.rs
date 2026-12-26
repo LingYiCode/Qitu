@@ -53,13 +53,24 @@ fn clamp_pan(pan: Point<f32>, photo: Size<f32>, viewport: Size<f32>, zoom: f32) 
     )
 }
 
+// Favorites can also move to another picture in a filtered library.
+fn navigate(
+    action: fn(&mut Viewer, &mut Context<Viewer>),
+) -> impl Fn(&mut Viewer, &mut Window, &mut Context<Viewer>) {
+    move |viewer, window, cx| {
+        if !viewer.protect_annotation(Some(window), cx) {
+            action(viewer, cx);
+        }
+    }
+}
+
 fn tool(
     name: &'static str,
     label: &'static str,
     liked: bool,
-    action: fn(&mut Viewer, &mut Context<Viewer>),
+    action: impl Fn(&mut Viewer, &mut Window, &mut Context<Viewer>) + 'static,
     cx: &mut Context<Viewer>,
-) -> impl IntoElement + use<> {
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(name)
         .role(Role::Button)
@@ -74,8 +85,8 @@ fn tool(
         .items_center()
         .justify_center()
         .child(icon(name, if liked { LIKED } else { 0xf3f4fc }))
-        .on_click(cx.listener(move |s, _, _, cx| {
-            action(s, cx);
+        .on_click(cx.listener(move |s, _, w, cx| {
+            action(s, w, cx);
             cx.notify();
         }))
 }
@@ -220,7 +231,7 @@ impl Viewer {
                 "close",
                 "返回图库 Esc",
                 false,
-                |s, cx| s.show_preview(false, cx),
+                navigate(|s, cx| s.show_preview(false, cx)),
                 cx,
             ))
             .child(
@@ -235,7 +246,7 @@ impl Viewer {
                 "heart",
                 if liked { super::UNLIKE } else { super::LIKE },
                 liked,
-                |s, cx| s.favorite(s.catalog.selected, cx),
+                navigate(|s, cx| s.favorite(s.catalog.selected, cx)),
                 cx,
             ));
         let (tools, annotations) = self.preview_annotations(photo_bounds, viewport, window, cx);
@@ -337,10 +348,10 @@ impl Viewer {
                 "previous",
                 "上一张",
                 false,
-                |s, _| s.select(s.catalog.selected.saturating_sub(1)),
+                navigate(|s, _| s.select(s.catalog.selected.saturating_sub(1))),
                 cx,
             ))
-            .child(tool("smaller", "缩小", false, |s, _| s.resize(-1.), cx))
+            .child(tool("smaller", "缩小", false, |s, _, _| s.resize(-1.), cx))
             .child(
                 div()
                     .id("actual")
@@ -366,13 +377,19 @@ impl Viewer {
                         cx.notify();
                     })),
             )
-            .child(tool("larger", "放大", false, |s, _| s.resize(1.), cx))
-            .child(tool("fit", "适应窗口 0", false, |s, _| s.reset_zoom(), cx))
+            .child(tool("larger", "放大", false, |s, _, _| s.resize(1.), cx))
+            .child(tool(
+                "fit",
+                "适应窗口 0",
+                false,
+                |s, _, _| s.reset_zoom(),
+                cx,
+            ))
             .child(tool(
                 "next",
                 "下一张",
                 false,
-                |s, _| s.select(s.catalog.selected + 1),
+                navigate(|s, _| s.select(s.catalog.selected + 1)),
                 cx,
             ))
             .child(div().flex_1().text_right().child(if width >= 880. {

@@ -415,6 +415,9 @@ impl Viewer {
             self.message("请等待当前操作完成后再退出。", cx);
             return false;
         }
+        if self.protect_annotation(None, cx) {
+            return false;
+        }
         matches!(
             self.save_input(cx),
             controls::Commit::Ready | controls::Commit::SelectionChanged

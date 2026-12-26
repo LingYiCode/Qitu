@@ -103,6 +103,10 @@ pub struct Viewer {
 
 impl Viewer {
     // The companion shares the image stage but never edits a user's library.
+    fn protect_annotation(&mut self, _: Option<&mut Window>, _: &mut Context<Self>) -> bool {
+        false
+    }
+
     fn preview_annotations(
         &mut self,
         _: Option<Bounds<f32>>,

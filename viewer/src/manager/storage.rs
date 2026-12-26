@@ -306,6 +306,11 @@ impl Viewer {
                     }
                     return;
                 }
+                if matches!(&selected, Ok(Ok(Some(paths))) if !paths.is_empty())
+                    && s.protect_annotation(None, cx)
+                {
+                    return;
+                }
                 match selected {
                     Ok(Ok(Some(paths))) if !paths.is_empty() => match kind {
                         Picker::Open => s.open(Destination::Existing(paths[0].clone()), vec![], cx),
@@ -339,7 +344,7 @@ impl Viewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit_input(window, cx) {
+        if self.protect_annotation(Some(window), cx) || !self.commit_input(window, cx) {
             return;
         }
         self.close_compare(cx);

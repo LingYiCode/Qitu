@@ -25,7 +25,7 @@ enum Mode {
         asset: usize,
         region: Region,
         input: Entity<Input>,
-        invalid: bool,
+        warning: Option<&'static str>,
     },
     Read(String),
 }
@@ -33,6 +33,10 @@ enum Mode {
 struct Drag {
     start: [f64; 2],
     region: Region,
+}
+
+fn unfinished(text: &str, composing: bool) -> bool {
+    composing || !text.trim().is_empty()
 }
 
 fn outline(r: Picture) -> Div {
@@ -49,6 +53,28 @@ fn outline(r: Picture) -> Div {
 }
 
 impl Viewer {
+    // Leaving an image is never an implicit save. The native picker can also
+    // finish after this editor opened, without a Window available to refocus.
+    pub(super) fn protect_annotation(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Mode::Write { input, warning, .. } = &mut self.annotations.mode else {
+            return false;
+        };
+        let editor = input.read(cx);
+        if !unfinished(editor.text(), editor.composing()) {
+            return false;
+        }
+        *warning = Some("请先保存或取消标注");
+        if let Some(window) = window {
+            input.update(cx, |f, cx| f.focus(window, cx));
+        }
+        cx.notify();
+        true
+    }
+
     pub(super) fn reveal_annotation(&mut self, id: usize, mark_id: &str, cx: &mut Context<Self>) {
         if self.catalog.current() != Some(id) || self.catalog.library.is_none() {
             return;
@@ -100,14 +126,14 @@ impl Viewer {
         };
         let input = cx.new(|cx| Input::new("", "输入区域说明", cx));
         cx.subscribe_in(&input, window, |s, source, event, window, cx| {
-            if let Mode::Write { input, invalid, .. } = &mut s.annotations.mode
+            if let Mode::Write { input, warning, .. } = &mut s.annotations.mode
                 && input == source
             {
                 match event {
                     InputEvent::Submit => s.save_annotation(window, cx),
                     InputEvent::Cancel => s.close_annotation(window, cx),
-                    InputEvent::Change if *invalid => {
-                        *invalid = false;
+                    InputEvent::Change if warning.is_some() => {
+                        *warning = None;
                         cx.notify();
                     }
                     _ => {}
@@ -120,7 +146,7 @@ impl Viewer {
             asset,
             region,
             input,
-            invalid: false,
+            warning: None,
         };
         cx.notify();
     }
@@ -130,7 +156,7 @@ impl Viewer {
             asset,
             region,
             input,
-            invalid,
+            warning,
         } = &mut self.annotations.mode
         else {
             return;
@@ -143,7 +169,7 @@ impl Viewer {
         let text = input.read(cx).text().trim();
         if text.is_empty() {
             input.update(cx, |f, cx| f.focus(window, cx));
-            *invalid = true;
+            *warning = Some("请填写区域说明");
             cx.notify();
             return;
         }
@@ -430,15 +456,15 @@ impl Viewer {
             Mode::Write {
                 region,
                 input,
-                invalid,
+                warning,
                 ..
             } => {
                 let area = photo.project(*region);
                 layer = layer.child(outline(area)).child(
                     self.annotation_bar(width, bottom(area))
                         .child(div().flex_1().min_w_0().child(input.clone()))
-                        .when(*invalid, |d| {
-                            d.child(div().text_color(rgb(0xff9ea8)).child("请填写区域说明"))
+                        .when_some(*warning, |d, text| {
+                            d.child(div().text_color(rgb(0xffb890)).child(text))
                         })
                         .child(
                             self.button("save-area", "保存标注 Enter", cx, |s, _, w, cx| {
@@ -554,5 +580,19 @@ impl Viewer {
             }
         }
         (tools, Some(layer.into_any_element()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaving_an_image_protects_unsubmitted_text_and_ime_composition() {
+        assert!(!unfinished("", false));
+        assert!(!unfinished(" 　", false));
+        assert!(unfinished("   留给这张图片  ", false));
+        assert!(unfinished("", true));
+        assert!(unfinished("bei", true));
     }
 }
