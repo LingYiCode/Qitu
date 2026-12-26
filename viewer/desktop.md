@@ -77,6 +77,8 @@ install -Dm644 Qitu.desktop "$data/applications/Qitu.desktop"
 | 回收 | 按 `Delete` 移入回收站，在回收站再按可恢复。按 `Ctrl+Z` 撤销上一步编辑                             |
 | 浏览 | `Alt+滚轮` 或 `Ctrl+滚轮` 调整缩略图大小，按住 `Z` 滑过图片速览，松开退出                          |
 
+如果桌面环境用 `Alt+滚轮` 切换工作区，请改用 `Ctrl+滚轮` 调整缩略图。
+
 这些快捷键适用于图库。按 `F1` 可查看帮助。编辑文本时按 `Enter` 保存、`Esc` 取消。焦点在搜索框或详情输入框中时，可用 `Tab` 和 `Shift+Tab` 切换可见的输入框。
 
 ### 选图与对比
