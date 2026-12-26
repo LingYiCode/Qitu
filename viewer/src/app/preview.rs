@@ -6,11 +6,52 @@ use crate::{
 };
 use gpui::{
     Animation, AnimationExt, AnyElement, Bounds, Context, CursorStyle, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Role, ScrollEvent, Window, div, ease_in_out, point, prelude::*, px, rgb, size,
+    MouseMoveEvent, Pixels, Point, Role, ScrollDelta, ScrollEvent, Size, Window, div, ease_in_out,
+    point, prelude::*, px, rgb, size,
 };
 use qitu_view::decode::{PREVIEW_EDGE, THUMB_EDGE};
 use qitu_view::organizer::MediaSource;
 use std::time::Duration;
+
+// A horizontal trackpad gesture must not leave 1:1 mode via resize(0).
+fn wheel_steps(delta: ScrollDelta) -> Option<f32> {
+    let y = f32::from(delta.pixel_delta(px(24.)).y);
+    (y.is_finite() && y != 0.).then(|| (y / 72.).clamp(-2., 2.))
+}
+
+fn anchored_pan(
+    viewport: Bounds<f32>,
+    photo: Option<Bounds<f32>>,
+    cursor: Point<Pixels>,
+    pan: Point<f32>,
+    ratio: f32,
+) -> Point<f32> {
+    // The rendered image and its annotation layer share viewport-local bounds.
+    // Keep the pan itself unsnapped so fractional wheel steps accumulate.
+    let local = cursor.map(f32::from) - viewport.origin;
+    let anchor = if photo.is_some_and(|rect| rect.contains(&local)) {
+        local - viewport.size.center()
+    } else {
+        Point::default()
+    };
+    anchor + (pan - anchor) * ratio
+}
+
+fn clamp_pan(pan: Point<f32>, photo: Size<f32>, viewport: Size<f32>, zoom: f32) -> Point<f32> {
+    if zoom <= 1. {
+        return Point::default();
+    }
+    // On a short axis the anchor can use the existing margins without cropping
+    // either edge. On a long axis the image must still cover the viewport.
+    let axis = |value: f32, span: f32, area: f32| {
+        let limit = (span - area).abs() / 2.;
+        value.clamp(-limit, limit)
+    };
+    point(
+        axis(pan.x, photo.width, viewport.width),
+        axis(pan.y, photo.height, viewport.height),
+    )
+}
 
 fn tool(
     name: &'static str,
@@ -49,6 +90,7 @@ impl Viewer {
         let width = (f32::from(window.viewport_size().width) - 32.).max(1.);
         let height = (crate::platform::content_height(window) - 136.).max(1.);
         let viewport_top = 74. + crate::platform::title_height(window);
+        let viewport = Bounds::new(point(16., viewport_top), size(width, height));
         let dpi = window.scale_factor();
         let mut dimensions = String::new();
         let mut label = if self.actual { "1:1" } else { "适应" }.to_string();
@@ -129,12 +171,10 @@ impl Viewer {
                     label = format!("{:.0}%", scale * dpi * 100.);
                 }
                 let (pw, ph) = (w as f32 * scale, h as f32 * scale);
-                let clamp = |v: f32, size: f32, area: f32| {
-                    let max = ((size - area) / 2.).max(0.);
-                    v.clamp(-max, max)
-                };
-                self.pan.x = clamp(self.pan.x, pw, width);
-                self.pan.y = clamp(self.pan.y, ph, height);
+                self.pan = clamp_pan(self.pan, size(pw, ph), viewport.size, self.zoom);
+                if self.zoom <= 1. {
+                    self.drag = None;
+                }
                 let left = (((width - pw) / 2. + self.pan.x + 16.) * dpi).round() / dpi - 16.;
                 let top = (((height - ph) / 2. + self.pan.y + viewport_top) * dpi).round() / dpi
                     - viewport_top;
@@ -198,10 +238,6 @@ impl Viewer {
                 |s, cx| s.favorite(s.catalog.selected, cx),
                 cx,
             ));
-        let viewport = Bounds {
-            origin: point(16., viewport_top),
-            size: size(width, height),
-        };
         let (tools, annotations) = self.preview_annotations(photo_bounds, viewport, window, cx);
         let stage = div()
             .relative()
@@ -220,22 +256,31 @@ impl Viewer {
                 })
             })
             .on_scroll(cx.listener(move |s, event: &ScrollEvent, _, cx| {
-                let delta = (f32::from(event.delta.pixel_delta(px(24.)).y) / 72.).clamp(-2., 2.);
-                let before = s.zoom;
-                s.resize(delta);
-                let ratio = s.zoom / before;
-                let x = f32::from(event.position.x) - 16. - width / 2.;
-                let y = f32::from(event.position.y) - viewport_top - height / 2.;
-                s.pan = point(x + (s.pan.x - x) * ratio, y + (s.pan.y - y) * ratio);
                 cx.stop_propagation();
+                let Some(steps) = wheel_steps(event.delta) else {
+                    return;
+                };
+                let before = s.zoom;
+                s.resize(steps);
+                if (s.zoom - 1.).abs() <= 8. * f32::EPSILON {
+                    s.zoom = 1.;
+                }
+                s.pan = anchored_pan(
+                    viewport,
+                    photo_bounds,
+                    event.position,
+                    s.pan,
+                    s.zoom / before,
+                );
                 cx.notify();
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
                     if e.click_count == 2 {
                         if s.zoom == 1. && !s.actual {
                             s.zoom = 2.;
+                            s.pan = anchored_pan(viewport, photo_bounds, e.position, s.pan, s.zoom);
                         } else {
                             s.reset_zoom();
                         }
@@ -245,11 +290,16 @@ impl Viewer {
                     cx.notify();
                 }),
             )
-            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
                 if let Some(prior) = s.drag {
                     if e.pressed_button == Some(MouseButton::Left) {
-                        s.pan.x += f32::from(e.position.x - prior.x);
-                        s.pan.y += f32::from(e.position.y - prior.y);
+                        // Drag only along overflowing axes, retaining any zoom anchor on the other.
+                        if photo_bounds.is_some_and(|b| b.size.width > width) {
+                            s.pan.x += f32::from(e.position.x - prior.x);
+                        }
+                        if photo_bounds.is_some_and(|b| b.size.height > height) {
+                            s.pan.y += f32::from(e.position.y - prior.y);
+                        }
                         s.drag = Some(e.position);
                     } else {
                         s.drag = None;
@@ -342,5 +392,82 @@ impl Viewer {
             .child(stage)
             .child(footer)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn horizontal_or_invalid_scroll_never_requests_a_resize() {
+        assert_eq!(wheel_steps(ScrollDelta::Lines(point(3., 0.))), None);
+        for y in [0., f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                wheel_steps(ScrollDelta::Pixels(point(px(32.), px(y)))),
+                None
+            );
+        }
+        assert_eq!(wheel_steps(ScrollDelta::Lines(point(0., 3.))), Some(1.));
+        assert_eq!(
+            wheel_steps(ScrollDelta::Pixels(point(px(12.), px(-18.)))),
+            Some(-0.25)
+        );
+    }
+
+    #[test]
+    fn double_zoom_keeps_the_same_image_point_and_annotation_at_all_four_corners() {
+        let viewport = Bounds::new(point(16., 74.), size(688., 344.));
+        let photo = Bounds::new(Point::default(), viewport.size);
+        let large = photo.size * 2.;
+        for x in [0., 687.] {
+            for y in [0., 343.] {
+                let local = point(x, y);
+                let cursor = (viewport.origin + local).map(px);
+                let shift = anchored_pan(viewport, Some(photo), cursor, Point::default(), 2.);
+                let pan = clamp_pan(shift, large, viewport.size, 2.);
+                let origin = viewport.size.center() + pan - large.center();
+                assert_eq!(origin + local * 2., local);
+                let enlarged = Bounds::new(origin, large);
+                let back = anchored_pan(viewport, Some(enlarged), cursor, pan, 0.5);
+                assert_eq!(back, Point::default());
+            }
+        }
+    }
+
+    #[test]
+    fn portrait_uses_spare_width_but_never_crops_a_second_axis() {
+        // The O in the 720 × 920 demo poster lies near the top edge.
+        for top in [74., 108.] {
+            let viewport = Bounds::new(point(16., top), size(688., 344.));
+            let photo = Bounds::new(point(209.5, 0.), size(269., 344.));
+            let project = |x, y| {
+                let cursor = point(px(x), px(top + y));
+                let shift = anchored_pan(viewport, Some(photo), cursor, Point::default(), 2.);
+                clamp_pan(shift, photo.size * 2., viewport.size, 2.)
+            };
+            assert_eq!(project(291., 37.), point(69., 135.));
+            assert_eq!(project(307., 37.), point(53., 135.));
+            assert_eq!(project(226., 1.), point(75., 171.));
+            assert_eq!(project(493., 343.), point(-75., -171.));
+            assert_eq!(project(40., 12.), Point::default());
+        }
+    }
+
+    #[test]
+    fn zoom_after_a_drag_preserves_the_anchor_and_fit_discards_both_offsets() {
+        let viewport = Bounds::new(point(16., 74.), size(688., 344.));
+        let drag = clamp_pan(point(42., -60.), size(800., 688.), viewport.size, 2.);
+        let photo = Bounds::new(point(-14., -232.), size(800., 688.));
+        let cursor = point(px(180.), px(125.));
+        let next = anchored_pan(viewport, Some(photo), cursor, drag, 1.25);
+        let anchor = cursor.map(f32::from) - viewport.center();
+        assert_eq!(next - anchor, (drag - anchor) * 1.25);
+        for zoom in [1., 0.8, 0.1] {
+            assert_eq!(
+                clamp_pan(next, size(400., 344.) * zoom, viewport.size, zoom),
+                Point::default()
+            );
+        }
     }
 }
