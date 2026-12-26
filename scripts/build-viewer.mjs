@@ -2,7 +2,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 import { syncUI } from './native-ui.mjs';
 import { sources } from './sources.mjs';
@@ -54,6 +54,48 @@ const fallback = new Map([
   ['zed-xim-parser 0.3.0', 'zed-xim-MIT.txt'],
 ]);
 
+// These declarations sit below the crate root, alongside the code or data
+// they cover. Leave test fonts, examples and unrelated build inputs out.
+const additionalNotices = new Map([
+  ['regex-syntax', ['src/unicode_tables/LICENSE-UNICODE']],
+  ['tracing-core', ['src/spin/LICENSE']],
+  ['freetype-sys', ['freetype2/docs/FTL.TXT']],
+  ['wayland-protocols', ['protocols/COPYING']],
+  [
+    'wayland-protocols-plasma',
+    ['BSD-3-Clause', 'LGPL-2.1-or-later', 'MIT-CMU', 'MIT'].map(
+      (id) => 'plasma-wayland-protocols/LICENSES/' + id + '.txt',
+    ),
+  ],
+]);
+
+// Wayland and XCB generate bindings from XML. The protocol authors' notices
+// are embedded in those files, separately from the Rust bindings' licenses.
+async function protocolNotices(name, dir) {
+  if (!/^(?:wayland-client|wayland-protocols(?:-plasma|-wlr)?|xcb)$/.test(name)) return [];
+  const files = (await readdir(dir, { recursive: true, withFileTypes: true }))
+    .filter((file) => file.isFile() && file.name.endsWith('.xml'))
+    .map((file) => relative(dir, join(file.parentPath, file.name)).split(sep).join('/'))
+    .sort();
+  const notices = [];
+  for (const file of files) {
+    const xml = await readFile(join(dir, file), 'utf8');
+    for (const [, body, comment] of xml.matchAll(
+      /<copyright>([\s\S]*?)<\/copyright>|<!--([\s\S]*?)-->/g,
+    )) {
+      if (!body && !/copyright/i.test(comment)) continue;
+      notices.push([
+        file,
+        (body || comment)
+          .trim()
+          .replace(/^<!\[CDATA\[|\]\]>$/g, '')
+          .trim(),
+      ]);
+    }
+  }
+  return notices;
+}
+
 // Each document is reproduced once, including notices supplied alongside the
 // license. Only public package details appear in the index, never Cargo paths.
 export async function viewerNotices(metadata, target, binary = 'QituView') {
@@ -64,11 +106,13 @@ export async function viewerNotices(metadata, target, binary = 'QituView') {
     .sort((a, b) => a.name.localeCompare(b.name, 'en') || a.version.localeCompare(b.version, 'en'));
   const documents = new Map();
   const index = [binary + ' · 第三方许可和版权声明 · ' + target, ''];
-  async function reference(path) {
-    const text = (await readFile(path, 'utf8')).trim();
-    if (!text) throw new Error('许可文件为空 ' + path);
+  function document(text, label) {
+    if (!text) throw new Error('许可文件为空 ' + label);
     if (!documents.has(text)) documents.set(text, documents.size + 1);
     return '[' + documents.get(text) + ']';
+  }
+  async function reference(path) {
+    return document((await readFile(path, 'utf8')).trim(), path);
   }
   index.push('Rust standard library · MIT ' + (await reference('rust/RUNTIME-LICENSE')));
   if (target.endsWith('-pc-windows-gnu')) {
@@ -104,6 +148,13 @@ export async function viewerNotices(metadata, target, binary = 'QituView') {
     }
     index.push('', label + ' · ' + pkg.license + ' ' + references.join(''));
     if (pkg.authors?.length) index.push(pkg.authors.join(', '));
+    if (pkg.source === 'registry+https://github.com/rust-lang/crates.io-index') {
+      index.push(`源码 https://crates.io/api/v1/crates/${pkg.name}/${pkg.version}/download`);
+    }
+    for (const file of additionalNotices.get(pkg.name) ?? [])
+      index.push(file + ' ' + (await reference(join(dir, file))));
+    for (const [file, text] of await protocolNotices(pkg.name, dir))
+      index.push(file + ' ' + document(text, file));
   }
 
   for (const [text, number] of documents) index.push('', '===== [' + number + '] =====', '', text);

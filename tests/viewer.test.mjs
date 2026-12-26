@@ -129,6 +129,39 @@ test('viewer notices cover resolved packages, preserve texts and omit machine pa
   await assert.rejects(viewerNotices(graph, gnu), /缺少许可正文 ignored 1\.0\.0/);
 });
 
+test('Linux notices retain nested data licenses, XML credits and versioned dependency sources', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'qitu-notices-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const protocols = join(dir, 'protocols');
+  await mkdir(protocols);
+  await writeFile(join(dir, 'LICENSE'), 'Binding license');
+  await writeFile(join(protocols, 'COPYING'), 'Protocol license');
+  await writeFile(
+    join(protocols, 'example.xml'),
+    '<protocol><copyright><![CDATA[Protocol author]]></copyright><!-- unrelated --></protocol>',
+  );
+  await writeFile(join(protocols, 'xcb.xml'), '<!-- Copyright XCB author --><xcb/>');
+  const packages = ['wayland-protocols', 'option-ext'].map((name) => ({
+    name,
+    id: name,
+    version: '0.2.0',
+    source: 'registry+https://github.com/rust-lang/crates.io-index',
+    manifest_path: join(dir, 'Cargo.toml'),
+    license: name === 'option-ext' ? 'MPL-2.0' : 'MIT',
+  }));
+  const resolve = { root: 'Qitu', nodes: packages.map(({ id }) => ({ id })) };
+  const notices = await viewerNotices({ packages, resolve }, 'x86_64-unknown-linux-gnu', 'Qitu');
+  for (const text of [
+    'Protocol license',
+    'Protocol author',
+    'Copyright XCB author',
+    'protocols/example.xml',
+    'https://crates.io/api/v1/crates/option-ext/0.2.0/download',
+  ])
+    assert(notices.includes(text), text);
+  assert.doesNotMatch(notices, /unrelated|CDATA|qitu-notices-|MinGW/);
+});
+
 test('corresponding source includes the viewer but excludes runtime data and tools', async () => {
   const files = await sources();
   for (const file of [
