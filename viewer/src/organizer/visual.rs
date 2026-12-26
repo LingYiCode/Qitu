@@ -21,7 +21,7 @@ pub fn rgb(hex: &str) -> Option<Point> {
     }
     let value = u32::from_str_radix(s, 16).ok()? as usize;
     let [r, g, b] = [value >> 16, (value >> 8) & 255, value & 255].map(|i| CHANNELS[i]);
-    // Oklab scaled to the 0..100 tolerance used by the web organizer.
+    // Oklab scaled to the 0..100 range used by saved color filters.
     let l = (0.41222146 * r + 0.53633255 * g + 0.051445995 * b).cbrt();
     let m = (0.2119035 * r + 0.6806995 * g + 0.10739696 * b).cbrt();
     let s = (0.08830246 * r + 0.28171885 * g + 0.6299787 * b).cbrt();

@@ -47,7 +47,7 @@ pub struct Asset {
     pub duration: f64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<Value>,
-    // Preserve optional web metadata across edits, including future v1 fields.
+    // Preserve unknown library metadata across edits, including future v1 fields.
     #[serde(flatten)]
     extra: BTreeMap<String, Value>,
 }

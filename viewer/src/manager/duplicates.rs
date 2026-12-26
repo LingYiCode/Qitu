@@ -81,7 +81,7 @@ fn matches(
     level: Level,
     cancel: &AtomicBool,
 ) -> Option<Vec<[usize; 2]>> {
-    // Same fingerprint, dominant-colour and relative aspect thresholds as the web build.
+    // Fingerprint bit difference, dominant-color distance and relative aspect tolerance.
     let (bits, color, aspect) = match level {
         Level::Strict => (0, 2., 0.005),
         Level::Balanced => (2, 6., 0.015),

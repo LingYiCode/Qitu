@@ -4,12 +4,9 @@
 
 pub mod scan;
 
-#[cfg(target_arch = "wasm32")]
-mod wasm;
-
 pub const LIMIT: usize = 100;
 
-/// Matches the little-endian binary layout used by src/core/visual.ts.
+/// Image fingerprint and dominant color shared by ranking and duplicate scans.
 /// The lightness sentinel -1.0 denotes an image without a usable swatch.
 #[derive(Clone, Copy, Default)]
 #[repr(C)]

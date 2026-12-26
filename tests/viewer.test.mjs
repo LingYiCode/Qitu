@@ -4,9 +4,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { crc32, inflateRawSync } from 'node:zlib';
 import {
   checkExecutable,
   nativeArchive,
+  sourceArchive,
   viewerNotices,
   viewerOptions,
 } from '../scripts/build-viewer.mjs';
@@ -127,6 +129,12 @@ test('corresponding source includes the viewer but excludes runtime data and too
   for (const file of [
     'scripts/build-viewer.mjs',
     'scripts/demo-art.mjs',
+    'scripts/native-ui.mjs',
+    'scripts/start.mjs',
+    'src/art.ts',
+    'src/ui/Icons.tsx',
+    'src/ui/theme.css',
+    'viewer/src/ui.generated.rs',
     'rust/Cargo.toml',
     'rust/src/lib.rs',
     'rust/src/scan.rs',
@@ -153,4 +161,53 @@ test('corresponding source includes the viewer but excludes runtime data and too
     );
     assert.doesNotMatch(path, /\.qitu|\.library|\/target\//);
   }
+});
+
+test('npm builds the GUI manager by default and keeps tools out of runtime dependencies', async () => {
+  const pkg = JSON.parse(await readFile('package.json', 'utf8'));
+  assert.equal(pkg.scripts.build, pkg.scripts['build:desktop']);
+  for (const [command, expected] of [
+    ['build', 'Qitu'],
+    ['build:viewer', 'QituView'],
+  ]) {
+    const [node, script, ...args] = pkg.scripts[command].split(' ');
+    assert.equal(node, 'node');
+    assert.equal(script, 'scripts/build-viewer.mjs');
+    assert.equal(viewerOptions(args).binary, expected);
+  }
+  assert.deepEqual(pkg.dependencies ?? {}, {});
+  const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
+  assert.deepEqual(lock.packages[''].devDependencies, pkg.devDependencies);
+  for (const [path, entry] of Object.entries(lock.packages)) {
+    if (path) assert.equal(entry.dev, true, path);
+  }
+});
+
+test('the desktop source archive round-trips every input with valid checksums', async () => {
+  const archive = await sourceArchive();
+  const end = archive.length - 22;
+  assert.equal(archive.readUInt32LE(end), 0x06054b50);
+  const files = await sources();
+  assert.equal(archive.readUInt16LE(end + 10), files.length);
+  let offset = archive.readUInt32LE(end + 16);
+  for (const path of files) {
+    assert.doesNotMatch(
+      path,
+      /(?:^|\/)(?:target|dist|node_modules|\.git|[^/]*\.library)\/|\.(?:exe|cmd|html|wasm)$/i,
+    );
+    assert.equal(archive.readUInt32LE(offset), 0x02014b50);
+    const nameLength = archive.readUInt16LE(offset + 28);
+    const name = archive.toString('utf8', offset + 46, offset + 46 + nameLength);
+    assert.equal(name, 'Qitu/' + path);
+    const header = archive.readUInt32LE(offset + 42);
+    assert.equal(archive.readUInt32LE(header), 0x04034b50);
+    const start = header + 30 + nameLength;
+    const bytes = inflateRawSync(
+      archive.subarray(start, start + archive.readUInt32LE(offset + 20)),
+    );
+    assert.equal(crc32(bytes), archive.readUInt32LE(offset + 16));
+    assert.deepEqual(bytes, await readFile(path), path);
+    offset += 46 + nameLength;
+  }
+  assert.equal(offset, end);
 });

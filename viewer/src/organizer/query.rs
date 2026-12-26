@@ -491,7 +491,7 @@ impl Library {
                 (if q.descending { !v } else { v }, !a.created)
             });
         }
-        // Equal similarity scores keep the active sort order, as in the web app.
+        // Equal similarity scores keep the active sort order.
         if !similar.is_empty()
             && let Some(seed) = self.assets.iter().find(|a| a.id == similar)
         {

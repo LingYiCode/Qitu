@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
-import { run } from './rust.mjs';
+import { syncUI } from './native-ui.mjs';
 import { sources } from './sources.mjs';
 import { zip } from './zip.mjs';
 
@@ -122,6 +122,17 @@ export function checkExecutable(exe, target) {
     throw new Error('未生成目标架构的 Windows 图形应用');
 }
 
+export async function sourceArchive() {
+  return zip(
+    await Promise.all(
+      (await sources()).map(async (path) => ({
+        name: 'Qitu/' + path,
+        contents: await readFile(path),
+      })),
+    ),
+  );
+}
+
 export function nativeArchive(binary, { exe, readme, license, notices, source }) {
   return zip([
     { name: binary + '/' + binary + '.exe', contents: exe },
@@ -134,6 +145,7 @@ export function nativeArchive(binary, { exe, readme, license, notices, source })
 
 async function buildViewer() {
   const { binary, target, metadata, build } = viewerOptions(process.argv.slice(2));
+  await syncUI();
   const env = metadata.includes('--offline')
     ? { ...process.env, RUSTUP_AUTO_INSTALL: '0' }
     : process.env;
@@ -143,23 +155,25 @@ async function buildViewer() {
   });
   const graph = JSON.parse(stdout);
   const notices = Buffer.from(await viewerNotices(graph, target, binary));
-  await run('cargo', [...build, '--config', remapPaths(target, graph.target_directory)], env);
+  await new Promise((resolve, reject) => {
+    const args = [...build, '--config', remapPaths(target, graph.target_directory)];
+    const child = spawn('cargo', args, { env, stdio: 'inherit' });
+    child.on('error', reject);
+    child.on('close', (code) =>
+      code === 0 ? resolve() : reject(new Error('Cargo 构建退出码 ' + code)),
+    );
+  });
   const exe = await readFile(join(graph.target_directory, target, 'release', binary + '.exe'));
   checkExecutable(exe, target);
-  const source = zip(
-    await Promise.all(
-      (await sources()).map(async (path) => ({
-        name: 'Qitu/' + path,
-        contents: await readFile(path),
-      })),
-    ),
-  );
+  const source = await sourceArchive();
   const readme = await readFile(binary === 'Qitu' ? 'viewer/desktop.md' : 'viewer/README.md');
   const license = await readFile('LICENSE');
   const portable = nativeArchive(binary, { exe, readme, license, notices, source });
   const output = 'dist/' + binary;
   await mkdir('dist', { recursive: true });
   await Promise.all([
+    writeFile('dist/Qitu-source.zip', source),
+    writeFile('dist/LICENSE', license),
     writeFile(output + '.exe', exe),
     writeFile(output + '-THIRD-PARTY.txt', notices),
     writeFile(output + '-portable.zip', portable),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Match the web search grammar. Invalid groups are literal input, so typing
+//! Parse saved and live queries. Invalid groups are literal input, so typing
 //! an opening parenthesis never disables filtering or runs an unchecked regex.
 use super::query::normalize;
 

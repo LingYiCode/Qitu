@@ -37,7 +37,7 @@ const roots = [
 
 export async function sources() {
   const files = [...roots];
-  async function include(dir) {
+  async function include(dir, extensions) {
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
@@ -53,18 +53,14 @@ export async function sources() {
       )
         continue;
       const path = dir + '/' + entry.name;
-      if (entry.isDirectory()) await include(path);
-      else if (
-        entry.isFile() &&
-        (path.startsWith('viewer/')
-          ? path.endsWith('.rs')
-          : /\.(?:tsx?|m?js|rs|css|svg|html|md)$/i.test(path) ||
-            (path.startsWith('docs/') && /\.(?:png|webp|jpe?g)$/i.test(path)))
-      )
-        files.push(path);
+      if (entry.isDirectory()) await include(path, extensions);
+      else if (entry.isFile() && extensions.test(entry.name)) files.push(path);
     }
   }
-  for (const dir of ['src', 'scripts', 'tests', 'rust/src', 'viewer/src', 'viewer/tests', 'docs'])
-    await include(dir);
+  await include('src', /\.(?:tsx?|css)$/);
+  await include('scripts', /\.mjs$/);
+  await include('tests', /\.test\.mjs$/);
+  for (const dir of ['rust/src', 'viewer/src', 'viewer/tests']) await include(dir, /\.rs$/);
+  await include('docs', /\.md$/);
   return files.sort();
 }

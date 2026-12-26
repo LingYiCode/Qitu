@@ -1,0 +1,39 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+:root {
+  --dark-bg: #191c24;
+  --dark-bar: #13161d;
+  --dark-soft: #232833;
+  --dark-hover: #2b3140;
+  --dark-line: #2e3544;
+  --dark-edge: #3e4758;
+  --dark-ink: #f0f3fa;
+  --dark-muted: #aab7d1;
+  --dark-primary: #6064e1;
+  --dark-accent: #b6baff;
+  --dark-active: #2b3158;
+  --dark-red: #ff7987;
+  --dark-gold: #ffbf44;
+  --dark-green: #34d699;
+
+  --light-bg: #ffffff;
+  --light-bar: #f7f8fc;
+  --light-soft: #f1f3f8;
+  --light-hover: #e9edf5;
+  --light-line: #e2e6ef;
+  --light-edge: #d5dae7;
+  --light-ink: #192136;
+  --light-muted: #64718c;
+  --light-primary: #5356da;
+  --light-accent: #4246c5;
+  --light-active: #e6eaff;
+  --light-red: #d83f50;
+  --light-gold: #ce7907;
+  --light-green: #05966e;
+
+  --viewer-accent: #565ce5;
+  --viewer-dark: #222733;
+  --viewer-muted: #646c81;
+  --viewer-soft: #edeeff;
+  --viewer-border: #e7e8ee;
+  --viewer-liked: #d83460;
+}

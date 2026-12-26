@@ -140,7 +140,7 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
-// Include media the browser can import even if this viewer cannot render it.
+// Preserve legacy library entries even if only the stored thumbnail can be shown.
 fn media_extension(ext: &str) -> bool {
     matches!(
         ext,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Original small vector studies. The welcome illustration and optional sample library share them.
+// Original vector studies for the native sample library.
 const series = (n: number, draw: (i: number) => string) =>
   Array.from({ length: n }, (_, i) => draw(i)).join('');
 const gradient = (id: string, colors: string[], angle = 90) =>
@@ -155,6 +155,3 @@ export const samples: [string, string, string, () => string][] = [
   ['柚子汽水', '插画', '植物', () => citrus('#c8d99d', '#f3ab4f', '#e76651')],
   ['频率 03', '三维与抽象', '线条', () => waves('#f4dbca', '#c63732', '#52194d')],
 ];
-export const covers = [shapes(), sunrise(), forest()].map(
-  (svg) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg),
-);
