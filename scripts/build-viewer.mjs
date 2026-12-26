@@ -35,7 +35,7 @@ export function viewerOptions(args) {
 
 // Panic locations can otherwise bake local account names into release builds.
 // Cargo's target config preserves linker/sysroot flags and paths with spaces.
-function remapPaths(target, output) {
+export function remapPaths(target, output) {
   const paths = [
     [homedir(), '~'],
     [resolve(process.env.CARGO_HOME || join(homedir(), '.cargo')), 'cargo'],
@@ -47,8 +47,11 @@ function remapPaths(target, output) {
 }
 
 const fallback = new Map([
+  ['harfrust 0.5.2', 'harfrust-MIT.txt'],
   ['taffy 0.16.1', 'taffy-MIT.txt'],
   ['seahash 4.1.0', 'seahash-MIT.txt'],
+  ['zed-xim-ctext 0.3.0', 'zed-xim-MIT.txt'],
+  ['zed-xim-parser 0.3.0', 'zed-xim-MIT.txt'],
 ]);
 
 // Each document is reproduced once, including notices supplied alongside the
@@ -68,7 +71,7 @@ export async function viewerNotices(metadata, target, binary = 'QituView') {
     return '[' + documents.get(text) + ']';
   }
   index.push('Rust standard library · MIT ' + (await reference('rust/RUNTIME-LICENSE')));
-  if (target.endsWith('-gnu')) {
+  if (target.endsWith('-pc-windows-gnu')) {
     index.push(
       'MinGW-w64 · ZPL-2.1 ' + (await reference('viewer/licenses/mingw-w64.txt')),
       'GCC runtime · GPL-3.0 with GCC Runtime Library Exception ' +
@@ -143,8 +146,7 @@ export function nativeArchive(binary, { exe, readme, license, notices, source })
   ]);
 }
 
-async function buildViewer() {
-  const { binary, target, metadata, build } = viewerOptions(process.argv.slice(2));
+export async function compileViewer({ binary, target, metadata, build }) {
   await syncUI();
   const env = metadata.includes('--offline')
     ? { ...process.env, RUSTUP_AUTO_INSTALL: '0' }
@@ -163,7 +165,14 @@ async function buildViewer() {
       code === 0 ? resolve() : reject(new Error('Cargo 构建退出码 ' + code)),
     );
   });
-  const exe = await readFile(join(graph.target_directory, target, 'release', binary + '.exe'));
+  return { notices, targetDirectory: graph.target_directory };
+}
+
+async function buildViewer() {
+  const options = viewerOptions(process.argv.slice(2));
+  const { target, binary } = options;
+  const { notices, targetDirectory } = await compileViewer(options);
+  const exe = await readFile(join(targetDirectory, target, 'release', binary + '.exe'));
   checkExecutable(exe, target);
   const source = await sourceArchive();
   const readme = await readFile(binary === 'Qitu' ? 'viewer/desktop.md' : 'viewer/README.md');

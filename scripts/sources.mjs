@@ -5,6 +5,7 @@ import { readdir } from 'node:fs/promises';
 // symlinks or include personal libraries that sit inside a source directory.
 const roots = [
   'AGENTS.md',
+  '.github/workflows/desktop.yml',
   'README.md',
   'LICENSE',
   'package.json',
@@ -26,9 +27,11 @@ const roots = [
   'viewer/licenses/Apache-2.0.txt',
   'viewer/licenses/GPL-3.0.txt',
   'viewer/licenses/gcc-runtime-exception.txt',
+  'viewer/licenses/harfrust-MIT.txt',
   'viewer/licenses/mingw-w64.txt',
   'viewer/licenses/seahash-MIT.txt',
   'viewer/licenses/taffy-MIT.txt',
+  'viewer/licenses/zed-xim-MIT.txt',
   '.prettierrc.json',
   '.editorconfig',
   '.gitattributes',

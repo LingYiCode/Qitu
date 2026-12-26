@@ -102,6 +102,9 @@ test('viewer notices cover resolved packages, preserve texts and omit machine pa
     crate('taffy', '0.16.1', 'MIT'),
     { ...crate('seahash', '4.1.0', 'MIT'), authors: ['Example contributor'] },
     crate('dual', '0.1.0', 'MIT/Apache-2.0'),
+    crate('harfrust', '0.5.2', 'MIT'),
+    crate('zed-xim-ctext', '0.3.0', 'MIT'),
+    crate('zed-xim-parser', '0.3.0', 'MIT'),
   ];
   const root = packages[0].id;
   const nodes = packages.filter((pkg) => pkg.name !== 'ignored').map(({ id }) => ({ id }));
@@ -118,8 +121,10 @@ test('viewer notices cover resolved packages, preserve texts and omit machine pa
   for (const path of ['rust/RUNTIME-LICENSE', ...files]) {
     assert(notices.includes((await readFile(path, 'utf8')).trim()), path);
   }
-  const native = await viewerNotices(graph, 'x86_64-pc-windows-msvc');
-  assert.doesNotMatch(native, /MinGW-w64|GCC RUNTIME LIBRARY EXCEPTION/);
+  for (const target of ['x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu']) {
+    const native = await viewerNotices(graph, target);
+    assert.doesNotMatch(native, /MinGW-w64|GCC RUNTIME LIBRARY EXCEPTION/);
+  }
   nodes.push({ id: packages[1].id });
   await assert.rejects(viewerNotices(graph, gnu), /缺少许可正文 ignored 1\.0\.0/);
 });
@@ -127,6 +132,7 @@ test('viewer notices cover resolved packages, preserve texts and omit machine pa
 test('corresponding source includes the viewer but excludes runtime data and tools', async () => {
   const files = await sources();
   for (const file of [
+    '.github/workflows/desktop.yml',
     'scripts/build-viewer.mjs',
     'scripts/demo-art.mjs',
     'scripts/native-ui.mjs',
