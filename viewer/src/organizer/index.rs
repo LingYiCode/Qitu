@@ -2,6 +2,7 @@
 //! A single contiguous text buffer keeps repeated searches off the original
 //! strings. Updating one item appends one row; compact only after bulk edits.
 use super::{Asset, query::normalize};
+use std::borrow::Cow;
 
 // Only starter characters unchanged by NFKC. Within this alphabet only
 // ASCII letters have lowercase mappings. Normalize the entire input on any
@@ -101,6 +102,25 @@ impl TextIndex {
         let row = &self.rows[i];
         &self.bytes[row.start..row.end]
     }
+
+    // v1 name searches normalize “title.ext” together. The index trims the
+    // title separately, and even a dot can affect the lowercase of a final Σ.
+    // Reuse the slice only after an NFKC-stable, non-case-ignorable starter.
+    pub fn file_name(&self, i: usize, a: &Asset) -> Cow<'_, str> {
+        if a.entry
+            .title
+            .ends_with(|c: char| c.is_ascii_alphanumeric() || ('一'..='\u{9fff}').contains(&c))
+            && a.ext
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        {
+            let row = &self.rows[i];
+            Cow::Borrowed(&self.bytes[row.start..row.name_end + 1 + a.ext.len()])
+        } else {
+            Cow::Owned(normalize(&format!("{}.{}", a.entry.title, a.ext)))
+        }
+    }
+
     pub fn name(&self, i: usize) -> &str {
         let row = &self.rows[i];
         &self.bytes[row.start..row.name_end]

@@ -48,6 +48,110 @@ fn catalog(count: usize) -> Library {
     }
 }
 
+// The v1 field=name path normalized the title and extension in one call.
+fn original_file_name(a: &Asset) -> String {
+    normalize(&format!("{}.{}", a.entry.title, a.ext))
+}
+
+#[test]
+fn smart_name_matches_v1_per_row_across_unicode_boundaries() {
+    let cases = [
+        ("", "png", false),
+        ("  ", "jpg", false),
+        ("  档案 · A", "mp4", true),
+        ("画册\u{3000}", "jpg", false),
+        ("Title\t", "png", false),
+        ("x．", "jpg", false),
+        ("αΣ", "jpg", false),
+        ("ΟΣ\u{301}·", "mov", false),
+        ("ΩΣ.Z", "jpeg", true),
+        ("Α\u{34f}Σ。风", "gif", true),
+        ("\u{1d6ba}Σ·1", "m4v", true),
+        ("Cafe\u{301} 2", "webp", true),
+        ("İＳＴＡＮＢＵＬ ２", "svg", false),
+        ("行\n内换行", "png", true),
+        ("A", "JPG", false),
+        ("A", "ｐｎｇ", false),
+    ];
+    let mut lib = catalog(cases.len());
+    for (a, (title, ext, _)) in lib.assets.iter_mut().zip(cases) {
+        a.entry.title = title.into();
+        a.ext = ext.into();
+    }
+    let index = TextIndex::build(&lib.assets);
+    for (i, a) in lib.assets.iter().enumerate() {
+        let name = index.file_name(i, a);
+        assert_eq!(name, original_file_name(a), "{:?}", cases[i]);
+        let borrowed = matches!(name, std::borrow::Cow::Borrowed(_));
+        assert_eq!(borrowed, cases[i].2, "{:?}", cases[i]);
+    }
+}
+
+#[test]
+#[ignore = "cargo test --release --locked --lib benchmark_smart_name -- --ignored --nocapture"]
+fn benchmark_smart_name() {
+    let mut lib = catalog(100_000);
+    for (i, a) in lib.assets.iter_mut().enumerate() {
+        a.created = i as u64;
+        // 90% indexed, 10% with significant whitespace or a contextual sigma.
+        a.entry.title.push_str(match i % 20 {
+            0 => " ",
+            1 => " ΟΣ",
+            2..=10 => " · 作品集",
+            _ => "",
+        });
+    }
+    lib.text = TextIndex::build(&lib.assets);
+    let text = "(山谷 OR 海报) -002 .jpg";
+    let terms = Expression::compile(text).unwrap();
+    let mut filters = Query::default().filters();
+    filters["field"] = json!("name");
+    filters["text"] = json!(text);
+    lib.smart.push(SmartFolder {
+        id: "one".into(),
+        name: "名称".into(),
+        filters,
+    });
+    let expected = lib.query(&Query {
+        smart: "one".into(),
+        descending: false,
+        ..Default::default()
+    });
+    assert_eq!(expected.len(), 66_667);
+    let mut samples: [Vec<Duration>; 2] = Default::default();
+    for turn in 0..9 {
+        for k in [turn % 2, 1 - turn % 2] {
+            // Time only the name predicate, checking every matching ID against
+            // a complete smart-folder query outside the timed section.
+            let start = Instant::now();
+            let rows: Vec<_> = lib
+                .assets
+                .iter()
+                .enumerate()
+                .filter_map(|(i, a)| {
+                    let found = if k == 0 {
+                        terms.matches(&original_file_name(a))
+                    } else {
+                        terms.matches(&lib.text.file_name(i, a))
+                    };
+                    found.then_some(i)
+                })
+                .collect();
+            samples[k].push(start.elapsed());
+            assert_eq!(rows, expected);
+        }
+    }
+    for times in &mut samples {
+        times.sort_unstable();
+    }
+    println!(
+        "10 万项 · {} 条相同结果，名称条件 9 轮交替中位数 原实现 {:.2?} 当前 {:.2?}",
+        expected.len(),
+        samples[0][4],
+        samples[1][4]
+    );
+}
+
 // The original implementation sorted the entire matching catalog and then
 // performed a second, stable sort by visual score. Keep it only as an oracle.
 fn full_sort(lib: &Library, q: &Query) -> Vec<usize> {

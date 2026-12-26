@@ -384,10 +384,10 @@ impl<'a> Test<'a> {
         }
         if let Some(test) = &self.terms {
             let field = self.more.map_or("all", |f| f.field.as_str());
-            let value = if matches!(field, "all" | "") {
-                index.text(i)
-            } else {
-                &search_text(a, field)
+            let value: &str = match field {
+                "all" | "" => index.text(i),
+                "name" => &index.file_name(i, a),
+                _ => &search_text(a, field),
             };
             if !test.matches(value) {
                 return false;
@@ -399,7 +399,6 @@ impl<'a> Test<'a> {
 
 fn search_text(a: &Asset, field: &str) -> String {
     match field {
-        "name" => normalize(&format!("{}.{}", a.entry.title, a.ext)),
         "note" => normalize(&a.note),
         "source" => normalize(&a.source),
         "tags" => normalize(&a.tags.join("\n")),
@@ -1031,6 +1030,44 @@ mod tests {
             .import(&paths, &AtomicBool::new(false), |_, _| {})
             .unwrap();
         (temp, library)
+    }
+
+    #[test]
+    fn smart_name_follows_edits_undo_and_reopen_without_matching_notes() {
+        let (_temp, mut library) = image_library();
+        library
+            .apply(&[0], Edit::Rename("Cafe\u{301} 2".into()))
+            .unwrap();
+        library
+            .apply(&[1], Edit::Rename("Ｃａｆé ２".into()))
+            .unwrap();
+        library
+            .apply(&[2], Edit::Note("café 2.png".into()))
+            .unwrap();
+        let mut filters = Query::default().filters();
+        filters["field"] = json!("name");
+        filters["text"] = json!("\"café 2.png\"");
+        let query = Query {
+            smart: library.save_smart("同名图片", filters).unwrap(),
+            sort: Sort::Name,
+            ..Default::default()
+        };
+        let all = Query {
+            sort: Sort::Name,
+            ..Default::default()
+        };
+        let expected: Vec<_> = library.query(&all).into_iter().filter(|&i| i < 2).collect();
+        assert_eq!(library.query(&query), expected);
+        library
+            .apply(&[0], Edit::Rename("其他图片".into()))
+            .unwrap();
+        assert_eq!(library.query(&query), [1]);
+        library.undo().unwrap();
+        assert_eq!(library.query(&query), expected);
+        assert_eq!(
+            Library::reopen(&library.root).unwrap().query(&query),
+            expected
+        );
     }
 
     #[test]
