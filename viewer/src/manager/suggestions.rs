@@ -121,6 +121,7 @@ pub(super) struct Suggestions {
     owned: Option<HashSet<String>>,
     matches: Option<Vec<SharedString>>,
     pub(super) scroll: ScrollHandle,
+    pub(super) draft_hint: Option<&'static str>,
 }
 
 impl Suggestions {
@@ -131,6 +132,7 @@ impl Suggestions {
 
     pub(super) fn invalidate(&mut self) {
         self.matches = None;
+        self.draft_hint = None;
         self.scroll.set_offset(Default::default());
     }
 
@@ -150,6 +152,13 @@ impl Suggestions {
                 .map(key)
                 .filter(|s| !s.is_empty())
                 .collect();
+            self.draft_hint = if entered.is_empty() {
+                None
+            } else if entered.is_subset(owned) {
+                Some("所选素材已有这些标签")
+            } else {
+                Some("按回车添加标签")
+            };
             let query = key(fragment(draft));
             let skip = |name: &str, k: &str| {
                 owned.contains(k) || entered.contains(k) || !draft.is_empty() && !safe_in_line(name)
@@ -270,6 +279,34 @@ mod tests {
             cache.list(&tags, std::iter::empty(), "风景摄")[0].as_ref(),
             "海景风景摄影"
         );
+    }
+
+    #[test]
+    fn empty_results_offer_to_add_only_tags_missing_from_the_selection() {
+        let tags = BTreeMap::from([("雪景".to_owned(), 2), ("POSTER".to_owned(), 1)]);
+        let first = ["雪景".into(), "Ｐｏｓｔｅｒ".into()];
+        let second = ["雪景".into()];
+        let mut cache = Suggestions::default();
+        for (text, hint) in [
+            ("", None),
+            ("，； , ;", None),
+            ("雪景，poster", Some("所选素材已有这些标签")),
+            ("雪景，花园", Some("按回车添加标签")),
+            ("旅行；雪景", Some("按回车添加标签")),
+        ] {
+            cache.invalidate();
+            assert!(
+                cache
+                    .list(&tags, std::iter::once(first.as_slice()), text)
+                    .is_empty()
+            );
+            assert_eq!(cache.draft_hint, hint);
+        }
+        cache.selection_changed();
+        assert_eq!(cache.draft_hint, None);
+        let batch = [first.as_slice(), second.as_slice()].into_iter();
+        assert!(cache.list(&tags, batch, "雪景；poster").is_empty());
+        assert_eq!(cache.draft_hint, Some("按回车添加标签"));
     }
 
     #[test]

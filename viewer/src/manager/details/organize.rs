@@ -210,7 +210,12 @@ impl Viewer {
         } else {
             "添加标签"
         };
-        let names = self.recommended_tags(cx).to_vec();
+        let composing = field.composing();
+        let names = if composing {
+            Vec::new()
+        } else {
+            self.recommended_tags(cx).to_vec()
+        };
         let suggestions = names
             .iter()
             .enumerate()
@@ -330,7 +335,13 @@ impl Viewer {
                             .child(input),
                     ),
             )
-            .when(!suggestions.is_empty(), |d| {
+            // Keep controls below the editor still as the query changes
+            // between two, one and zero rows. Collapse again on blur.
+            .when(focused || !suggestions.is_empty(), |d| {
+                let hint = self
+                    .tag_suggestions
+                    .draft_hint
+                    .filter(|_| focused && draft && !composing && suggestions.is_empty());
                 d.child(
                     div()
                         .id(("suggested-tags", id))
@@ -338,10 +349,22 @@ impl Viewer {
                         .flex()
                         .mt(px(6.))
                         .max_h(px(52.))
+                        .when(focused, |d| d.h(px(52.)))
                         .overflow_y_scroll()
                         .flex_wrap()
+                        .content_start()
                         .gap(px(4.))
-                        .children(suggestions),
+                        .children(suggestions)
+                        .when_some(hint, |d, text| {
+                            d.child(
+                                div()
+                                    .h(px(24.))
+                                    .flex()
+                                    .items_center()
+                                    .text_color(rgb(t.muted))
+                                    .child(text),
+                            )
+                        }),
                 )
             })
     }
