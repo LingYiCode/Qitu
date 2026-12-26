@@ -150,7 +150,8 @@ pub fn decorate(
     if window.is_fullscreen() {
         return body.into_any_element();
     }
-    let controls = window.window_controls();
+    let mut controls = window.window_controls();
+    controls.minimize &= window.is_minimizable();
     let maximized = window.is_maximized();
     let layout = button_layout(cx.button_layout());
     let close = std::rc::Rc::new(close);

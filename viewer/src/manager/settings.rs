@@ -112,6 +112,10 @@ impl Viewer {
             display_id,
             #[cfg(target_os = "linux")]
             app_id: Some("Qitu".into()),
+            // GPUI cannot guarantee reactivation of a minimized utility
+            // window on Wayland. Some compositors omit xdg_activation_v1.
+            #[cfg(target_os = "linux")]
+            is_minimizable: cx.compositor_name() != "Wayland",
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 display_id, extent, cx,
             ))),
