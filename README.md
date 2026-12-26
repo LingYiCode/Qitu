@@ -78,7 +78,7 @@ cargo build --release --locked --manifest-path viewer/Cargo.toml --bin Qitu
 
 - `viewer/src/manager/` 负责工作区、输入、偏好设置和标注。`viewer/src/organizer/` 负责读取、写入、导入和检索素材库。`rust/` 实现视觉比较和相似图扫描。
 - 界面资源在构建时生成。线条图标、主题和示例插画分别位于 `src/ui/Icons.tsx`、`src/ui/theme.css` 和 `src/art.ts`。JavaScript 脚本通过 TypeScript、React 和 CSS 变量生成 Rust 色表及静态图形。修改后执行 `npm run ui`，一并提交相关源文件和生成的 `viewer/src/ui.generated.rs`、`viewer/src/manager/art.json`。
-- 多代理协作限于本项目。每位子代理完成一批修改后先自测，再按明确的文件路径单独提交该批改动，避免夹带他人的工作。主代理统一审核和推送。请勿提交个人素材库、原件、缩略图或 `dist/` 产物。
+- 多代理协作限于本项目。主代理向两名子代理分派任务，一名负责原生界面与交互，另一名负责 Rust 性能优化与数据处理。两名子代理完成修改和自测后，向主代理报告改动及验证结果。主代理验收后统一提交和推送。请勿提交个人素材库、原件、缩略图或 `dist/` 产物。
 
 ## 持续集成与发布
 
