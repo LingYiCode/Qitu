@@ -8,11 +8,43 @@ use gpui::{
 mod filter;
 mod main;
 
+const HELP_HEIGHT: f32 = 780.;
 const SOURCE_URL: &str = concat!(
     "https://github.com/LingYiCode/Qitu/releases/download/v",
     env!("CARGO_PKG_VERSION"),
     "/Qitu-source.zip"
 );
+
+fn shortcut_group(t: Theme, title: &'static str, rows: &[(&'static str, &'static str)]) -> Div {
+    div()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .h(px(27.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title)
+                .child(div().flex_1().h(px(1.)).bg(rgb(t.line))),
+        )
+        .children(rows.iter().map(|&(key, action)| {
+            div()
+                .id(key)
+                .role(gpui::Role::Label)
+                .aria_value(format!("{key}，{action}"))
+                .flex()
+                .items_center()
+                .min_h(px(22.))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(182.))
+                        .text_color(rgb(t.accent))
+                        .child(key),
+                )
+                .child(div().flex_1().min_w_0().child(action))
+        }))
+}
 
 impl Viewer {
     pub(super) fn menu_open(&self, menu: Menu) -> bool {
@@ -318,7 +350,7 @@ impl Viewer {
         }
     }
 
-    fn dialog(&self, menu: Menu, cx: &mut Context<Self>) -> Div {
+    fn dialog(&self, menu: Menu, height: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let title = match menu {
             Menu::Quick => "快速切换",
@@ -333,6 +365,7 @@ impl Viewer {
             _ => "栖图 · 快捷键与关于",
         };
         let head = div()
+            .flex_none()
             .flex()
             .items_center()
             .h(px(36.))
@@ -344,6 +377,15 @@ impl Viewer {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
+            .when(menu == Menu::Help && height < HELP_HEIGHT, |d| {
+                d.child(
+                    div()
+                        .mr(px(10.))
+                        .text_size(px(12.))
+                        .text_color(rgb(t.muted))
+                        .child("滚动查看更多"),
+                )
+            })
             .child(self.tool("close", "关闭", false, cx, |_, _, _| {}));
         let d = div().p(px(19.)).child(head);
         if let Menu::Remove(folder) = menu {
@@ -390,23 +432,59 @@ impl Viewer {
                 );
         }
         if menu == Menu::Help {
-            let keys = [
-                ("F10  /  Ctrl+,", "打开主菜单、设置"),
-                ("Tab  /  I", "切换两侧面板、切换素材详情"),
-                ("Ctrl+O  /  Ctrl+Shift+O", "导入图片或文件夹，也可直接拖入"),
-                ("Ctrl+K  /  斜杠  /  J", "搜索素材或快速切换文件夹、标签"),
-                ("F2  /  T", "修改名称、添加标签"),
-                ("Z  /  C", "按住速览，选两张后对比"),
-                ("Ctrl+A  /  Shift  /  Ctrl", "全选、范围选择、逐项多选"),
-                ("双击  /  空格", "预览选中图片，方向键切换"),
-                ("F  /  0–5", "切换收藏、设置评分，0 清除评分"),
-                ("Delete  /  Ctrl+Z", "回收或恢复素材、撤销上一步编辑"),
-                ("F5  /  Esc", "预览全屏、退出全屏或返回图库"),
-                ("预览 0  /  1", "适应窗口、原图像素（长边上限 4096）"),
-                ("预览 C  /  Enter", "框选图片区域，输入说明后保存标注"),
-                ("Alt+滚轮  /  +  /  -", "调整缩略图大小"),
-                ("Enter  /  Esc", "保存文本或取消编辑"),
-            ];
+            // Keep the close button and source link reachable on short screens.
+            let keys = div()
+                .id("help-shortcuts")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(shortcut_group(
+                    t,
+                    "工作区",
+                    &[
+                        ("F10  /  Ctrl+,", "主菜单、偏好设置（外观可跟随系统）"),
+                        ("Tab  /  I", "切换两侧面板、切换素材详情"),
+                        ("Ctrl+O  /  Ctrl+Shift+O", "导入图片或文件夹，也可直接拖入"),
+                        ("Ctrl+K  /  斜杠  /  J", "搜索素材、快速切换文件夹或标签"),
+                        ("Alt+滚轮  /  Ctrl+滚轮", "调整缩略图大小"),
+                        ("按住 Z", "滑过图片速览，松开即收起"),
+                    ],
+                ))
+                .child(shortcut_group(
+                    t,
+                    "筛选与整理",
+                    &[
+                        ("Ctrl+Shift+F", "在当前范围筛选无标签或有标签的素材"),
+                        ("Alt+←  /  Alt+→", "后退或前进，保存筛选后可返回原目录"),
+                        ("Ctrl+A / Shift / Ctrl", "全选、范围选择、逐项多选"),
+                        ("F2  /  T", "修改名称、添加标签"),
+                        ("标签框 →", "在输入末尾补全首项，也可点选其他建议"),
+                        ("Enter  /  Esc", "保存文本或取消编辑"),
+                        ("F  /  0–5", "切换收藏、设置评分，0 清除评分"),
+                        ("Delete  /  Ctrl+Z", "回收或恢复素材、撤销上一步编辑"),
+                    ],
+                ))
+                .child(shortcut_group(
+                    t,
+                    "单图预览",
+                    &[
+                        ("双击缩略图  /  空格", "打开大图，方向键切换图片"),
+                        ("滚轮  /  双击大图", "围绕指针缩放、放大至两倍或还原"),
+                        ("0  /  1", "适应窗口、原图像素（长边上限 4096）"),
+                        ("C  /  Enter", "框选图片区域，输入说明后保存标注"),
+                        ("F5  /  Esc", "切换全屏、退出全屏或返回图库"),
+                    ],
+                ))
+                .child(shortcut_group(
+                    t,
+                    "并排对比",
+                    &[
+                        ("选中两张后按 C", "并排查看，按 Esc 返回"),
+                        ("滚轮  /  +  /  =  /  −", "两图同步缩放，滚轮以指针为中心"),
+                        ("拖动  /  Shift+拖动", "放大后同步移动、只移动一张"),
+                        ("0", "让两张图片各自适应窗格"),
+                    ],
+                ));
             let copy_source = self
                 .button(
                     "copy-source-url",
@@ -425,41 +503,34 @@ impl Viewer {
                 .text_color(rgb(t.accent))
                 .child(icon("copy", 14., t.accent))
                 .child("复制源码链接");
-            return d
-                .children(keys.map(|(left, right)| {
-                    div()
-                        .flex()
-                        .py(px(2.5))
-                        .child(div().w(px(182.)).text_color(rgb(t.accent)).child(left))
-                        .child(right)
-                }))
-                .child(
-                    div()
-                        .mt(px(9.))
-                        .p(px(9.))
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .rounded(px(8.))
-                        .text_size(px(12.))
-                        .text_color(rgb(t.muted))
-                        .bg(rgb(t.soft))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().child(format!(
-                                    "栖图 {} · Rust / GPUI · AGPL-3.0-only",
-                                    env!("CARGO_PKG_VERSION")
-                                )))
-                                .child(
-                                    div()
-                                        .mt(px(4.))
-                                        .child("源码与许可见便携包内 Qitu-source.zip 和 LICENSE。"),
-                                ),
-                        )
-                        .child(copy_source),
-                );
+            return d.flex().flex_col().h(px(height - 2.)).child(keys).child(
+                div()
+                    .flex_none()
+                    .mt(px(9.))
+                    .p(px(9.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .rounded(px(8.))
+                    .text_size(px(12.))
+                    .text_color(rgb(t.muted))
+                    .bg(rgb(t.soft))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().child(format!(
+                                "栖图 {} · Rust / GPUI · AGPL-3.0-only",
+                                env!("CARGO_PKG_VERSION")
+                            )))
+                            .child(
+                                div()
+                                    .mt(px(4.))
+                                    .child("源码与许可见压缩包内 Qitu-source.zip 和 LICENSE。"),
+                            ),
+                    )
+                    .child(copy_source),
+            );
         }
         let d = d.child(self.line_editor(Field::Prompt));
         if matches!(menu, Menu::Quick | Menu::Assign) {
@@ -483,7 +554,7 @@ impl Viewer {
                 .text_size(px(12.))
                 .truncate()
                 .child(match menu {
-                    Menu::Smart => "保存当前筛选条件，素材匹配时自动显示。".to_owned(),
+                    Menu::Smart => "保存当前范围和筛选条件，按 Alt+← 可返回。".to_owned(),
                     Menu::Child(i) => {
                         format!("上级文件夹 · {}", self.catalog.library().folders[i].name)
                     }
@@ -529,7 +600,7 @@ impl Viewer {
             Menu::Manage(FolderRef::Folder(_)) => (208., 158.),
             Menu::Manage(FolderRef::Smart(_)) => (208., 85.),
             Menu::Remove(_) => (408., 242.),
-            Menu::Help => (556., 556.),
+            Menu::Help => (556., HELP_HEIGHT),
             Menu::Quick | Menu::Assign => (440., 480.),
             _ => (390., 212.),
         };
@@ -550,7 +621,7 @@ impl Viewer {
             .border_color(rgb(t.edge))
             .shadow_xl();
         if modal {
-            panel = panel.child(self.dialog(p.menu, cx));
+            panel = panel.child(self.dialog(p.menu, height, cx));
         } else {
             let ax = f32::from(p.anchor.x);
             let py = f32::from(p.anchor.y);

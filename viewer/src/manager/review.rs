@@ -18,7 +18,8 @@ const HEAD: f32 = 44.;
 const ROW_GAP: f32 = 10.;
 const GUTTER: f32 = 12.;
 const CAPTION: f32 = 30.;
-const PAN_TIP: &str = "滚轮同步缩放。放大后拖动两张图，按住 Shift 只移动一张。按 0 适应窗口。";
+const PAN_TIP: &str =
+    "滚轮围绕指针同步缩放。放大后拖动两张图，先按住 Shift 再拖动可只移动一张。按 0 适应窗口。";
 
 fn panes(viewport: Size<f32>, title: f32) -> [Bounds<f32>; 2] {
     let width = ((viewport.width - PADDING * 2. - GUTTER) / 2.).max(1.);
