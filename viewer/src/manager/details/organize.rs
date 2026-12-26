@@ -1,45 +1,75 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use gpui::{Stateful, uniform_list};
+use gpui::{Role, SharedString, uniform_list};
 use std::ops::Range;
 
 impl Viewer {
-    fn tag_chip(&self, tag: &str, i: usize, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn tag_chip(&self, id: usize, i: usize, width: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        let remove = tag.to_owned();
-        self.button(
-            ("remove-tag", i),
-            format!("移除标签 {tag}"),
-            cx,
-            move |s, _, _, cx| s.edit(Edit::RemoveTags(vec![remove.clone()]), cx),
-        )
-        .min_w_0()
-        .max_w(px(width - 16.))
-        .overflow_hidden()
-        .workspace_tip(self, format!("移除标签「{tag}」"))
-        .h(px(24.))
-        .rounded(px(4.))
-        .gap(px(4.))
-        .px(px(6.))
-        .text_color(rgb(t.accent))
-        .bg(rgb(t.active))
-        .child(
-            div()
-                .min_w_0()
-                .max_w(px(width - 44.))
-                .truncate()
-                .child(tag.to_owned()),
-        )
-        .child(icon("close", 11., t.accent))
+        let tag = SharedString::from(self.catalog.asset(id).tags[i].clone());
+        let remove = tag.clone();
+        // Only the trailing button is actionable. Long labels yield to its fixed hit area.
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .max_w(px(width - 16.))
+            .h(px(24.))
+            .rounded(px(4.))
+            .pl(px(6.))
+            .text_color(rgb(t.accent))
+            .bg(rgb(t.active))
+            .child(
+                div()
+                    .id(("tag-label", i))
+                    .role(Role::Label)
+                    .aria_label(tag.clone())
+                    .min_w_0()
+                    .max_w(px(width - 46.))
+                    .truncate()
+                    .workspace_tip(self, tag.clone())
+                    .child(tag.clone()),
+            )
+            .child(
+                self.button_base(
+                    ("remove-tag", i),
+                    format!("移除标签 {tag}"),
+                    cx,
+                    move |s, e, _, cx| {
+                        // A second click can land on the next tag after the row reflows.
+                        if e.click_count() <= 1
+                            && s.selection.len() == 1
+                            && s.catalog.current() == Some(id)
+                        {
+                            s.edit(Edit::RemoveTags(vec![remove.to_string()]), cx);
+                        }
+                    },
+                )
+                .size(px(24.))
+                .rounded(px(4.))
+                .workspace_tip(self, format!("移除标签「{tag}」"))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .active(move |d| d.bg(rgb(t.edge)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(icon("close", 12., t.accent)),
+            )
     }
 
-    pub(super) fn tags(&self, id: usize, width: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn tags(
+        &self,
+        id: usize,
+        width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         const SHOWN: usize = 6;
         let t = self.theme;
         let row = self.catalog.asset(id);
         let single = self.selection.len() == 1;
         let count = if single { row.tags.len() } else { 0 };
         let expanded = count > SHOWN && self.expanded_tags;
+        let input = self.field(Field::Tags);
+        let focused = input.read(cx).is_focused(window);
         let mut heading = self.label(if single {
             "标签"
         } else {
@@ -57,9 +87,11 @@ impl Viewer {
                 })
                 .text_color(rgb(t.accent))
                 .px(px(6.))
-                .h(px(23.))
+                .h(px(24.))
                 .child(label),
             );
+        } else {
+            heading = heading.child(div().text_color(rgb(t.muted)).child("T"));
         }
         let suggestions = self
             .counts
@@ -80,19 +112,21 @@ impl Viewer {
                     move |s, _, _, cx| s.edit(Edit::AddTags(vec![tag.clone()]), cx),
                 )
                 .min_w_0()
-                .max_w(px(width - 12.))
+                .max_w(px(width - 2.))
                 .overflow_hidden()
                 .workspace_tip(self, format!("添加标签「{name}」"))
-                .gap(px(2.))
-                .px(px(2.))
-                .h(px(22.))
+                .gap(px(4.))
+                .px(px(6.))
+                .h(px(24.))
+                .rounded(px(4.))
+                .bg(rgb(t.soft))
                 .text_color(rgb(t.muted))
                 .text_size(px(12.))
-                .child(icon("larger", 10., t.muted))
+                .child(icon("larger", 11., t.muted))
                 .child(
                     div()
                         .min_w_0()
-                        .max_w(px(width - 32.))
+                        .max_w(px(width - 30.))
                         .truncate()
                         .child(name.clone()),
                 )
@@ -110,7 +144,7 @@ impl Viewer {
                     .when(count > 0, |d| d.pt(px(6.)))
                     .rounded(px(4.))
                     .border_1()
-                    .border_color(rgb(if self.draft == Some(Field::Tags) {
+                    .border_color(rgb(if focused || self.draft == Some(Field::Tags) {
                         t.accent
                     } else {
                         t.line
@@ -122,12 +156,13 @@ impl Viewer {
                                 ("asset-tags", id),
                                 count,
                                 cx.processor(move |s, range: Range<usize>, _, cx| {
-                                    let tags = &s.catalog.asset(id).tags;
                                     range
                                         .map(|i| {
                                             div()
+                                                .flex()
+                                                .items_center()
                                                 .h(px(29.))
-                                                .child(s.tag_chip(&tags[i], i, width, cx))
+                                                .child(s.tag_chip(id, i, width, cx))
                                         })
                                         .collect()
                                 }),
@@ -146,26 +181,22 @@ impl Viewer {
                                 .flex_wrap()
                                 .gap(px(4.))
                                 .children(
-                                    row.tags
-                                        .iter()
-                                        .take(SHOWN)
-                                        .enumerate()
-                                        .map(|(i, tag)| self.tag_chip(tag, i, width, cx)),
+                                    (0..count.min(SHOWN)).map(|i| self.tag_chip(id, i, width, cx)),
                                 ),
                         )
                     })
-                    .child(div().text_color(rgb(t.ink)).child(self.field(Field::Tags))),
+                    .child(div().text_color(rgb(t.ink)).child(input)),
             )
             .when(!suggestions.is_empty(), |d| {
                 d.child(
                     div()
                         .id(("suggested-tags", id))
                         .flex()
-                        .mt(px(4.))
-                        .max_h(px(48.))
+                        .mt(px(6.))
+                        .max_h(px(52.))
                         .overflow_y_scroll()
                         .flex_wrap()
-                        .gap(px(2.))
+                        .gap(px(4.))
                         .children(suggestions),
                 )
             })
@@ -233,19 +264,22 @@ impl Viewer {
                 .w_full()
                 .gap(px(6.))
                 .workspace_tip(self, "加入文件夹")
-                .child(div().flex_1().child("文件夹"))
-                .when(count == 0, |d| {
-                    d.child(
-                        div()
-                            .text_color(rgb(t.muted))
-                            .child(if self.selection.len() == 1 {
-                                "添加"
-                            } else {
-                                "批量添加"
-                            }),
-                    )
-                })
-                .child(icon("larger", 15., t.muted)),
+                .child(
+                    div()
+                        .flex_1()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child("文件夹"),
+                )
+                .child(icon("larger", 13., t.accent))
+                .child(
+                    div()
+                        .text_color(rgb(t.accent))
+                        .child(if self.selection.len() == 1 {
+                            "添加"
+                        } else {
+                            "批量添加"
+                        }),
+                ),
             )
             .when(count > 4, |d| {
                 d.child(

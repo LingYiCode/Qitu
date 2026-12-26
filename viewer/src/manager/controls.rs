@@ -527,14 +527,20 @@ impl Viewer {
                 cx.stop_propagation();
                 return;
             }
-            let mut order = vec![Field::Search];
             let (_, right) = self.sides(window.viewport_size().width.into());
-            if right > 0. && self.selection.len() == 1 {
-                order.extend([Field::Title, Field::Tags, Field::Note, Field::Source]);
-            }
+            let order = details::editor_order(right > 0., self.selection.len());
             let pos = order
                 .iter()
                 .position(|&f| self.field(f).read(cx).is_focused(window));
+            // Tab may still belong to an IME candidate list. Do not blur a composing editor.
+            if let Some(index) = pos
+                && self.field(order[index]).update(cx, |input, cx| {
+                    gpui::EntityInputHandler::marked_text_range(input, window, cx).is_some()
+                })
+            {
+                cx.stop_propagation();
+                return;
+            }
             let i = if mods.shift {
                 (pos.unwrap_or(0) + order.len() - 1) % order.len()
             } else {

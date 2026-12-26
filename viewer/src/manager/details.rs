@@ -15,6 +15,15 @@ pub(super) struct Summary {
     rating: Option<u8>,
 }
 
+pub(super) fn editor_order(visible: bool, selected: usize) -> &'static [Field] {
+    use Field::*;
+    match (visible, selected) {
+        (false, _) | (_, 0) => &[Search],
+        (true, 1) => &[Search, Title, Tags, Note, Source],
+        _ => &[Search, Tags],
+    }
+}
+
 impl Viewer {
     // sync_inputs invalidates this small aggregate whenever the selection or catalog changes.
     fn selection_stats(&self) -> Summary {
@@ -93,7 +102,7 @@ impl Viewer {
         cx: &mut Context<Self>,
     ) -> Div {
         // On a short screen leave room for the full palette and the inline tag editor.
-        let compact = self.canvas.size.height < 460.;
+        let compact = self.canvas.size.height < 460. && content_width >= 180.;
         let (width, height) = if compact {
             // Leave five 22 px stars, the 28 px heart and the 8 px gutter.
             let edge = (content_width - 146.).min(68.);
@@ -160,21 +169,24 @@ impl Viewer {
             .child(samples)
             .child(
                 div()
-                    .mt(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(15.))
-                    .child(format!("已选择 {count} 项素材")),
-            )
-            .child(
-                div()
-                    .mt(px(4.))
+                    .mt(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
                     .text_size(px(12.))
                     .text_color(rgb(t.muted))
-                    .child(format!(
-                        "共 {}，已收藏 {} 项",
-                        bytes(stats.bytes),
-                        stats.liked
-                    )),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!("共 {}", bytes(stats.bytes))),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(format!("已收藏 {} 项", stats.liked)),
+                    ),
             )
             .when(count == 2, |d| {
                 d.child(
@@ -321,28 +333,50 @@ impl Viewer {
     ) -> Div {
         let t = self.theme;
         let content_width = width - 2. * INSET - 1.;
+        let count = self.selection.len();
+        let selected = self.catalog.current().filter(|_| count > 0);
+        let summary = selected.map(|id| {
+            if count > 1 {
+                return format!("已选择 {count} 项");
+            }
+            let asset = self.catalog.asset(id);
+            let (w, h) = (asset.entry.width, asset.entry.height);
+            if w > 0 && h > 0 {
+                format!("{w} × {h}")
+            } else {
+                asset.ext.to_ascii_uppercase()
+            }
+        });
         let head = div()
             .h(px(TOOLBAR))
             .flex_none()
             .flex()
             .items_center()
+            .gap(px(8.))
             .child(
                 div()
-                    .flex_1()
+                    .flex_none()
                     .font_weight(FontWeight::MEDIUM)
                     .text_size(px(15.))
-                    .child(if self.selection.len() > 1 {
+                    .child(if count > 1 {
                         "批量编辑"
                     } else {
                         "素材详情"
                     }),
             )
-            .child(
-                self.tool("right-panel", "收起详情", false, cx, |s, _, cx| {
-                    s.toggle_details(cx)
-                })
-                .workspace_tip(self, "收起详情    I"),
-            );
+            .children(summary.map(|text| {
+                div()
+                    .id("inspector-summary")
+                    .role(gpui::Role::Label)
+                    .aria_label(text.clone())
+                    .min_w_0()
+                    .flex_1()
+                    .text_right()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(rgb(t.muted))
+                    .child(text)
+            }));
         let panel = div()
             .w(px(width))
             .flex_none()
@@ -354,11 +388,7 @@ impl Viewer {
             .flex_col()
             .px(px(INSET))
             .child(head);
-        let Some(id) = self
-            .catalog
-            .current()
-            .filter(|_| !self.selection.is_empty())
-        else {
+        let Some(id) = selected else {
             return panel.child(
                 div()
                     .flex_1()
@@ -376,7 +406,7 @@ impl Viewer {
                     }),
             );
         };
-        let single = self.selection.len() == 1;
+        let single = count == 1;
         let mut body = div()
             .id("info-scroll")
             .flex_1()
@@ -396,7 +426,7 @@ impl Viewer {
             .when(single && !item.colors.is_empty(), |d| {
                 d.child(self.palette(id, cx))
             })
-            .child(self.tags(id, content_width, cx))
+            .child(self.tags(id, content_width, window, cx))
             .child(self.folders(id, cx))
             .when(single, |d| {
                 d.child(self.property_editor(id, Field::Note, cx))
@@ -426,5 +456,23 @@ impl Viewer {
         panel
             .child(self.scrollable_info(body, cx))
             .child(self.inspector_actions(item.removed > 0, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Field::*, editor_order};
+
+    #[test]
+    fn tab_only_visits_visible_editors() {
+        assert!(matches!(editor_order(true, 0), [Search]));
+        assert!(matches!(editor_order(false, 1), [Search]));
+        assert!(matches!(editor_order(false, 2), [Search]));
+        assert!(matches!(
+            editor_order(true, 1),
+            [Search, Title, Tags, Note, Source]
+        ));
+        assert!(matches!(editor_order(true, 2), [Search, Tags]));
+        assert!(matches!(editor_order(true, 100_000), [Search, Tags]));
     }
 }
