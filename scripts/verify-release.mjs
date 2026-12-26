@@ -45,11 +45,14 @@ export async function verifyPackages(root) {
     const archive = join(dir, win ? 'Qitu-portable.zip' : 'Qitu-Linux-x86_64.tar.gz');
     const notice = win ? 'Qitu-THIRD-PARTY.txt' : 'Qitu-Linux-THIRD-PARTY.txt';
     const shared = ['LICENSE', 'README.md', 'Qitu-source.zip', notice];
-    const extra = win ? ['Qitu.exe'] : ['', 'Qitu', 'Qitu.desktop', 'Qitu.svg'];
+    const extra = win ? ['Qitu.exe', 'Qitu.portable'] : ['', 'Qitu', 'Qitu.desktop', 'Qitu.svg'];
     const names = win ? entries('unzip', ['-Z1', archive]) : entries('tar', ['-tzf', archive]);
     assert.deepEqual(names, [...shared, ...extra].map((file) => 'Qitu/' + file).sort());
-    if (win) shared.push('Qitu.exe');
-    else assert.match(read('tar', ['-tvzf', archive, 'Qitu/Qitu']).toString(), /^-rwxr-xr-x /);
+    if (win) {
+      const marker = read('unzip', ['-p', archive, 'Qitu/Qitu.portable']);
+      assert(marker.equals(Buffer.from('Qitu portable v1\n', 'ascii')), 'Windows 便携模式标记无效');
+      shared.push('Qitu.exe');
+    } else assert.match(read('tar', ['-tvzf', archive, 'Qitu/Qitu']).toString(), /^-rwxr-xr-x /);
     for (const file of shared) {
       const packed = win
         ? read('unzip', ['-p', archive, 'Qitu/' + file])

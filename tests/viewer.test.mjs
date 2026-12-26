@@ -59,10 +59,27 @@ test('native desktop targets a GUI executable and packages the matching source w
     nativeArchive(binary, { exe, readme, license, notices, source }),
     zip([
       { name: 'Qitu/Qitu.exe', contents: exe },
+      { name: 'Qitu/Qitu.portable', contents: Buffer.from('Qitu portable v1\n', 'ascii') },
       { name: 'Qitu/README.md', contents: readme },
       { name: 'Qitu/LICENSE', contents: license },
       { name: 'Qitu/Qitu-THIRD-PARTY.txt', contents: notices },
       { name: 'Qitu/Qitu-source.zip', contents: source },
+    ]),
+  );
+});
+
+test('read-only QituView archives keep their original file list without a portable marker', () => {
+  const files = Object.fromEntries(
+    ['exe', 'readme', 'license', 'notices', 'source'].map((name) => [name, Buffer.from(name)]),
+  );
+  assert.deepEqual(
+    nativeArchive('QituView', files),
+    zip([
+      { name: 'QituView/QituView.exe', contents: files.exe },
+      { name: 'QituView/README.md', contents: files.readme },
+      { name: 'QituView/LICENSE', contents: files.license },
+      { name: 'QituView/QituView-THIRD-PARTY.txt', contents: files.notices },
+      { name: 'QituView/Qitu-source.zip', contents: files.source },
     ]),
   );
 });

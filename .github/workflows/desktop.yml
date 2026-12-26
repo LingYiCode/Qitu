@@ -93,19 +93,23 @@ jobs:
       - name: 使用发布配置测试原生程序
         run: node scripts/test-release.mjs
       - run: git diff --exit-code
-      - name: 生成平台校验和
+      - name: 仅收集分发文件并生成平台校验和
         shell: bash
         working-directory: dist
         run: |
+          files=(LICENSE Qitu-source.zip)
           if [[ "$RUNNER_OS" == Windows ]]; then
-            sha256sum Qitu.exe Qitu-portable.zip Qitu-THIRD-PARTY.txt LICENSE Qitu-source.zip > SHA256SUMS
+            files+=(Qitu.exe Qitu-portable.zip Qitu-THIRD-PARTY.txt)
           else
-            sha256sum Qitu-Linux-x86_64.tar.gz Qitu-Linux-THIRD-PARTY.txt LICENSE Qitu-source.zip > SHA256SUMS
+            files+=(Qitu-Linux-x86_64.tar.gz Qitu-Linux-THIRD-PARTY.txt)
           fi
+          mkdir ../package
+          cp "${files[@]}" ../package/
+          sha256sum "${files[@]}" > ../package/SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Qitu-${{ matrix.platform }}-x86_64
-          path: dist/
+          path: package/
           if-no-files-found: error
           retention-days: 14
 

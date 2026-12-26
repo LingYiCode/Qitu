@@ -190,6 +190,11 @@ export async function sourceArchive() {
 export function nativeArchive(binary, { exe, readme, license, notices, source }) {
   return zip([
     { name: binary + '/' + binary + '.exe', contents: exe },
+    // Only a fresh portable manager opts into local Data storage. Never copy
+    // an existing marker, settings or a library from the output directory.
+    ...(binary === 'Qitu'
+      ? [{ name: 'Qitu/Qitu.portable', contents: Buffer.from('Qitu portable v1\n', 'ascii') }]
+      : []),
     { name: binary + '/README.md', contents: readme },
     { name: binary + '/LICENSE', contents: license },
     { name: binary + '/' + binary + '-THIRD-PARTY.txt', contents: notices },
