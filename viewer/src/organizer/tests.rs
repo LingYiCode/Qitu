@@ -374,6 +374,200 @@ fn symbolic_links_never_redirect_an_import_or_export() {
     assert_eq!(fs::read_dir(outside).unwrap().count(), 1);
 }
 
+fn portable_at(dir: &Path) -> Result<prefs::Profile, String> {
+    prefs::Profile::select(None, Some(&dir.join("Qitu.exe")), Some(dir.join("user")))
+}
+
+#[test]
+fn portable_move_restores_default_library_and_preserves_external_library() {
+    let temp = Temp::new();
+    let first = temp.0.join("便携版 A");
+    let moved = temp.0.join("便携版 B");
+    fs::create_dir(&first).unwrap();
+    fs::write(first.join("Qitu.portable"), b"Qitu portable v1\n").unwrap();
+    let profile = portable_at(&first).unwrap();
+    assert_eq!(profile.read().unwrap(), Preferences::default());
+    assert!(
+        !first.join("Data").exists(),
+        "reading settings must not create data"
+    );
+    let dir = profile.checked_dir().unwrap();
+    assert_eq!(dir, first.join("Data"));
+    let mut lib = Library::open_or_create(&dir.join("Qitu.library")).unwrap();
+    let image = temp.image("栖图测试.png", [123, 45, 67]);
+    lib.import(
+        std::slice::from_ref(&image),
+        &AtomicBool::new(false),
+        |_, _| {},
+    )
+    .unwrap();
+    let prefs = Preferences {
+        root: Some(lib.root.clone()),
+        dark: false,
+        zoom: 211,
+        ..Preferences::default()
+    };
+    profile.write(&prefs).unwrap();
+    let stored: Value =
+        serde_json::from_slice(&fs::read(dir.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(stored["root"], "Qitu.library");
+    let id = lib.id;
+    fs::rename(&first, &moved).unwrap();
+    let profile = portable_at(&moved).unwrap();
+    let loaded = profile.read().unwrap();
+    let root = moved.join("Data/Qitu.library");
+    assert_eq!(
+        loaded,
+        Preferences {
+            root: Some(root.clone()),
+            ..prefs
+        }
+    );
+    let lib = Library::reopen(&root).unwrap();
+    assert_eq!(lib.id, id);
+    assert_eq!(lib.assets.len(), 1);
+    assert_eq!(
+        fs::read(lib.entry(0).paths().0).unwrap(),
+        fs::read(image).unwrap()
+    );
+    assert!(!first.exists());
+
+    let external = temp.library().root;
+    let custom = Preferences {
+        root: Some(external.clone()),
+        ..loaded
+    };
+    profile.write(&custom).unwrap();
+    fs::rename(&moved, &first).unwrap();
+    let restored = portable_at(&first).unwrap().read().unwrap();
+    assert_eq!(restored, custom);
+    assert!(Library::reopen(&external).is_ok());
+    assert!(!first.join("user").exists());
+}
+
+#[test]
+fn portable_marker_is_exact_and_an_explicit_directory_has_priority() {
+    let temp = Temp::new();
+    let dir = &temp.0;
+    let marker = dir.join("Qitu.portable");
+    let exe = dir.join("Qitu.exe");
+    let user = dir.join("user");
+    let custom = dir.join("custom");
+    let normal = portable_at(dir).unwrap();
+    assert_eq!(normal.checked_dir().unwrap(), user.join("Qitu"));
+    for invalid in [
+        b"".as_slice(),
+        b"Qitu portable v1",
+        b"Qitu portable v1\r\n",
+        b"Qitu portable v2\n",
+    ] {
+        fs::write(&marker, invalid).unwrap();
+        assert!(portable_at(dir).is_err());
+        let explicit = prefs::Profile::select(Some(custom.clone()), Some(&exe), None).unwrap();
+        assert_eq!(explicit.checked_dir().unwrap(), custom);
+    }
+    fs::write(&marker, b"Qitu portable v1\n").unwrap();
+    for path in [PathBuf::from("relative"), dir.join("../escaped")] {
+        assert!(prefs::Profile::select(Some(path), Some(&exe), Some(user.clone())).is_err());
+    }
+    let linux = prefs::Profile::select(None, None, Some(user.clone())).unwrap();
+    assert_eq!(linux.checked_dir().unwrap(), user.join("Qitu"));
+    let profile = portable_at(dir).unwrap();
+    fs::remove_file(&marker).unwrap();
+    assert!(profile.read().is_err());
+    assert!(profile.write(&Preferences::default()).is_err());
+    fs::create_dir(&marker).unwrap();
+    assert!(portable_at(dir).is_err());
+    assert!(!user.exists() && !custom.exists() && !dir.join("Data").exists());
+}
+
+#[test]
+fn portable_settings_reject_traversal_and_do_not_replace_damaged_files() {
+    let temp = Temp::new();
+    fs::write(temp.0.join("Qitu.portable"), b"Qitu portable v1\n").unwrap();
+    let profile = portable_at(&temp.0).unwrap();
+    let data = profile.checked_dir().unwrap();
+    fs::create_dir(data).unwrap();
+    let path = data.join("settings.json");
+    for root in [
+        "../outside",
+        "Qitu.library/..",
+        "./Qitu.library",
+        "Qitu.library/",
+        "other.library",
+        "Qitu.library\0",
+    ] {
+        let original = json!({"root":root}).to_string();
+        fs::write(&path, &original).unwrap();
+        assert!(profile.read().is_err(), "{root:?}");
+        assert!(profile.write(&Preferences::default()).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+    fs::write(&path, b"broken").unwrap();
+    assert!(profile.write(&Preferences::default()).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"broken");
+    fs::write(&path, br#"{"root":"Qitu.library"}"#).unwrap();
+    assert!(
+        Preferences::read(data).is_err(),
+        "normal mode cannot accept a relative library"
+    );
+    assert_eq!(
+        profile.read().unwrap().root.unwrap(),
+        data.join("Qitu.library")
+    );
+}
+
+#[test]
+fn portable_marker_and_settings_must_not_be_hard_links() {
+    let temp = Temp::new();
+    let marker = temp.0.join("Qitu.portable");
+    let alias = temp.0.join("alias");
+    fs::write(&marker, b"Qitu portable v1\n").unwrap();
+    fs::hard_link(&marker, &alias).unwrap();
+    assert!(portable_at(&temp.0).is_err());
+    fs::remove_file(&alias).unwrap();
+    let profile = portable_at(&temp.0).unwrap();
+    profile.write(&Preferences::default()).unwrap();
+    let settings = temp.0.join("Data/settings.json");
+    fs::hard_link(&settings, &alias).unwrap();
+    let original = fs::read(&alias).unwrap();
+    assert!(profile.read().is_err());
+    assert!(profile.write(&Preferences::default()).is_err());
+    assert_eq!(fs::read(&alias).unwrap(), original);
+    assert_eq!(fs::read(&settings).unwrap(), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn portable_marker_data_and_library_reject_redirects() {
+    use std::os::unix::fs::symlink;
+    let temp = Temp::new();
+    let outside = Temp::new();
+    let marker = temp.0.join("Qitu.portable");
+    let origin = outside.0.join("marker");
+    fs::write(&origin, b"Qitu portable v1\n").unwrap();
+    symlink(&origin, &marker).unwrap();
+    assert!(portable_at(&temp.0).is_err());
+    fs::remove_file(&marker).unwrap();
+    fs::write(&marker, b"Qitu portable v1\n").unwrap();
+    let data = temp.0.join("Data");
+    symlink(&outside.0, &data).unwrap();
+    assert!(portable_at(&temp.0).is_err());
+    fs::remove_file(&data).unwrap();
+    let profile = portable_at(&temp.0).unwrap();
+    fs::create_dir(&data).unwrap();
+    let settings = data.join("settings.json");
+    symlink(&origin, &settings).unwrap();
+    assert!(profile.write(&Preferences::default()).is_err());
+    fs::remove_file(&settings).unwrap();
+    fs::write(&settings, br#"{"root":"Qitu.library"}"#).unwrap();
+    symlink(&outside.0, data.join("Qitu.library")).unwrap();
+    assert!(profile.read().is_err());
+    assert!(profile.write(&Preferences::default()).is_err());
+    assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 1);
+    assert_eq!(fs::read(&origin).unwrap(), b"Qitu portable v1\n");
+}
+
 #[test]
 fn settings_round_trip_without_overwriting_corrupt_files() {
     let temp = Temp::new();

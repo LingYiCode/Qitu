@@ -4,12 +4,15 @@
 
 ## 下载与启动
 
-在 [GitHub Releases](https://github.com/LingYiCode/Qitu/releases) 选择对应平台的压缩包。两个版本都使用 Rust 和 GPUI 原生窗口，无需账号、浏览器、WebView 或 Node.js。
+在 [GitHub Releases](https://github.com/LingYiCode/Qitu/releases) 选择对应平台的版本。栖图使用 Rust 和 GPUI 原生窗口，无需账号、浏览器、WebView 或 Node.js。
 
-| 平台         | 下载文件                   | 启动方式                                                                                    |
-| ------------ | -------------------------- | ------------------------------------------------------------------------------------------- |
-| Windows x64  | `Qitu-portable.zip`        | 解压，双击 `Qitu.exe`。显卡和驱动需支持 Direct3D 11                                         |
-| Linux x86_64 | `Qitu-Linux-x86_64.tar.gz` | 解压，打开 `Qitu` 文件夹中的可执行文件 `Qitu`。需要 X11 或 Wayland 桌面和可用的 Vulkan 驱动 |
+| 平台               | 下载文件                   | 启动方式                                                                                     |
+| ------------------ | -------------------------- | -------------------------------------------------------------------------------------------- |
+| Windows x64 单文件 | `Qitu.exe`                 | 双击运行。默认库与设置保存在 `%LOCALAPPDATA%\Qitu`                                           |
+| Windows x64 便携版 | `Qitu-portable.zip`        | 完整解压到可写目录，保留 `Qitu.portable`，双击 `Qitu.exe`。默认库与设置保存在程序旁的 `Data` |
+| Linux x86_64       | `Qitu-Linux-x86_64.tar.gz` | 解压，打开 `Qitu` 文件夹中的可执行文件 `Qitu`。需要 X11 或 Wayland 桌面和可用的 Vulkan 驱动  |
+
+Windows 需要支持 Direct3D 11 的显卡与驱动。要携带默认库和偏好设置，请退出便携版后移动整个 `Qitu` 文件夹。手动选择的外部素材库仍保留原路径，需要单独备份。
 
 [安装及桌面操作指南](viewer/desktop.md) · [整理、迁移和性能实测](docs/eagle-workflows.md) · [只读速览指南](viewer/README.md)
 

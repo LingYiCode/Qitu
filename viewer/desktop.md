@@ -1,10 +1,15 @@
 # 栖图桌面版
 
-栖图在本机管理图片。解压对应平台的分发包即可使用，无需登录、浏览器或 Node.js。请先解压整个目录，保留其中的使用说明、许可和对应源码。
+栖图在本机管理图片，无需登录、浏览器或 Node.js。下载压缩包时请完整解压，保留其中的使用说明、许可和对应源码。
 
 ## Windows x64
 
-解压 `Qitu-portable.zip`，在 `Qitu` 文件夹中双击 `Qitu.exe`。若提示 Direct3D 11 初始化失败，请检查显卡和驱动。
+- **单文件版**可直接双击 `Qitu.exe`。将程序放在没有 `Qitu.portable` 标记的文件夹中，即可使用当前 Windows 用户的默认库和设置。
+- **便携版**请将 `Qitu-portable.zip` 完整解压到可写目录，双击 `Qitu` 文件夹内的 `Qitu.exe`。程序通过同目录下的 `Qitu.portable` 识别便携模式，将偏好设置保存到 `Data\settings.json`，默认个人库保存在 `Data\Qitu.library`。首次查看示例无需创建个人库。
+
+移动便携版时，先退出程序，再复制整个 `Qitu` 文件夹。下次启动会从新位置读取设置和默认库。手动选择的外部库会保留绝对路径，移动到另一台设备后如路径变化，请重新打开该库。升级前先备份 `Data`，再把新版本解压到空目录，退出程序后将备份复制到新程序旁。请勿用一个库覆盖另一个库。
+
+若标记损坏或数据目录是链接，程序会提示错误。请保留原有 `Data`，从原版压缩包恢复标记，并确认使用的是真实目录。若提示 Direct3D 11 初始化失败，请检查显卡和驱动。
 
 ## Linux x86_64
 
@@ -100,7 +105,9 @@ install -Dm644 Qitu.desktop "$data/applications/Qitu.desktop"
 
 ## 存储与迁移
 
-Windows 的默认个人库位于 `%LOCALAPPDATA%\Qitu\Qitu.library`。Linux 默认使用 `~/.local/share/Qitu/Qitu.library`，已设置 `XDG_DATA_HOME` 时使用 `$XDG_DATA_HOME/Qitu/Qitu.library`。偏好设置保存在同一用户数据目录下的 `settings.json`。如果自行选择了其他库，请以实际库位置为准。
+Windows 单文件版的默认数据目录是 `%LOCALAPPDATA%\Qitu`，便携版使用程序旁的 `Data`。Linux 默认使用 `~/.local/share/Qitu`，已设置 `XDG_DATA_HOME` 时使用 `$XDG_DATA_HOME/Qitu`。各版本均将默认个人库 `Qitu.library` 和偏好设置 `settings.json` 保存在对应数据目录下。
+
+如已设置环境变量 `QITU_DATA_DIR`，程序会优先使用这个绝对路径，包括 Windows 便携版。切换数据目录不会移动已有库或设置。自行选择的其他库请以实际位置为准。
 
 备份时请退出栖图并复制整个 `Qitu.library`。避免多个程序同时修改同一个库。
 

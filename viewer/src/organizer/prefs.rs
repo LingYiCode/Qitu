@@ -3,7 +3,9 @@ use super::store;
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
+    io::{self, Read},
     path::{Component, Path, PathBuf},
+    sync::OnceLock,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -52,23 +54,222 @@ impl Default for Preferences {
     }
 }
 
-pub(super) fn directory() -> Result<PathBuf, String> {
-    let dir = if let Some(dir) = env::var_os("QITU_DATA_DIR") {
-        PathBuf::from(dir)
-    } else {
-        #[cfg(windows)]
-        let base = env::var_os("LOCALAPPDATA").map(PathBuf::from);
-        #[cfg(not(windows))]
-        let base = env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")));
-        base.ok_or("找不到本机用户数据目录。")?.join("Qitu")
-    };
-    if !dir.is_absolute() {
-        return Err("栖图数据目录需要绝对路径。".into());
-    }
-    Ok(dir)
+const MARKER: &[u8] = b"Qitu portable v1\n";
+const BAD_MARKER: &str = "无法验证 Qitu.portable。请从便携包恢复原标记，再重启栖图。";
+const DEFAULT_LIBRARY: &str = "Qitu.library";
+
+fn safe_absolute(path: &Path) -> bool {
+    path.is_absolute()
+        && !path.components().any(|part| part == Component::ParentDir)
+        && !path.as_os_str().as_encoded_bytes().contains(&0)
 }
+
+// A disconnected external library is still a valid preference. Check the
+// existing portion of the path for redirections without creating anything.
+fn check_existing(path: &Path) -> Result<(), String> {
+    for parent in path.ancestors().take_while(|p| p.is_absolute()) {
+        match fs::symlink_metadata(parent) {
+            Ok(_) => return store::directory(parent, false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(format!("无法检查数据目录，{error}")),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn single_link(file: &fs::File) -> bool {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileStandardInfo {
+        allocated: i64,
+        size: i64,
+        links: u32,
+        deleting: u8,
+        directory: u8,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandleEx(
+            file: RawHandle,
+            class: i32,
+            info: *mut FileStandardInfo,
+            size: u32,
+        ) -> i32;
+    }
+    let mut info = FileStandardInfo::default();
+    // SAFETY: FileStandardInfo = 1. The borrowed handle and the correctly
+    // sized, writable FILE_STANDARD_INFO buffer live through this call.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            1,
+            &mut info,
+            size_of::<FileStandardInfo>() as u32,
+        )
+    };
+    ok != 0 && info.links == 1
+}
+
+fn portable_file(path: &Path, limit: u64) -> Result<Vec<u8>, ()> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let file = options.open(path).map_err(|_| ())?;
+    let metadata = file.metadata().map_err(|_| ())?;
+    if !metadata.is_file() || crate::model::redirected(&metadata) || metadata.len() > limit {
+        return Err(());
+    }
+    #[cfg(windows)]
+    if !single_link(&file) {
+        return Err(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 {
+            return Err(());
+        }
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ())?;
+    if bytes.len() as u64 > limit {
+        return Err(());
+    }
+    Ok(bytes)
+}
+
+pub(super) struct Profile {
+    dir: PathBuf,
+    marker: Option<PathBuf>,
+}
+
+impl Profile {
+    pub(super) fn select(
+        override_dir: Option<PathBuf>,
+        executable: Option<&Path>,
+        base: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let dir = if let Some(dir) = override_dir {
+            dir
+        } else {
+            if let Some(exe) = executable {
+                let parent = exe
+                    .parent()
+                    .filter(|p| safe_absolute(p))
+                    .ok_or(BAD_MARKER)?;
+                let marker = parent.join("Qitu.portable");
+                if store::regular(&marker).map_err(|_| BAD_MARKER)?.is_some() {
+                    let location = Self {
+                        dir: parent.join("Data"),
+                        marker: Some(marker),
+                    };
+                    location.checked_dir()?;
+                    return Ok(location);
+                }
+            }
+            base.ok_or("找不到本机用户数据目录。")?.join("Qitu")
+        };
+        if !safe_absolute(&dir) {
+            return Err("栖图数据目录需要不含上级跳转的绝对路径。".into());
+        }
+        Ok(Self { dir, marker: None })
+    }
+
+    fn current() -> Result<&'static Self, String> {
+        // Lock the choice for this process. Removing or corrupting a marker
+        // while running must never redirect a pending save to LOCALAPPDATA.
+        static PROFILE: OnceLock<Result<Profile, String>> = OnceLock::new();
+        PROFILE
+            .get_or_init(|| {
+                let explicit = env::var_os("QITU_DATA_DIR").map(PathBuf::from);
+                #[cfg(windows)]
+                let (exe, base) = {
+                    let exe = if explicit.is_none() {
+                        Some(env::current_exe().map_err(|_| "无法确定栖图程序所在目录。")?)
+                    } else {
+                        None
+                    };
+                    (exe, env::var_os("LOCALAPPDATA").map(PathBuf::from))
+                };
+                #[cfg(not(windows))]
+                let (exe, base) = (
+                    None::<PathBuf>,
+                    env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| {
+                        env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share"))
+                    }),
+                );
+                Self::select(explicit, exe.as_deref(), base)
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    pub(super) fn checked_dir(&self) -> Result<&Path, String> {
+        if let Some(marker) = &self.marker {
+            store::directory(marker.parent().ok_or(BAD_MARKER)?, false)?;
+            if store::regular(marker).map_err(|_| BAD_MARKER)?.is_none()
+                || portable_file(marker, MARKER.len() as u64).as_deref() != Ok(MARKER)
+            {
+                return Err(BAD_MARKER.into());
+            }
+        }
+        check_existing(&self.dir)?;
+        Ok(&self.dir)
+    }
+
+    pub(super) fn read(&self) -> Result<Preferences, String> {
+        let dir = self.checked_dir()?;
+        let path = dir.join("settings.json");
+        if store::regular(&path)?.is_none() {
+            return Ok(Preferences::default());
+        }
+        const INVALID: &str = "无法读取偏好设置，请检查 settings.json。";
+        let mut value: Preferences = if self.marker.is_some() {
+            let bytes = portable_file(&path, 1024 * 1024).map_err(|_| INVALID)?;
+            serde_json::from_slice(&bytes).map_err(|_| INVALID)?
+        } else {
+            store::read_json(&path, 1024 * 1024).map_err(|_| INVALID)?
+        };
+        // Only this exact token is relative. Never join a settings-provided
+        // path to Data, even if it appears to refer to a child of Data.
+        if self.marker.is_some()
+            && value
+                .root
+                .as_ref()
+                .is_some_and(|p| p.as_os_str() == DEFAULT_LIBRARY)
+        {
+            value.root = Some(dir.join(DEFAULT_LIBRARY));
+        }
+        value.validated(self.marker.is_some())
+    }
+
+    pub(super) fn write(&self, prefs: &Preferences) -> Result<(), String> {
+        let dir = self.checked_dir()?;
+        let mut value = prefs.clone().validated(self.marker.is_some())?;
+        if self.marker.is_some() && value.root.as_deref() == Some(&dir.join(DEFAULT_LIBRARY)) {
+            value.root = Some(DEFAULT_LIBRARY.into());
+        }
+        store::directory(dir, true)?;
+        self.read()?;
+        let mut temp = store::Pending::new(dir.join("settings.json"))?;
+        temp.write_json(&value)?;
+        // Replace only the application's validated settings, never media.
+        fs::rename(&temp.temp, &temp.dest).map_err(|e| format!("保存设置失败，{e}"))
+    }
+}
+
+pub(super) fn directory() -> Result<PathBuf, String> {
+    Ok(Profile::current()?.checked_dir()?.to_owned())
+}
+
 impl Preferences {
     pub fn reset_interface(&mut self) {
         *self = Self {
@@ -77,13 +278,14 @@ impl Preferences {
         };
     }
 
-    fn validated(mut self) -> Result<Self, String> {
-        if self.root.as_ref().is_some_and(|root| {
-            !root.is_absolute()
-                || root.components().any(|part| part == Component::ParentDir)
-                || root.as_os_str().as_encoded_bytes().contains(&0)
-        }) {
-            return Err("偏好设置中的素材库路径无效。".into());
+    fn validated(mut self, portable: bool) -> Result<Self, String> {
+        if let Some(root) = &self.root {
+            if !safe_absolute(root) {
+                return Err("偏好设置中的素材库路径无效。".into());
+            }
+            if portable {
+                check_existing(root)?;
+            }
         }
         // Old density values and unknown layouts must not discard a valid library.
         self.zoom = self.zoom.clamp(128, 328);
@@ -97,40 +299,25 @@ impl Preferences {
         Ok(self)
     }
 
+    #[cfg(test)]
     pub(super) fn read(dir: &Path) -> Result<Self, String> {
-        store::directory(dir, false)?;
-        let path = dir.join("settings.json");
-        if store::regular(&path)?.is_none() {
-            return Ok(Self::default());
-        }
-        let value: Self = store::read_json(&path, 1024 * 1024)
-            .map_err(|_| "无法读取偏好设置，请检查 settings.json。".to_owned())?;
-        value.validated()
+        Profile::select(Some(dir.to_owned()), None, None)?.read()
     }
 
     pub fn try_load() -> Result<Self, String> {
-        let dir = directory()?;
-        if matches!(fs::symlink_metadata(&dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-        {
-            return Ok(Self::default());
-        }
-        Self::read(&dir)
+        Profile::current()?.read()
     }
 
     pub fn load() -> Self {
         Self::try_load().unwrap_or_default()
     }
+
+    #[cfg(test)]
     pub(super) fn write(&self, dir: &Path) -> Result<(), String> {
-        let value = self.clone().validated()?;
-        store::directory(dir, true)?;
-        let _previous = Self::read(dir)?;
-        let path = dir.join("settings.json");
-        let mut temp = store::Pending::new(path)?;
-        temp.write_json(&value)?;
-        // Replace only the application's validated settings, never media.
-        fs::rename(&temp.temp, &temp.dest).map_err(|e| format!("保存设置失败，{e}"))
+        Profile::select(Some(dir.to_owned()), None, None)?.write(self)
     }
+
     pub fn save(&self) -> Result<(), String> {
-        self.write(&directory()?)
+        Profile::current()?.write(self)
     }
 }
