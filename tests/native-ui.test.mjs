@@ -29,6 +29,62 @@ test('desktop icons are self-contained SVG paths on the same grid', async () => 
   }
 });
 
+test('layout icons show four rounded cells with distinct row and column arrangements', async () => {
+  const icons = new Map(await lineIcons());
+  function cells(name) {
+    const path = icons.get(name).match(/<path d="([^"]+)"/)[1];
+    const shapes = path.split('Z').filter(Boolean);
+    assert.equal(shapes.length, 4, name);
+    return shapes.map((shape) => {
+      // Each quadratic corner's control point is the corner before rounding.
+      const corners = [...shape.matchAll(/Q([\d.]+) ([\d.]+)/g)];
+      assert.equal(corners.length, 4, name);
+      const xs = corners.map((corner) => Number(corner[1]));
+      const ys = corners.map((corner) => Number(corner[2]));
+      const x = Math.min(...xs);
+      const y = Math.min(...ys);
+      return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+    });
+  }
+
+  const grid = cells('grid');
+  const columns = cells('masonry');
+  const rows = cells('justified');
+  assert(grid.every(({ w, h }) => w === h && w === grid[0].w));
+  assert(columns.every(({ w }) => w === grid[0].w));
+  assert(rows.every(({ h }) => h === grid[0].h));
+  assert.equal(new Set(columns.map(({ h }) => h)).size, 2);
+  assert.equal(new Set(rows.map(({ w }) => w)).size, 2);
+  assert.equal(new Set(columns.map(({ y }) => y)).size, 3);
+  assert.equal(new Set(rows.map(({ x }) => x)).size, 3);
+  for (const layout of [grid, columns, rows]) {
+    for (const [i, a] of layout.entries()) {
+      for (const b of layout.slice(i + 1)) {
+        const gap = Math.max(b.x - a.x - a.w, a.x - b.x - b.w, b.y - a.y - a.h, a.y - b.y - b.h);
+        assert(((gap - 1.75) * 14) / 24 >= 1, 'one visible pixel between cells at 14 px');
+      }
+    }
+  }
+});
+
+test('pane controls mirror the divider and transfer arrows point in opposite directions', async () => {
+  const icons = new Map(await lineIcons());
+  const path = (name) => icons.get(name).match(/<path d="([^"]+)"/)[1];
+  const [left, right] = ['left-panel', 'right-panel'].map((name) => path(name).split('ZM'));
+  assert.equal(left[0], right[0]);
+  const [x, y, height] = left[1].split(/[ v]/).map(Number);
+  assert(x < 12 && height > 0);
+  assert.deepEqual(right[1].split(/[ v]/).map(Number), [24 - x, y, height]);
+  for (const [name, sign] of [
+    ['import', 1],
+    ['download', -1],
+  ]) {
+    const [, start, tip, wing] = path(name).match(/M12 ([\d.]+)V([\d.]+)M[\d.]+ ([\d.]+)/);
+    assert.equal(Math.sign(tip - start), sign, name);
+    assert.equal(Math.sign(tip - wing), sign, name);
+  }
+});
+
 test('workspace labels retain contrast across panel backgrounds and selections', async () => {
   const css = await readFile('src/ui/theme.css', 'utf8');
   const colors = new Map(
