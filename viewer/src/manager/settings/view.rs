@@ -57,6 +57,7 @@ const SHORTCUTS: &[Keys] = &[
             ("打开或关闭预览", "空格 / Enter"),
             ("打开单张素材的参考窗", "Ctrl + R"),
             ("在指针处放大或还原", "双击大图"),
+            ("切换图片底色", "预览或对比时按 B"),
             ("播放或暂停 GIF", "预览时按 P"),
             ("查看 GIF 下一帧", "预览时按 N"),
             ("添加区域标注", "预览时按 C"),
@@ -464,6 +465,109 @@ impl Settings {
             )
     }
 
+    fn backgrounds(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let t = Theme::new(self.prefs.dark);
+        let selected = ImageBackground::selected(&self.prefs);
+        let choices = ImageBackground::ALL.map(|mode| {
+            let active = mode == selected;
+            let sample = canvas(
+                |_, _, _| (),
+                move |area, (), w, _| {
+                    // These overlapping outlines leave their centers transparent.
+                    // The same dark and white strokes reveal the difference on each surface.
+                    let surface = mode.backdrop().unwrap_or(crate::frame::Backdrop {
+                        base: t.soft,
+                        checker: None,
+                    });
+                    surface.paint(area, px(4.), w);
+                    for (dx, color) in [(-6., 0x16181c), (6., 0xffffff)] {
+                        let circle = Bounds::centered_at(
+                            area.center() + point(px(dx), px(0.)),
+                            size(px(22.), px(22.)),
+                        );
+                        w.paint_quad(
+                            gpui::outline(circle, rgb(color), Default::default())
+                                .border_widths(px(3.))
+                                .corner_radii(px(11.)),
+                        );
+                    }
+                },
+            )
+            .w_full()
+            .h(px(38.))
+            .flex_none();
+            self.command(mode.key(), mode.label(), Change::Background(mode), cx)
+                .track_focus(
+                    &self.background_focus[mode as usize]
+                        .clone()
+                        .tab_stop(active),
+                )
+                .role(Role::RadioButton)
+                .aria_toggled(active.into())
+                .aria_description(match mode {
+                    ImageBackground::Default => "沿用图库和预览各自的背景",
+                    ImageBackground::Light => "为深色线稿显示浅色背景",
+                    ImageBackground::Dark => "为白色线稿显示深色背景",
+                    ImageBackground::Checkerboard => "用灰白方格区分透明区域",
+                })
+                .flex_1()
+                .min_w_0()
+                .flex_col()
+                .h(px(74.))
+                .p(px(if width < 280. { 2. } else { 3. }))
+                .gap(px(4.))
+                .rounded(px(8.))
+                .border_2()
+                .border_color(rgb(if active { t.accent } else { t.line }))
+                .bg(rgb(if active { t.active } else { t.bar }))
+                .focus_visible(move |d| d.border_color(rgb(t.ink)))
+                .child(sample)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .whitespace_nowrap()
+                        .text_size(px(12.))
+                        .text_color(rgb(if active { t.accent } else { t.ink }))
+                        .when(width >= 350. && active, |d| {
+                            d.child(icon("done", 14., t.accent))
+                        })
+                        .child(mode.label()),
+                )
+        });
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(8.))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(heading("图片底色"))
+                    .child(div().text_size(px(12.)).text_color(rgb(t.muted)).child(
+                        if width >= 350. {
+                            "透明区域的显示效果，预览时按 B 切换"
+                        } else {
+                            "预览时按 B 切换"
+                        },
+                    )),
+            )
+            .child(
+                div()
+                    .id("settings-background")
+                    .role(Role::RadioGroup)
+                    .aria_label("图片底色")
+                    .w_full()
+                    .flex()
+                    .gap(px(6.))
+                    .children(choices),
+            )
+    }
+
     fn layouts(&self, width: f32, preview: Div, cx: &mut Context<Self>) -> Div {
         const INSET: f32 = 4.;
         const GAP: f32 = 4.;
@@ -600,6 +704,10 @@ impl Settings {
         }
         if !rows.is_empty() {
             blocks.push(card(t, std::mem::take(&mut rows)));
+        }
+
+        if self.matches(Page::Appearance, "图片底色 图片背景 透明网格 棋盘格 浅底 深底 白底 黑底 浅色底 深色底 缩略图 预览 对比 默认底色 png") {
+            blocks.push(self.backgrounds(width, cx));
         }
 
         if self.matches(Page::Sidebar, "左侧栏 显示导航 文件夹 标签") {

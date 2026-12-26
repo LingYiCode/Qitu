@@ -42,6 +42,7 @@ export const paths = {
     circle(12, 12, 3.25),
   import: tray + 'M12 3V14.5M7 10l4 4q1 1 2 0l4-4',
   pin: 'M7.5 3h9Q18 3 18 4.5L16 7v4l2.5 2.5Q20 16 17 16H7q-3 0-1.5-2.5L8 11V7L6 4.5Q6 3 7.5 3ZM12 16v5.5',
+  backdrop: ring + 'M12 2.5v19M16 6.5v11',
   compare: 'M12 2.5v19M8 5H5.5Q2.5 5 2.5 8v8q0 3 3 3H8M16 5h2.5q3 0 3 3v8q0 3-3 3H16',
   link: 'M9 15l6-6M6.5 11.5l-2 2a4.25 4.25 0 0 0 6 6l2-2M17.5 12.5l2-2a4.25 4.25 0 0 0-6-6l-2 2',
   'library-case': box(2.5, 8.5, 19, 12, 2.5) + 'M5 4h14M9.5 13h5',

@@ -115,17 +115,21 @@ impl Viewer {
             .images
             .get(id, self.catalog.entry(id), THUMB_EDGE, false, window, cx)
         {
-            Load::Ready(frame, ..) => base.child(
-                img(frame.thumbnail())
-                    .size_full()
-                    .aspect_ratio(w / h.max(1.))
-                    .rounded(px(4.))
-                    .object_fit(if cover {
-                        ObjectFit::Cover
-                    } else {
-                        ObjectFit::Contain
-                    }),
-            ),
+            Load::Ready(frame, ..) => {
+                let image = frame.thumbnail();
+                base.children(ImageBackground::selected(&self.prefs).thumbnail(&image, cover, 4.))
+                    .child(
+                        img(image)
+                            .size_full()
+                            .aspect_ratio(w / h.max(1.))
+                            .rounded(px(4.))
+                            .object_fit(if cover {
+                                ObjectFit::Cover
+                            } else {
+                                ObjectFit::Contain
+                            }),
+                    )
+            }
             Load::Failed(reason) => base
                 .text_size(px(12.))
                 .text_color(rgb(t.muted))

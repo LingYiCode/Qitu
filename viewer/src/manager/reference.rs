@@ -153,9 +153,10 @@ impl Viewer {
             .clone();
         let options = options(window, portrait, self.references.slots.len() - 1, cx);
         let pending = reservation.clone();
+        let background = ImageBackground::selected(&self.prefs);
         let open = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
-                let mut view = Reference::new(window, cx);
+                let mut view = Reference::new(background, window, cx);
                 if let Some(slot) = pending.upgrade() {
                     slot.handle.set(Some(WindowHandle::new(
                         Window::window_handle(window).window_id(),
@@ -261,6 +262,7 @@ struct Reference {
     image: Load,
     note: Option<&'static str>,
     transform: view::Transform,
+    background: ImageBackground,
     drag: Option<Point<Pixels>>,
     #[cfg(windows)]
     pinned: bool,
@@ -269,7 +271,7 @@ struct Reference {
 }
 
 impl Reference {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(background: ImageBackground, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         // Keep the photo surround neutral, as in the main single-image preview.
@@ -289,6 +291,7 @@ impl Reference {
             image: Load::Pending,
             note: None,
             transform: Default::default(),
+            background,
             drag: None,
             #[cfg(windows)]
             pinned: false,

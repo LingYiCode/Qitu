@@ -642,22 +642,26 @@ impl Viewer {
         }
         let reference = key == "r" && !mods.shift;
         let move_folder = key == "m" && mods.shift && !self.preview;
-        if (reference || move_folder) && mods.control && !mods.alt && !mods.platform {
-            // Neither shortcut should commit an editor, close a menu or
+        let background =
+            key == "b" && !mods.modified() && (self.preview || self.comparison.is_some());
+        if background || (reference || move_folder) && mods.control && !mods.alt && !mods.platform {
+            // These shortcuts must never commit an editor, close a menu or
             // act on the next item revealed by a pending edit.
             if once
                 && self.focus.is_focused(window)
                 && self.pending_pickers == 0
                 && !window.has_active_prompt()
                 && self.popup.is_none()
-                && self.comparison.is_none()
+                && (background || self.comparison.is_none())
                 && self.duplicates.is_none()
                 && !self.peeking
                 && self.annotations.idle()
                 && self.draft.is_none()
                 && !self.fields.iter().any(|input| input.read(cx).composing())
             {
-                if reference {
+                if background {
+                    self.cycle_background(cx);
+                } else if reference {
                     self.open_reference(window, cx);
                 } else if let Some(index) = self.catalog.movable_folder(&self.query) {
                     self.open_folder_move(index, window, cx);

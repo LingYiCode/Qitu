@@ -202,7 +202,7 @@ impl Viewer {
                     size: size(pw, ph),
                 };
                 photo_bounds = Some(bounds);
-                let photo = image.draw(bounds);
+                let photo = image.draw(bounds, self.preview_background());
                 if self.motion && !self.rapid && !pending && !animated {
                     photo
                         .with_animation(
@@ -420,7 +420,7 @@ impl Viewer {
             .text_color(rgb(0xf3f4fc))
             .p(px(16.))
             .gap(px(12.))
-            .child(header.children(tools))
+            .child(header.children(tools).children(self.background_tool(cx)))
             .child(stage)
             .child(footer)
             .into_any_element()

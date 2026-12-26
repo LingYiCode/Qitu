@@ -9,6 +9,30 @@ use std::sync::{Arc, atomic::AtomicBool};
 mod tiles;
 use tiles::{BORDER, TILE};
 
+/// Draw the underlay once per image, before any tiles. None preserves the
+/// existing surface without adding quads to the default rendering path.
+#[derive(Clone, Copy)]
+pub struct Backdrop {
+    pub base: u32,
+    pub checker: Option<u32>,
+}
+
+impl Backdrop {
+    pub fn paint(self, bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window) {
+        if bounds.is_empty() || !window.content_mask().bounds.intersects(&bounds) {
+            return;
+        }
+        let radius = radius.min(bounds.size.width.min(bounds.size.height) * 0.5);
+        window.paint_quad(gpui::fill(bounds, gpui::rgb(self.base)).corner_radii(radius));
+        if let Some(color) = self.checker {
+            // Both D3D11 and WGPU measure checkerboard cells in device pixels.
+            let cell = (8. * window.scale_factor()).round().max(1.);
+            let pattern = gpui::checkerboard(gpui::rgb(color), cell);
+            window.paint_quad(gpui::fill(bounds, pattern).corner_radii(radius));
+        }
+    }
+}
+
 struct Piece {
     x: u32,
     y: u32,
@@ -45,19 +69,25 @@ impl Frame {
         }
     }
 
-    pub fn draw(self: Arc<Self>, rect: Bounds<f32>) -> Div {
+    pub fn draw(self: Arc<Self>, rect: Bounds<f32>, background: Option<Backdrop>) -> Div {
         // Keep a single layout box: independent flex layout would snap each tile
         // in logical pixels before the DPI transform, causing seams at 125%.
         div().absolute().inset_0().child(
             canvas(
                 |_, _, _| (),
-                move |area, _, window, _| self.paint(rect, area, window),
+                move |area, _, window, _| self.paint(rect, area, background, window),
             )
             .size_full(),
         )
     }
 
-    fn paint(&self, rect: Bounds<f32>, area: Bounds<Pixels>, window: &mut Window) {
+    fn paint(
+        &self,
+        rect: Bounds<f32>,
+        area: Bounds<Pixels>,
+        background: Option<Backdrop>,
+        window: &mut Window,
+    ) {
         let dpi = window.scale_factor();
         let step = if self.parts.len() == 1 {
             self.width.max(self.height)
@@ -84,6 +114,10 @@ impl Frame {
                 ),
             )
         };
+        if let Some(background) = background {
+            let bounds = Bounds::from_corners(map(0, 0), map(self.width, self.height));
+            background.paint(bounds, px(0.), window);
+        }
         for part in &self.parts {
             let (x, y) = (part.x, part.y);
             let bounds = Bounds::from_corners(map(x, y), map(x + step, y + step));

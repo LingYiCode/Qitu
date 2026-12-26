@@ -27,6 +27,7 @@ use std::{
 };
 
 mod annotations;
+mod background;
 mod controls;
 mod demo;
 mod details;
@@ -46,6 +47,7 @@ mod settings;
 mod shell;
 mod storage;
 mod suggestions;
+use background::ImageBackground;
 use storage::{Destination, Picker, Work};
 
 const LIKE: &str = "加入收藏";

@@ -171,6 +171,10 @@ impl Reference {
         match e.keystroke.key.as_str() {
             "escape" if !e.is_held => w.remove_window(),
             "0" => self.fit(cx),
+            "b" if !e.is_held && !mods.shift => {
+                self.background = self.background.next();
+                cx.notify();
+            }
             "+" | "=" => self.zoom(1., None, w, cx),
             "-" => self.zoom(-1., None, w, cx),
             #[cfg(windows)]
@@ -201,7 +205,7 @@ impl Reference {
             .transform
             .photo(size(width as f32, height as f32), viewport(window).size);
         canvas
-            .child(frame.draw(photo))
+            .child(frame.draw(photo, self.background.backdrop()))
             .when(self.transform.zoom > 1., |d| {
                 d.cursor(if self.drag.is_some() {
                     CursorStyle::ClosedHand
@@ -268,7 +272,7 @@ impl Reference {
                         .w(px(42.))
                         .text_center()
                         .flex_none()
-                        .tooltip(shell::tip(THEME, "相对适应窗口的倍率，滚轮围绕指针缩放"))
+                        .tooltip(shell::tip(THEME, "滚轮缩放，按 B 切换本窗图片底色"))
                         .child(format!("{:.2}×", self.transform.zoom)),
                 )
                 .child(zoom("larger", "放大", "放大    +", 1., cx))

@@ -116,6 +116,15 @@ impl Viewer {
         None
     }
 
+    // The read-only viewer retains its original neutral photo surface.
+    fn preview_background(&self) -> Option<crate::frame::Backdrop> {
+        None
+    }
+
+    fn background_tool(&self, _: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        None
+    }
+
     fn preview_annotations(
         &mut self,
         _: Option<Bounds<f32>>,

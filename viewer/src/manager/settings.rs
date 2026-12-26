@@ -107,6 +107,7 @@ impl Page {
 #[derive(Clone, Copy)]
 enum Change {
     Theme(ThemeMode),
+    Background(ImageBackground),
     Motion,
     Sidebar,
     Details,
@@ -138,6 +139,7 @@ struct Settings {
     query: String,
     nav: [FocusHandle; Page::ALL.len()],
     theme_focus: [FocusHandle; THEMES.len()],
+    background_focus: [FocusHandle; ImageBackground::ALL.len()],
     layout_focus: [FocusHandle; VIEWS.len()],
     groups: Vec<FocusHandle>,
     scroll: ScrollHandle,
@@ -240,6 +242,12 @@ impl Viewer {
                 self.choose_theme(mode, window, cx);
                 return Ok(());
             }
+            Change::Background(mode) => {
+                if mode == ImageBackground::selected(&self.prefs) {
+                    return Ok(());
+                }
+                self.prefs.image_background = mode.key().into();
+            }
             Change::Motion => {
                 self.prefs.reduce_motion = !self.prefs.reduce_motion;
                 self.refresh_motion();
@@ -330,6 +338,7 @@ impl Settings {
             query: String::new(),
             nav,
             theme_focus: THEMES.map(|_| cx.focus_handle()),
+            background_focus: ImageBackground::ALL.map(|_| cx.focus_handle()),
             layout_focus: VIEWS.map(|_| cx.focus_handle()),
             groups: Vec::new(),
             scroll: ScrollHandle::new(),
@@ -420,6 +429,9 @@ impl Settings {
             self.layout_focus[self.layout_index()].focus(window, cx);
         } else if self.theme_focus.iter().any(|f| f.is_focused(window)) {
             self.theme_focus[ThemeMode::selected(&self.prefs) as usize].focus(window, cx);
+        } else if self.background_focus.iter().any(|f| f.is_focused(window)) {
+            self.background_focus[ImageBackground::selected(&self.prefs) as usize]
+                .focus(window, cx);
         }
     }
 
@@ -495,6 +507,16 @@ impl Settings {
             };
             self.theme_focus[next].focus(window, cx);
             Change::Theme(THEMES[next].0)
+        } else if let Some(i) = self
+            .background_focus
+            .iter()
+            .position(|f| f.is_focused(window))
+        {
+            let Some(next) = interaction::radio_key(key, i, ImageBackground::ALL.len()) else {
+                return false;
+            };
+            self.background_focus[next].focus(window, cx);
+            Change::Background(ImageBackground::ALL[next])
         } else {
             return false;
         };

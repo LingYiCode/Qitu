@@ -26,6 +26,7 @@ pub struct Preferences {
     pub panels_hidden: bool,
     pub show_counts: bool,
     pub layout: String,
+    pub image_background: String,
     #[serde(deserialize_with = "pixels")]
     pub zoom: u32,
     #[serde(deserialize_with = "pixels")]
@@ -55,6 +56,7 @@ impl Default for Preferences {
             panels_hidden: false,
             show_counts: true,
             layout: "masonry".into(),
+            image_background: "default".into(),
             zoom: 188,
             gap: 12,
             captions: true,
@@ -319,6 +321,12 @@ impl Preferences {
         ) {
             self.layout = Self::default().layout;
         }
+        if !matches!(
+            self.image_background.as_str(),
+            "default" | "light" | "dark" | "checkerboard"
+        ) {
+            self.image_background = Self::default().image_background;
+        }
         Ok(self)
     }
 
@@ -342,5 +350,37 @@ impl Preferences {
 
     pub fn save(&self) -> Result<(), String> {
         Profile::current()?.write(self)
+    }
+}
+
+#[cfg(test)]
+mod background_tests {
+    use super::*;
+
+    #[test]
+    fn old_or_unrecognized_background_preserves_library_and_theme() {
+        let root = std::env::temp_dir().join("preferences-only.library");
+        let legacy = serde_json::json!({"root": root, "dark": false, "layout": "grid"});
+        let read = |value| {
+            serde_json::from_value::<Preferences>(value)
+                .unwrap()
+                .validated(false)
+                .unwrap()
+        };
+        let mut prefs = read(legacy.clone());
+        assert_eq!(prefs.image_background, "default");
+        let mut unknown = legacy;
+        unknown["image_background"] = "future-mode".into();
+        assert_eq!(read(unknown), prefs);
+        assert_eq!(prefs.root.as_ref(), Some(&root));
+        assert_eq!(prefs.layout, "grid");
+        assert!(!prefs.dark);
+        for mode in ["light", "dark", "checkerboard"] {
+            prefs.image_background = mode.into();
+            assert_eq!(read(serde_json::to_value(&prefs).unwrap()), prefs);
+        }
+        prefs.reset_interface();
+        assert_eq!(prefs.root, Some(root));
+        assert_eq!(prefs.image_background, "default");
     }
 }

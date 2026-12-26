@@ -100,14 +100,20 @@ impl Comparison {
             matches!(self.frames[i], Load::Ready(..)).then_some((i, local))
         })
     }
-    fn photo(&self, i: usize, pane: Size<f32>, cx: &mut Context<Viewer>) -> Div {
+    fn photo(
+        &self,
+        i: usize,
+        pane: Size<f32>,
+        background: Option<crate::frame::Backdrop>,
+        cx: &mut Context<Viewer>,
+    ) -> Div {
         let image = match &self.frames[i] {
             Load::Ready(image, ..) => image,
             Load::Pending => return div().child("正在载入…"),
             Load::Failed(error) => return div().child(error.text()),
         };
         let rect = self.pan.bounds(i);
-        let preview = image.clone().draw(rect);
+        let preview = image.clone().draw(rect, background);
         if self.pan.scale <= 1. {
             return preview;
         }
@@ -428,7 +434,7 @@ impl Viewer {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(pair.photo(i, frames[0].size, cx)),
+                        .child(pair.photo(i, frames[0].size, self.preview_background(), cx)),
                 )
                 .child(
                     div()
@@ -598,6 +604,8 @@ impl Viewer {
             size(item.width as f32, item.height as f32),
             self.view,
         );
+        let thumb = frame.thumbnail();
+        let background = ImageBackground::selected(&self.prefs).thumbnail(&thumb, false, 8.);
         Some(
             div()
                 .absolute()
@@ -611,11 +619,17 @@ impl Viewer {
                 .border_color(rgb(t.edge))
                 .shadow_xl()
                 .child(
-                    img(frame.thumbnail())
+                    div()
+                        .relative()
                         .w(px(image.width))
                         .h(px(image.height))
-                        .rounded(px(8.))
-                        .object_fit(ObjectFit::Contain),
+                        .children(background)
+                        .child(
+                            img(thumb)
+                                .size_full()
+                                .rounded(px(8.))
+                                .object_fit(ObjectFit::Contain),
+                        ),
                 )
                 .child(div().mt(px(6.)).truncate().text_size(px(12.)).child(
                     if item.thumbnail_only() {
