@@ -15,8 +15,21 @@ impl Viewer {
     ) {
         cx.stop_propagation();
         if self.work.is_none() && self.commit_input(cx) {
-            self.show_menu(Menu::Manage(folder), event.position, window, cx);
+            self.pointer_menu(Menu::Manage(folder), event.position, window, cx);
         }
+    }
+
+    // Mouse events use window coordinates, while the menu is inside the
+    // workspace below an optional client-drawn title bar.
+    pub(super) fn pointer_menu(
+        &mut self,
+        menu: Menu,
+        mut anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        anchor.y -= px(crate::platform::title_height(window));
+        self.show_menu(menu, anchor, window, cx);
     }
 
     pub(super) fn show_menu(
@@ -451,7 +464,7 @@ impl Viewer {
         let p = self.popup.as_ref().unwrap();
         let t = self.theme;
         let w = f32::from(window.viewport_size().width);
-        let h = f32::from(window.viewport_size().height);
+        let h = crate::platform::content_height(window);
         let modal = matches!(
             p.menu,
             Menu::Help

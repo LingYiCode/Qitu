@@ -47,7 +47,8 @@ impl Viewer {
         let thumbnail_only = item.thumbnail_only();
         let liked = self.catalog.liked(id);
         let width = (f32::from(window.viewport_size().width) - 32.).max(1.);
-        let height = (f32::from(window.viewport_size().height) - 136.).max(1.);
+        let height = (crate::platform::content_height(window) - 136.).max(1.);
+        let viewport_top = 74. + crate::platform::title_height(window);
         let dpi = window.scale_factor();
         let mut dimensions = String::new();
         let mut label = if self.actual { "1:1" } else { "适应" }.to_string();
@@ -135,7 +136,8 @@ impl Viewer {
                 self.pan.x = clamp(self.pan.x, pw, width);
                 self.pan.y = clamp(self.pan.y, ph, height);
                 let left = (((width - pw) / 2. + self.pan.x + 16.) * dpi).round() / dpi - 16.;
-                let top = (((height - ph) / 2. + self.pan.y + 74.) * dpi).round() / dpi - 74.;
+                let top = (((height - ph) / 2. + self.pan.y + viewport_top) * dpi).round() / dpi
+                    - viewport_top;
                 let bounds = Bounds {
                     origin: point(left, top),
                     size: size(pw, ph),
@@ -197,7 +199,7 @@ impl Viewer {
                 cx,
             ));
         let viewport = Bounds {
-            origin: point(16., 74.),
+            origin: point(16., viewport_top),
             size: size(width, height),
         };
         let (tools, annotations) = self.preview_annotations(photo_bounds, viewport, window, cx);
@@ -223,7 +225,7 @@ impl Viewer {
                 s.resize(delta);
                 let ratio = s.zoom / before;
                 let x = f32::from(event.position.x) - 16. - width / 2.;
-                let y = f32::from(event.position.y) - 74. - height / 2.;
+                let y = f32::from(event.position.y) - viewport_top - height / 2.;
                 s.pan = point(x + (s.pan.x - x) * ratio, y + (s.pan.y - y) * ratio);
                 cx.stop_propagation();
                 cx.notify();

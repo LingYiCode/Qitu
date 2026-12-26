@@ -58,3 +58,26 @@ mod windows {
 }
 #[cfg(windows)]
 pub use windows::*;
+
+#[cfg(target_os = "linux")]
+mod chrome;
+#[cfg(target_os = "linux")]
+pub use chrome::decorate;
+
+pub fn title_height(window: &gpui::Window) -> f32 {
+    if cfg!(target_os = "linux")
+        && !window.is_fullscreen()
+        && matches!(
+            window.window_decorations(),
+            gpui::Decorations::Client { .. }
+        )
+    {
+        34.
+    } else {
+        0.
+    }
+}
+
+pub fn content_height(window: &gpui::Window) -> f32 {
+    (f32::from(window.viewport_size().height) - title_height(window)).max(1.)
+}

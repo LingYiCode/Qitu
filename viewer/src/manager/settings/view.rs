@@ -806,7 +806,7 @@ impl Render for Settings {
                     .track_focus(&self.groups[i])
                     .child(block)
             }));
-        div()
+        let body = div()
             .id("preferences")
             .size_full()
             .flex()
@@ -863,6 +863,16 @@ impl Render for Settings {
                             .child(self.scrollbar(cx)),
                     )
                     .child(self.footer(cx)),
-            )
+            );
+        #[cfg(target_os = "linux")]
+        let body = crate::platform::decorate(
+            body,
+            "栖图 · 偏好设置",
+            self.prefs.dark,
+            window,
+            cx,
+            |_, w, _| w.remove_window(),
+        );
+        body
     }
 }

@@ -630,7 +630,7 @@ impl Viewer {
             .when(!sample, |d| {
                 d.child(icon("done", 14., t.green)).child(
                     self.button("status-library", "管理素材库", cx, |s, e, w, cx| {
-                        s.show_menu(Menu::Library, e.position(), w, cx)
+                        s.pointer_menu(Menu::Library, e.position(), w, cx)
                     })
                     .tooltip(tip(t, lib.root.display().to_string()))
                     .h(px(24.))

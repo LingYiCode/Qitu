@@ -92,7 +92,7 @@ impl Viewer {
         let t = self.theme;
         let pair = self.comparison.as_ref().unwrap();
         let width = (f32::from(window.viewport_size().width) - 44.) / 2.;
-        let height = (f32::from(window.viewport_size().height) - 116.).max(1.);
+        let height = (crate::platform::content_height(window) - 116.).max(1.);
         let panes = if pair.swapped { [1, 0] } else { [0, 1] };
         let sides = panes.map(|i| {
             let id = pair.ids[i];
@@ -222,13 +222,13 @@ impl Viewer {
         let item = self.catalog.entry(id);
         let t = self.theme;
         let vw = f32::from(window.viewport_size().width);
-        let vh = f32::from(window.viewport_size().height);
+        let vh = crate::platform::content_height(window);
         let scale = ((vw * 0.42).min(510.) / item.width.max(1) as f32)
             .min((vh * 0.68) / item.height.max(1) as f32);
         let w = (item.width as f32 * scale).max(1.);
         let h = (item.height as f32 * scale).max(1.);
         let x = self.canvas.origin.x + tile.x;
-        let y = self.canvas.origin.y + tile.y - self.scroll;
+        let y = self.canvas.origin.y + tile.y - self.scroll - crate::platform::title_height(window);
         let left = if x + tile.w + w + 48. < vw {
             x + tile.w + 16.
         } else {

@@ -207,7 +207,7 @@ impl Viewer {
                         s.pick(index, false, false, cx);
                         s.reveal = false;
                     }
-                    s.show_menu(Menu::Context, e.position, window, cx);
+                    s.pointer_menu(Menu::Context, e.position, window, cx);
                 }),
             );
         let check = self.toggle_card(index, cx);

@@ -547,7 +547,7 @@ impl Render for Viewer {
         } else {
             self.error.clone()
         };
-        div()
+        let body = div()
             .size_full()
             .font_family(crate::platform::UI_FONT)
             .text_size(px(14.))
@@ -604,6 +604,11 @@ impl Render for Viewer {
                         ),
                 )
             })
-            .when(self.help, |d| d.child(self.help_card(cx)))
+            .when(self.help, |d| d.child(self.help_card(cx)));
+        #[cfg(target_os = "linux")]
+        let body = crate::platform::decorate(body, "栖图速览", false, window, cx, |_, w, _| {
+            w.remove_window()
+        });
+        body
     }
 }

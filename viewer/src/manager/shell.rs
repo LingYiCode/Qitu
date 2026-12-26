@@ -77,12 +77,15 @@ pub(super) fn tip(
 impl Viewer {
     fn workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let width = f32::from(window.viewport_size().width);
-        let height = f32::from(window.viewport_size().height);
+        let height = crate::platform::content_height(window);
         let (left, right) = self.sides(width);
         let center = width - left - right;
         self.canvas = Bounds {
             // The gallery reserves four pixels above the first thumbnail for its selection ring.
-            origin: point(left + INSET, TOP + TOOLBAR + 4.),
+            origin: point(
+                left + INSET,
+                crate::platform::title_height(window) + TOP + TOOLBAR + 4.,
+            ),
             size: size(
                 (center - 2. * INSET).max(1.),
                 (height - TOP - TOOLBAR - BOTTOM).max(1.),
@@ -310,6 +313,19 @@ impl Render for Viewer {
                     .child(toast),
             );
         }
+        #[cfg(target_os = "linux")]
+        let body = crate::platform::decorate(
+            body,
+            "栖图  Qitu",
+            self.prefs.dark,
+            window,
+            cx,
+            cx.listener(|s, _, w, cx| {
+                if s.can_close(cx) {
+                    w.remove_window();
+                }
+            }),
+        );
         body
     }
 }

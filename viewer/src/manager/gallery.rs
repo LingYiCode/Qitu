@@ -274,7 +274,7 @@ impl Viewer {
                 MouseButton::Right,
                 cx.listener(|s, e: &MouseDownEvent, w, cx| {
                     if s.work.is_none() && s.commit_input(cx) {
-                        s.show_menu(Menu::Sort, e.position, w, cx);
+                        s.pointer_menu(Menu::Sort, e.position, w, cx);
                     }
                     cx.stop_propagation();
                 }),

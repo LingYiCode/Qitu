@@ -168,7 +168,7 @@ impl Viewer {
         let checked = report.checked;
         let pair = report.current();
         let w = f32::from(window.viewport_size().width);
-        let h = f32::from(window.viewport_size().height);
+        let h = crate::platform::content_height(window);
         let width = ((w - 76.) / 2.).max(100.);
         let height = (h - 235.).max(86.);
         let levels = [

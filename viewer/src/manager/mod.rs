@@ -352,14 +352,7 @@ impl Viewer {
         .detach();
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            weak.update(cx, |s, cx| {
-                if s.work.is_some() {
-                    s.message("请等待当前操作完成后再退出。", cx);
-                    return false;
-                }
-                s.commit_input(cx) && s.work.is_none()
-            })
-            .unwrap_or(true)
+            weak.update(cx, Self::can_close).unwrap_or(true)
         });
         cx.observe_window_activation(window, |s, w, cx| {
             if w.is_window_active() {
@@ -385,6 +378,14 @@ impl Viewer {
             state.message(error, cx);
         }
         state
+    }
+
+    fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.work.is_some() {
+            self.message("请等待当前操作完成后再退出。", cx);
+            return false;
+        }
+        self.commit_input(cx) && self.work.is_none()
     }
 
     fn message(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
