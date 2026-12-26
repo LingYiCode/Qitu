@@ -195,6 +195,7 @@ struct Popup {
     menu: Menu,
     anchor: Point<Pixels>,
     quick: quick::Quick,
+    help_scroll: Option<ScrollHandle>,
 }
 
 pub struct Viewer {

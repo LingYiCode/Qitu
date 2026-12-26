@@ -620,7 +620,12 @@ impl Viewer {
             cx.stop_propagation();
             return;
         }
-        if self.popup.is_some() {
+        if let Some(popup) = &self.popup {
+            if !mods.modified() && popup.scroll_help(key) {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             if !self.commit_input(window, cx) {
                 cx.stop_propagation();
                 return;

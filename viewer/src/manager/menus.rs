@@ -9,11 +9,52 @@ mod filter;
 mod main;
 
 const HELP_HEIGHT: f32 = 780.;
+const SHORTCUT_ROW: f32 = 22.;
 const SOURCE_URL: &str = concat!(
     "https://github.com/LingYiCode/Qitu/releases/download/v",
     env!("CARGO_PKG_VERSION"),
     "/Qitu-source.zip"
 );
+
+fn help_offset(key: &str, offset: Pixels, height: Pixels, max: Pixels) -> Option<Pixels> {
+    let y = match key {
+        "up" => offset + px(SHORTCUT_ROW),
+        "down" => offset - px(SHORTCUT_ROW),
+        "pageup" => offset + height * 0.85,
+        "pagedown" => offset - height * 0.85,
+        "home" => px(0.),
+        "end" => -max,
+        _ => return None,
+    };
+    Some(y.clamp(-max, px(0.)))
+}
+
+impl Popup {
+    fn new(menu: Menu, anchor: Point<Pixels>) -> Self {
+        Self {
+            menu,
+            anchor,
+            quick: Default::default(),
+            help_scroll: (menu == Menu::Help).then(ScrollHandle::new),
+        }
+    }
+
+    pub(super) fn scroll_help(&self, key: &str) -> bool {
+        let Some(scroll) = &self.help_scroll else {
+            return false;
+        };
+        let Some(y) = help_offset(
+            key,
+            scroll.offset().y,
+            scroll.bounds().size.height,
+            scroll.max_offset().y,
+        ) else {
+            return false;
+        };
+        scroll.set_offset(point(px(0.), y));
+        true
+    }
+}
 
 fn shortcut_group(t: Theme, title: &'static str, rows: &[(&'static str, &'static str)]) -> Div {
     div()
@@ -34,7 +75,7 @@ fn shortcut_group(t: Theme, title: &'static str, rows: &[(&'static str, &'static
                 .aria_value(format!("{key}，{action}"))
                 .flex()
                 .items_center()
-                .min_h(px(22.))
+                .min_h(px(SHORTCUT_ROW))
                 .child(
                     div()
                         .flex_none()
@@ -88,11 +129,7 @@ impl Viewer {
         self.navigation.main_index =
             (menu == Menu::Main && anchor == Point::default()).then_some(0);
         self.notice = None;
-        self.popup = Some(Popup {
-            menu,
-            anchor,
-            quick: Default::default(),
-        });
+        self.popup = Some(Popup::new(menu, anchor));
         if matches!(
             menu,
             Menu::Quick
@@ -141,11 +178,7 @@ impl Viewer {
             }
         } else {
             if value.is_empty() {
-                self.popup = Some(Popup {
-                    menu,
-                    anchor: Point::default(),
-                    quick: Default::default(),
-                });
+                self.popup = Some(Popup::new(menu, Point::default()));
                 self.focus_input(Field::Prompt, window, cx);
                 self.message("请输入文件夹名称", cx);
                 return;
@@ -350,7 +383,8 @@ impl Viewer {
         }
     }
 
-    fn dialog(&self, menu: Menu, height: f32, cx: &mut Context<Self>) -> Div {
+    fn dialog(&self, popup: &Popup, height: f32, cx: &mut Context<Self>) -> Div {
+        let menu = popup.menu;
         let t = self.theme;
         let title = match menu {
             Menu::Quick => "快速切换",
@@ -383,7 +417,7 @@ impl Viewer {
                         .mr(px(10.))
                         .text_size(px(12.))
                         .text_color(rgb(t.muted))
-                        .child("滚动查看更多"),
+                        .child("↑ ↓ 滚动  ·  PgUp / PgDn 翻页"),
                 )
             })
             .child(self.tool("close", "关闭", false, cx, |_, _, _| {}));
@@ -431,10 +465,14 @@ impl Viewer {
                         ),
                 );
         }
-        if menu == Menu::Help {
+        if let Some(scroll) = &popup.help_scroll {
             // Keep the close button and source link reachable on short screens.
             let keys = div()
                 .id("help-shortcuts")
+                .role(gpui::Role::ScrollView)
+                .aria_label("快捷键列表")
+                .aria_description("按上下方向键滚动，Page Up 和 Page Down 翻页，Home 和 End 跳至首尾，Esc 关闭帮助。")
+                .track_scroll(scroll)
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
@@ -614,14 +652,18 @@ impl Viewer {
             .occlude()
             .w(px(width))
             .max_h(px(height))
-            .overflow_y_scroll()
+            .when_else(
+                p.menu == Menu::Help,
+                |d| d.overflow_hidden(),
+                |d| d.overflow_y_scroll(),
+            )
             .rounded(px(if modal { 10. } else { 7. }))
             .bg(rgb(if self.prefs.dark { t.soft } else { t.bg }))
             .border_1()
             .border_color(rgb(t.edge))
             .shadow_xl();
         if modal {
-            panel = panel.child(self.dialog(p.menu, height, cx));
+            panel = panel.child(self.dialog(p, height, cx));
         } else {
             let ax = f32::from(p.anchor.x);
             let py = f32::from(p.anchor.y);
@@ -679,6 +721,40 @@ impl Viewer {
                 .into_any_element()
         } else {
             layer.child(panel).into_any_element()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn help_navigation_clamps_line_and_page_steps_to_the_content() {
+        let step = |key, y| help_offset(key, px(y), px(200.), px(300.));
+        assert_eq!(step("down", 0.), Some(px(-SHORTCUT_ROW)));
+        assert_eq!(step("up", -10.), Some(px(0.)));
+        assert_eq!(step("pagedown", -10.), Some(px(-180.)));
+        assert_eq!(step("pageup", -180.), Some(px(-10.)));
+        assert_eq!(step("pagedown", -220.), Some(px(-300.)));
+        assert_eq!(step("home", -240.), Some(px(0.)));
+        assert_eq!(step("end", -24.), Some(px(-300.)));
+        assert_eq!(help_offset("end", px(0.), px(640.), px(0.)), Some(px(0.)));
+    }
+
+    #[test]
+    fn help_navigation_starts_fresh_and_leaves_other_keys_and_menus_alone() {
+        let open = |menu| Popup::new(menu, Point::default());
+        let help = open(Menu::Help);
+        let handle = help.help_scroll.as_ref().unwrap();
+        handle.set_offset(point(px(0.), px(-42.)));
+        for key in ["escape", "enter", "space", "c", "tab"] {
+            assert!(!help.scroll_help(key));
+        }
+        assert_eq!(handle.offset().y, px(-42.));
+        assert_eq!(open(Menu::Help).help_scroll.unwrap().offset().y, px(0.));
+        for menu in [Menu::Quick, Menu::Main, Menu::Assign, Menu::Filter] {
+            assert!(!open(menu).scroll_help("down"));
         }
     }
 }
