@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -17,6 +19,64 @@ pub(crate) fn shortcut(key: &str, control: bool, other_modifier: bool) -> Option
 
 const TRAVEL: Duration = Duration::from_millis(135);
 
+fn ease_out(from: f32, to: f32, elapsed: Duration) -> f32 {
+    let progress = (elapsed.as_secs_f32() / TRAVEL.as_secs_f32()).min(1.);
+    to + (from - to) * (1. - progress).powi(3)
+}
+
+pub(super) fn radio_key(key: &str, current: usize, count: usize) -> Option<usize> {
+    match key {
+        "left" | "up" => Some((current + count - 1) % count),
+        "right" | "down" => Some((current + 1) % count),
+        "home" => Some(0),
+        "end" => Some(count - 1),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Segment {
+    shown: f32,
+    from: f32,
+    to: f32,
+    start: Option<Instant>,
+}
+
+/// Segment units survive resizes. Only the canvas advances the displayed
+/// position, so a second click between frames starts exactly where we painted.
+#[derive(Clone, Default)]
+pub(super) struct Indicator(Rc<Cell<Segment>>);
+
+impl Indicator {
+    pub(super) fn select(&self, index: usize, animate: bool, now: Instant) {
+        let to = index as f32;
+        let current = self.0.get();
+        if animate && current.to == to {
+            return;
+        }
+        let from = if animate { current.shown } else { to };
+        self.0.set(Segment {
+            shown: from,
+            from,
+            to,
+            start: (from != to).then_some(now),
+        });
+    }
+
+    pub(super) fn paint(&self, now: Instant) -> (f32, bool) {
+        let mut segment = self.0.get();
+        if let Some(start) = segment.start {
+            let elapsed = now.saturating_duration_since(start);
+            segment.shown = ease_out(segment.from, segment.to, elapsed);
+            if elapsed >= TRAVEL {
+                segment.start = None;
+            }
+            self.0.set(segment);
+        }
+        (segment.shown, segment.start.is_some())
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Slide {
     id: &'static str,
@@ -28,9 +88,7 @@ pub(crate) struct Slide {
 impl Slide {
     fn position(self, now: Instant) -> f32 {
         let elapsed = now.saturating_duration_since(self.start);
-        let t = (elapsed.as_secs_f32() / TRAVEL.as_secs_f32()).min(1.);
-        let to = f32::from(self.to);
-        to + (self.from - to) * (1. - t).powi(3)
+        ease_out(self.from, f32::from(self.to), elapsed)
     }
 }
 
@@ -77,6 +135,63 @@ mod tests {
         assert_eq!(shortcut(",", true, true), None);
         assert_eq!(shortcut("f10", true, false), None);
         assert_eq!(shortcut("f10", false, true), None);
+    }
+
+    #[test]
+    fn layout_and_theme_keys_stop_at_group_boundaries_and_let_tab_exit() {
+        for n in [2, 4] {
+            for key in ["up", "left"] {
+                assert_eq!(radio_key(key, 0, n), Some(n - 1));
+            }
+            for key in ["down", "right"] {
+                assert_eq!(radio_key(key, n - 1, n), Some(0));
+            }
+            assert_eq!(radio_key("home", n - 1, n), Some(0));
+            assert_eq!(radio_key("end", 0, n), Some(n - 1));
+            for key in ["tab", "escape", "enter", "space"] {
+                assert_eq!(radio_key(key, 0, n), None);
+            }
+        }
+    }
+
+    #[test]
+    fn indicator_retargets_from_the_last_painted_frame_even_after_a_stall() {
+        let start = Instant::now();
+        for percent in [30, 70] {
+            let indicator = Indicator::default();
+            let canvas = indicator.clone();
+            indicator.select(3, true, start);
+            let (shown, running) = canvas.paint(start + TRAVEL * percent / 100);
+            assert!(running && (0. ..3.).contains(&shown));
+            let click = start + TRAVEL;
+            indicator.select(1, true, click);
+            assert_eq!(canvas.paint(click), (shown, true));
+            indicator.select(0, true, click);
+            assert_eq!(canvas.paint(click), (shown, true));
+            assert_eq!(canvas.paint(click + TRAVEL), (0., false));
+        }
+    }
+
+    #[test]
+    fn repeated_clicks_do_not_restart_the_same_move() {
+        let start = Instant::now();
+        let indicator = Indicator::default();
+        indicator.select(2, true, start);
+        assert_eq!(indicator.paint(start + TRAVEL / 2), (1.75, true));
+        indicator.select(2, true, start + TRAVEL / 2);
+        assert_eq!(indicator.paint(start + TRAVEL), (2., false));
+    }
+
+    #[test]
+    fn keyboard_and_reduced_motion_cancel_an_in_flight_selection() {
+        let start = Instant::now();
+        let indicator = Indicator::default();
+        indicator.select(3, true, start);
+        let key = start + TRAVEL / 3;
+        assert!(indicator.paint(key).1);
+        indicator.select(1, false, key);
+        assert_eq!(indicator.paint(key), (1., false));
+        assert_eq!(indicator.paint(start + TRAVEL), (1., false));
     }
 
     #[test]

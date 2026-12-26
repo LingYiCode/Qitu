@@ -2,13 +2,6 @@
 use super::*;
 use gpui::{Div, FontWeight, Role, Stateful, canvas, div, fill, rgb, rgba};
 
-const VIEWS: [(View, &str); 4] = [
-    (View::Grid, "网格"),
-    (View::Justified, "自适应"),
-    (View::Masonry, "瀑布流"),
-    (View::List, "列表"),
-];
-
 type Keys = (&'static str, &'static [(&'static str, &'static str)]);
 const SHORTCUTS: &[Keys] = &[
     (
@@ -56,7 +49,8 @@ const SHORTCUTS: &[Keys] = &[
         &[
             ("搜索设置", "Ctrl + F"),
             ("切换设置分类", "Ctrl + Tab"),
-            ("移到下一个选项", "Tab"),
+            ("移到上一个或下一个选项", "Shift + Tab / Tab"),
+            ("切换主题或图片布局", "← / →"),
             ("选择或切换", "空格 / Enter"),
             ("清除搜索或关闭窗口", "Esc"),
         ],
@@ -209,7 +203,7 @@ impl Settings {
         button(Theme::new(self.prefs.dark), id, title).on_click(cx.listener(
             move |s, event, _, cx| {
                 cx.stop_propagation();
-                s.apply(change, event, cx);
+                s.apply(change, matches!(event, ClickEvent::Keyboard(_)), cx);
             },
         ))
     }
@@ -251,7 +245,7 @@ impl Settings {
                         && s.motion
                         && motion_allowed();
                     s.switches.toggle(id, on, animate, Instant::now());
-                    s.apply(change, event, cx);
+                    s.apply(change, matches!(event, ClickEvent::Keyboard(_)), cx);
                 }))
                 .role(Role::Switch)
                 .aria_description(description)
@@ -310,7 +304,7 @@ impl Settings {
                 );
             }
             let control = if disabled {
-                button(t, id, name)
+                button_base(t, id, name)
                     .aria_description("已达到调整范围边界")
                     .opacity(0.4)
                     .cursor_default()
@@ -319,7 +313,7 @@ impl Settings {
                 self.command(id, name, change, cx)
             };
             let control = control
-                .size(px(28.))
+                .size(px(32.))
                 .bg(rgb(t.soft))
                 .child(icon(symbol, 14., t.ink));
             line = line.child(control);
@@ -330,12 +324,18 @@ impl Settings {
     fn themes(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let t = Theme::new(self.prefs.dark);
         let w = ((width - 12.) * 0.5).floor();
-        let mut choices = div().flex().gap(px(12.)).w_full();
-        for (dark, id, title) in [(true, "theme-dark", "深色"), (false, "theme-light", "浅色")]
-        {
+        let mut choices = div()
+            .id("settings-themes")
+            .role(Role::RadioGroup)
+            .aria_label("界面主题")
+            .flex()
+            .gap(px(12.))
+            .w_full();
+        for (i, (dark, id, title)) in THEMES.into_iter().enumerate() {
             let checked = self.prefs.dark == dark;
             choices = choices.child(
                 self.command(id, title, Change::Theme(dark), cx)
+                    .track_focus(&self.theme_focus[i].clone().tab_stop(checked))
                     .role(Role::RadioButton)
                     .aria_toggled(checked.into())
                     .flex_col()
@@ -345,18 +345,22 @@ impl Settings {
                     .rounded(px(9.))
                     .border_2()
                     .border_color(rgb(if checked { t.accent } else { t.line }))
-                    .when(checked, |d| d.bg(rgb(t.active)))
+                    .bg(rgb(if checked { t.active } else { t.bar }))
                     .focus_visible(move |d| d.border_color(rgb(t.ink)))
-                    .child(self.preview(dark, w - 12., true))
+                    .child(self.workspace_preview(dark, w - 12.))
                     .child(
                         div()
                             .flex()
                             .w_full()
-                            .h(px(26.))
-                            .px(px(6.))
+                            .h(px(32.))
+                            .px(px(8.))
                             .items_center()
                             .gap(px(6.))
-                            .child(icon(if dark { "moon" } else { "sun" }, 15., t.muted))
+                            .child(icon(
+                                if dark { "moon" } else { "sun" },
+                                16.,
+                                if checked { t.accent } else { t.muted },
+                            ))
                             .child(title)
                             .child(div().flex_1())
                             .when(checked, |d| d.child(icon("done", 16., t.accent))),
@@ -366,31 +370,72 @@ impl Settings {
         div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(8.))
             .child(heading("界面主题"))
             .child(choices)
     }
 
-    fn layouts(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    fn layouts(&self, width: f32, preview: Div, cx: &mut Context<Self>) -> Div {
+        const INSET: f32 = 4.;
+        const GAP: f32 = 4.;
         let t = Theme::new(self.prefs.dark);
+        let indicator = self.indicator.clone();
+        let backdrop = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                if !window.content_mask().bounds.intersects(&bounds) {
+                    return;
+                }
+                let (position, running) = indicator.paint(Instant::now());
+                let step = (bounds.size.width - px(2. * INSET - GAP)) / VIEWS.len() as f32;
+                let origin = bounds.origin + point(px(INSET) + position * step, px(INSET));
+                let size = size(step - px(GAP), bounds.size.height - px(2. * INSET));
+                window.paint_quad(
+                    fill(Bounds::new(origin, size), rgb(t.active)).corner_radii(px(6.)),
+                );
+                if running {
+                    window.request_animation_frame();
+                }
+            },
+        )
+        .absolute()
+        .inset_0();
         let mut choices = div()
+            .id("settings-layout")
+            .role(Role::RadioGroup)
+            .aria_label("图片布局")
+            .relative()
             .w_full()
             .flex()
-            .p(px(3.))
-            .gap(px(4.))
-            .rounded(px(7.))
-            .bg(rgb(t.bg));
-        for (view, title) in VIEWS {
+            .p(px(INSET))
+            .gap(px(GAP))
+            .rounded(px(9.))
+            .bg(rgb(t.bar))
+            .child(backdrop);
+        for (i, (view, title)) in VIEWS.into_iter().enumerate() {
             let selected = self.prefs.layout == view.key();
             choices = choices.child(
-                self.command(view.key(), title, Change::Layout(view), cx)
+                button_base(t, view.key(), title)
+                    .track_focus(&self.layout_focus[i].clone().tab_stop(selected))
                     .role(Role::RadioButton)
                     .aria_toggled(selected.into())
                     .flex_1()
-                    .h(px(30.))
+                    .h(px(32.))
                     .gap(px(6.))
-                    .when(selected, |d| d.bg(rgb(t.active)).text_color(rgb(t.accent)))
-                    .when(width >= 332., |d| {
+                    .on_click(cx.listener(move |s, event: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        s.apply(
+                            Change::Layout(view),
+                            matches!(event, ClickEvent::Keyboard(_)),
+                            cx,
+                        );
+                    }))
+                    .active(|d| d.opacity(0.72))
+                    .when(selected, |d| d.text_color(rgb(t.accent)))
+                    .when(!selected, |d| {
+                        d.hover(move |s| s.bg(rgba((t.hover << 8) | 0x88)))
+                    })
+                    .when(width >= 320., |d| {
                         d.child(icon(
                             view.key(),
                             15.,
@@ -401,11 +446,12 @@ impl Settings {
             );
         }
         div()
+            .w_full()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(choices)
-            .child(self.preview(self.prefs.dark, width, false))
+            .child(preview)
     }
 
     fn matches(&self, page: Page, keywords: &str) -> bool {
@@ -418,7 +464,7 @@ impl Settings {
         }
     }
 
-    fn content(&self, width: f32, cx: &mut Context<Self>) -> Vec<Div> {
+    fn content(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Vec<Div> {
         let p = &self.prefs;
         let t = Theme::new(p.dark);
         let mut blocks = Vec::new();
@@ -427,7 +473,7 @@ impl Settings {
             Page::Appearance,
             "界面主题 深色 浅色 白色 黑色 夜间 配色 明暗",
         ) {
-            blocks.push(card(t, vec![self.themes(width, cx)]));
+            blocks.push(self.themes(width, cx));
         }
         if self.matches(
             Page::Appearance,
@@ -500,7 +546,7 @@ impl Settings {
         }
         if !rows.is_empty() {
             if self.query.is_empty() {
-                blocks.push(card(t, vec![self.preview(p.dark, width, true)]));
+                blocks.push(self.workspace_preview(p.dark, width));
             }
             blocks.push(card(t, std::mem::take(&mut rows)));
             if self.query.is_empty() {
@@ -513,12 +559,11 @@ impl Settings {
             }
         }
 
-        if self.matches(
+        let show_layout = self.matches(
             Page::Gallery,
             "图片布局 显示模式 网格 自适应 瀑布流 缩略图 列表",
-        ) {
-            rows.push(self.layouts(width, cx));
-        }
+        );
+        let preview_index = blocks.len();
         if self.matches(Page::Gallery, "缩略图大小 密度 缩放 尺寸 像素 宽度") {
             rows.push(self.stepper(true, cx));
         }
@@ -557,6 +602,18 @@ impl Settings {
         }
         if !rows.is_empty() {
             blocks.push(card(t, rows));
+        }
+        if show_layout || blocks.len() > preview_index {
+            // Leave room for the header, footer, mode selector and both steppers.
+            let max_height = (height - 284.).clamp(84., 152.);
+            let preview = self.gallery_sample(width, (width * 0.25).clamp(84., max_height));
+            let block = if show_layout {
+                self.layouts(width, preview, cx)
+            } else {
+                // Searching for a single property should still show its effect.
+                preview
+            };
+            blocks.insert(preview_index, block);
         }
 
         for &(group, keys) in SHORTCUTS {
@@ -718,7 +775,7 @@ impl Settings {
             .child(tabs.mt(px(12.)))
     }
 
-    fn footer(&self, cx: &mut Context<Self>) -> Div {
+    fn footer(&self, padding: f32, cx: &mut Context<Self>) -> Div {
         let t = Theme::new(self.prefs.dark);
         let issue = self.blocked.or(self.error.as_deref());
         let message = issue.unwrap_or(if self.pending {
@@ -742,7 +799,7 @@ impl Settings {
         row()
             .min_h(px(56.))
             .py(px(8.))
-            .px(px(16.))
+            .px(px(padding))
             .border_t_1()
             .border_color(rgb(t.line))
             .child(status)
@@ -784,7 +841,11 @@ impl Render for Settings {
         } else {
             "搜索结果"
         };
-        let content = self.content((width - side - 2. * padding - 26.).clamp(220., 700.), cx);
+        let content = self.content(
+            (width - side - 2. * padding).clamp(246., 726.),
+            window.viewport_size().height.into(),
+            cx,
+        );
         self.groups.resize_with(content.len(), || cx.focus_handle());
         let scroll = div()
             .id("settings-content")
@@ -866,7 +927,7 @@ impl Render for Settings {
                             .child(scroll)
                             .child(self.scrollbar(cx)),
                     )
-                    .child(self.footer(cx)),
+                    .child(self.footer(padding, cx)),
             );
         #[cfg(target_os = "linux")]
         let body = crate::platform::decorate(

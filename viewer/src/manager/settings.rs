@@ -8,6 +8,15 @@ pub(super) mod interaction;
 mod preview;
 mod view;
 
+const VIEWS: [(View, &str); 4] = [
+    (View::Grid, "网格"),
+    (View::Justified, "自适应"),
+    (View::Masonry, "瀑布流"),
+    (View::List, "列表"),
+];
+const THEMES: [(bool, &str, &str); 2] =
+    [(true, "theme-dark", "深色"), (false, "theme-light", "浅色")];
+
 #[derive(Default)]
 pub(super) struct Connection {
     opening: bool,
@@ -69,6 +78,8 @@ struct Settings {
     pending: bool,
     motion: bool,
     switches: interaction::Switches,
+    indicator: interaction::Indicator,
+    animate_layout: Option<View>,
     narrow: bool,
     error: Option<String>,
     blocked: Option<&'static str>,
@@ -76,6 +87,8 @@ struct Settings {
     search: Entity<Input>,
     query: String,
     nav: [FocusHandle; Page::ALL.len()],
+    theme_focus: [FocusHandle; THEMES.len()],
+    layout_focus: [FocusHandle; VIEWS.len()],
     groups: Vec<FocusHandle>,
     scroll: ScrollHandle,
     drag: Option<f32>,
@@ -226,6 +239,7 @@ impl Settings {
         search.focus_handle(cx).tab_stop(true);
         cx.subscribe_in(&search, window, |s, input, event, w, cx| match event {
             InputEvent::Change => {
+                s.stop_motion();
                 s.query = input.read(cx).text().trim().to_lowercase();
                 s.drag = None;
                 s.scroll.set_offset(Point::default());
@@ -244,6 +258,8 @@ impl Settings {
             pending: false,
             motion: false,
             switches: Default::default(),
+            indicator: Default::default(),
+            animate_layout: None,
             narrow: false,
             error: None,
             blocked: None,
@@ -251,6 +267,8 @@ impl Settings {
             search,
             query: String::new(),
             nav,
+            theme_focus: THEMES.map(|_| cx.focus_handle()),
+            layout_focus: VIEWS.map(|_| cx.focus_handle()),
             groups: Vec::new(),
             scroll: ScrollHandle::new(),
             drag: None,
@@ -264,6 +282,7 @@ impl Settings {
         .detach();
         if let Ok(viewer) = main.entity(cx) {
             state.sync(viewer.read(cx), window);
+            state.stop_motion();
             cx.observe_in(&viewer, window, |s, main, w, cx| {
                 let main = main.read(cx);
                 let unblocked =
@@ -276,6 +295,7 @@ impl Settings {
                     || s.error != main.preference_writer.error
                 {
                     s.sync(main, w);
+                    s.sync_radio_focus(w, cx);
                     cx.notify();
                 }
             })
@@ -291,25 +311,57 @@ impl Settings {
         if self.prefs.dark != main.prefs.dark {
             appearance(window, main.prefs.dark);
         }
+        let layout_changed = self.prefs.layout != main.prefs.layout;
         self.prefs.clone_from(&main.prefs);
         self.motion = main.motion;
         if !self.motion {
-            self.switches = Default::default();
+            self.stop_motion();
+        } else if layout_changed {
+            // Animate only a pointer request accepted by the main window.
+            let animate = self.animate_layout.take() == Some(main.view);
+            self.indicator
+                .select(self.layout_index(), animate, Instant::now());
         }
         self.narrow = main.settings.narrow;
         self.pending = main.preference_writer.pending();
         self.error.clone_from(&main.preference_writer.error);
     }
 
+    fn layout_index(&self) -> usize {
+        VIEWS
+            .iter()
+            .position(|(view, _)| view.key() == self.prefs.layout)
+            .unwrap_or(0)
+    }
+
+    fn stop_motion(&mut self) {
+        self.switches = Default::default();
+        self.animate_layout = None;
+        self.indicator
+            .select(self.layout_index(), false, Instant::now());
+    }
+
+    fn sync_radio_focus(&self, window: &mut Window, cx: &mut App) {
+        // A change in the workspace can also move the selected radio button.
+        if self.layout_focus.iter().any(|f| f.is_focused(window)) {
+            self.layout_focus[self.layout_index()].focus(window, cx);
+        } else if self.theme_focus.iter().any(|f| f.is_focused(window)) {
+            self.theme_focus[usize::from(!self.prefs.dark)].focus(window, cx);
+        }
+    }
+
     fn sidebar_visible(&self) -> bool {
         self.prefs.sidebar && !self.prefs.panels_hidden && (!self.narrow || !self.prefs.details)
     }
 
-    fn apply(&mut self, change: Change, event: &ClickEvent, cx: &mut Context<Self>) {
-        let keyboard = matches!(event, ClickEvent::Keyboard(_));
+    fn apply(&mut self, change: Change, keyboard: bool, cx: &mut Context<Self>) {
         self.blocked = None;
         if keyboard || matches!(change, Change::Reset | Change::Motion) {
-            self.switches = Default::default();
+            self.stop_motion();
+        } else if let Change::Layout(view) = change {
+            self.animate_layout =
+                (self.prefs.layout != view.key() && self.motion && motion_allowed())
+                    .then_some(view);
         }
         let main = self.main;
         let weak = cx.weak_entity();
@@ -321,7 +373,7 @@ impl Settings {
                 .unwrap_or(Err("主窗口已关闭。"));
             if let Err(message) = result {
                 let _ = weak.update(cx, |s, cx| {
-                    s.switches = Default::default();
+                    s.stop_motion();
                     s.blocked = Some(message);
                     cx.notify();
                 });
@@ -330,6 +382,7 @@ impl Settings {
     }
 
     fn select(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_motion();
         self.page = page;
         self.drag = None;
         self.query.clear();
@@ -356,6 +409,27 @@ impl Settings {
         }
     }
 
+    fn radio_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let change = if let Some(i) = self.layout_focus.iter().position(|f| f.is_focused(window)) {
+            let Some(next) = interaction::radio_key(key, i, VIEWS.len()) else {
+                return false;
+            };
+            self.layout_focus[next].focus(window, cx);
+            Change::Layout(VIEWS[next].0)
+        } else if let Some(i) = self.theme_focus.iter().position(|f| f.is_focused(window)) {
+            let Some(next) = interaction::radio_key(key, i, THEMES.len()) else {
+                return false;
+            };
+            self.theme_focus[next].focus(window, cx);
+            Change::Theme(THEMES[next].0)
+        } else {
+            return false;
+        };
+        self.apply(change, true, cx);
+        self.reveal_focus(window, cx);
+        true
+    }
+
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
@@ -380,6 +454,7 @@ impl Settings {
             }
             "tab" => self.move_focus(mods.shift, window, cx),
             _ if editing || mods.control => return,
+            _ if !mods.shift && self.radio_key(key, window, cx) => {}
             "escape" if !event.is_held => self.escape(window, cx),
             "up" | "down" if nav.is_some() => {
                 let page = cycle(nav.unwrap_or_default(), key == "up");
@@ -414,6 +489,10 @@ impl Settings {
         } else {
             window.focus_next(cx);
         }
+        self.reveal_focus(window, cx);
+    }
+
+    fn reveal_focus(&self, window: &Window, cx: &App) {
         if let Some(index) = self
             .groups
             .iter()

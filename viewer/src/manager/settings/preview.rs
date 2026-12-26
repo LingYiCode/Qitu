@@ -14,16 +14,13 @@ pub(super) struct Sample {
 pub(super) fn samples(cx: &mut App) -> Vec<Sample> {
     // No paths from the current library enter this window. GPUI decodes on
     // the background executor and releases its claims when the window closes.
-    let data = [
-        &include_bytes!(concat!(env!("OUT_DIR"), "/0.webp"))[..],
-        &include_bytes!(concat!(env!("OUT_DIR"), "/1.webp"))[..],
-        &include_bytes!(concat!(env!("OUT_DIR"), "/2.webp"))[..],
-        &include_bytes!(concat!(env!("OUT_DIR"), "/3.webp"))[..],
-        &include_bytes!(concat!(env!("OUT_DIR"), "/4.webp"))[..],
-        &include_bytes!(concat!(env!("OUT_DIR"), "/5.webp"))[..],
-        &include_bytes!(concat!(env!("OUT_DIR"), "/6.webp"))[..],
-        &include_bytes!(concat!(env!("OUT_DIR"), "/7.webp"))[..],
-    ];
+    // Include only thumbnails so this module never embeds a second copy of the originals.
+    macro_rules! thumbnails {
+        ($($index:literal),+) => {
+            [$(&include_bytes!(concat!(env!("OUT_DIR"), "/", $index, ".webp"))[..]),+]
+        };
+    }
+    let data = thumbnails!(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
     let index: serde_json::Value = serde_json::from_slice(include_bytes!(concat!(
         env!("OUT_DIR"),
         "/sample-index.json"
@@ -189,17 +186,26 @@ impl Settings {
         body
     }
 
-    pub(super) fn preview(&self, dark: bool, width: f32, workspace: bool) -> Div {
+    pub(super) fn gallery_sample(&self, width: f32, height: f32) -> Div {
+        let t = Theme::new(self.prefs.dark);
+        div()
+            .w_full()
+            .p(px(6.))
+            .rounded(px(6.))
+            .overflow_hidden()
+            .bg(rgb(t.bg))
+            .border_1()
+            .border_color(rgb(t.line))
+            .child(self.gallery_preview(width - 14., height - 12., t))
+    }
+
+    pub(super) fn workspace_preview(&self, dark: bool, width: f32) -> Div {
         let t = Theme::new(dark);
         let p = &self.prefs;
         let width = width.max(96.);
-        let height = if workspace {
-            (width * 0.36).clamp(72., 152.)
-        } else {
-            104.
-        };
-        let left = workspace && self.sidebar_visible();
-        let right = workspace && p.details && !p.panels_hidden;
+        let height = (width * 0.4).clamp(76., 152.);
+        let left = self.sidebar_visible();
+        let right = p.details && !p.panels_hidden;
         let side = (width * 0.2).min(86.);
         let center =
             (width - if left { side } else { 0. } - if right { side } else { 0. } - 14.).max(32.);
@@ -236,7 +242,7 @@ impl Settings {
                 .flex_1()
                 .min_w_0()
                 .p(px(6.))
-                .child(self.gallery_preview(center, height - 6., t)),
+                .child(self.gallery_preview(center, height - 12., t)),
         );
         if right {
             let w = (side - 10.).max(8.);
@@ -264,22 +270,20 @@ impl Settings {
             .bg(rgb(t.bg))
             .border_1()
             .border_color(rgb(t.line))
-            .when(workspace, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .gap(px(6.))
-                        .px(px(6.))
-                        .h(px(16.))
-                        .items_center()
-                        .border_b_1()
-                        .border_color(rgb(t.line))
-                        .child(icon("logo", 10., t.accent))
-                        .child(line(width * 0.35, t.soft))
-                        .child(div().flex_1())
-                        .child(line(16., t.primary)),
-                )
-            })
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .px(px(6.))
+                    .h(px(16.))
+                    .items_center()
+                    .border_b_1()
+                    .border_color(rgb(t.line))
+                    .child(icon("logo", 10., t.accent))
+                    .child(line(width * 0.35, t.soft))
+                    .child(div().flex_1())
+                    .child(line(16., t.primary)),
+            )
             .child(body)
     }
 }
