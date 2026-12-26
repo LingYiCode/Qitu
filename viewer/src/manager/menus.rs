@@ -27,7 +27,7 @@ impl Viewer {
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
-        if self.work.is_none() && self.commit_input(cx) {
+        if self.commit_input(window, cx) {
             self.pointer_menu(Menu::Manage(folder), event.position, window, cx);
         }
     }
@@ -96,6 +96,9 @@ impl Viewer {
     }
 
     fn submit(&mut self, menu: Menu, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.commit_input(window, cx) {
+            return;
+        }
         let value = self.field(Field::Prompt).read(cx).text().trim().to_owned();
         if self.catalog.library.is_none() {
             return;

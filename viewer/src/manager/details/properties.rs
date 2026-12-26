@@ -57,7 +57,7 @@ impl Viewer {
                         MouseButton::Right,
                         cx.listener(move |s, _, w, cx| {
                             cx.stop_propagation();
-                            if s.work.is_none() && s.commit_input(cx) {
+                            if s.commit_input(w, cx) {
                                 s.focus.focus(w, cx);
                                 s.browse(|q| q.color = shade.to_string(), cx);
                             }

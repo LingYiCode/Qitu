@@ -2,7 +2,45 @@
 use super::*;
 use gpui::{Div, ElementId, Role, SharedString, Stateful, div, rgb};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Commit {
+    Ready,
+    SelectionChanged,
+    Pending,
+    Failed,
+}
+
+impl Commit {
+    fn after_edit(
+        result: storage::EditResult,
+        previous: Option<usize>,
+        catalog: &Catalog,
+        selected: &BTreeSet<usize>,
+    ) -> Self {
+        use storage::EditResult;
+        match result {
+            EditResult::Failed => Self::Failed,
+            EditResult::Pending => Self::Pending,
+            // A filter can drop the edited asset and put another at the same
+            // index. Sorting alone can also move it to a different index.
+            EditResult::Applied(ids) if catalog.same_selection(selected, previous, &ids) => {
+                Self::Ready
+            }
+            EditResult::Applied(_) => Self::SelectionChanged,
+        }
+    }
+}
+
 impl Catalog {
+    pub(super) fn same_selection(
+        &self,
+        selected: &BTreeSet<usize>,
+        previous: Option<usize>,
+        ids: &[usize],
+    ) -> bool {
+        previous == self.current() && selected.len() == ids.len() && ids.iter().eq(selected.iter())
+    }
+
     // Esc leaves the keyboard cursor in place but clears the actual selection.
     fn cursor_selected(&self, selection: &BTreeSet<usize>) -> bool {
         self.current().is_some_and(|id| selection.contains(&id))
@@ -90,9 +128,10 @@ impl Viewer {
             .justify_center()
             .cursor_pointer()
             .rounded(px(7.))
+            .capture_any_mouse_down(cx.listener(Self::begin_press))
             .on_click(cx.listener(move |s, e, window, cx| {
                 cx.stop_propagation();
-                if loading != s.work.is_some() || !loading && !s.commit_input(cx) {
+                if loading != s.work.is_some() || !loading && !s.prepare_click(e, window, cx) {
                     return;
                 }
                 s.focus.focus(window, cx);
@@ -136,7 +175,10 @@ impl Viewer {
             .update(cx, |input, cx| input.focus(window, cx));
     }
 
-    pub(super) fn sync_inputs(&self, cx: &mut App) {
+    pub(super) fn sync_inputs(&mut self, cx: &mut App) {
+        // A control with the same GPUI id may now describe another selection.
+        // Do not deliver a held mouse press to its replacement on mouse-up.
+        self.stale_press = true;
         self.selection_summary.set(None);
         self.set_field(Field::Search, &self.query.text, cx);
         let selected = self
@@ -194,9 +236,10 @@ impl Viewer {
                 self.focus.focus(window, cx);
             }
             (_, InputEvent::Blur | InputEvent::Submit) => {
-                if self.draft == Some(field) && !self.commit_input(cx) {
-                    self.focus_input(field, window, cx);
-                } else if event == InputEvent::Submit {
+                if self.draft == Some(field) && !self.commit_input(window, cx) {
+                    return;
+                }
+                if event == InputEvent::Submit {
                     self.focus.focus(window, cx);
                 }
             }
@@ -204,17 +247,63 @@ impl Viewer {
         cx.notify();
     }
 
+    pub(super) fn begin_press(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        if event.button == MouseButton::Left {
+            // The workspace tracks focus. Let click commit the editor, instead
+            // of GPUI blurring it and rebuilding the inspector on mouse-down.
+            window.prevent_default();
+            self.stale_press = false;
+        }
+    }
+
+    pub(super) fn prepare_click(
+        &mut self,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        !(self.stale_press && matches!(event, ClickEvent::Mouse(_)))
+            && self.commit_input(window, cx)
+    }
+
+    // A successful save is not permission to run the next command against a
+    // different selection. Only a failed save should refocus the old editor.
+    pub(super) fn commit_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.work.is_some() {
+            return false;
+        }
+        match self.save_input(cx) {
+            Commit::Ready if self.work.is_none() => return true,
+            Commit::Failed => {
+                if let Some(field) = self.draft {
+                    self.focus_input(field, window, cx);
+                }
+            }
+            _ => {
+                self.popup = None;
+                self.stale_press = true;
+                self.focus.focus(window, cx);
+            }
+        }
+        false
+    }
+
     // Changing a tag must never rewrite a multiline note through a one-line editor.
-    pub(super) fn commit_input(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn save_input(&mut self, cx: &mut Context<Self>) -> Commit {
         let Some(field) = self.draft.take() else {
-            return true;
+            return Commit::Ready;
         };
         let value = self.field_text(field, cx);
         let edit = match field {
             Field::Title if value.trim().is_empty() => {
                 self.message("素材名称不能为空，按 Esc 取消编辑。", cx);
                 self.draft = Some(field);
-                return false;
+                return Commit::Failed;
             }
             Field::Title => Edit::Rename(value.trim().to_owned()),
             Field::Tags => Edit::AddTags(
@@ -227,18 +316,25 @@ impl Viewer {
             ),
             Field::Source => Edit::Source(value.trim().to_owned()),
             Field::Note => Edit::Note(value),
-            _ => return true,
+            _ => return Commit::Ready,
         };
-        if !self.edit_ids(self.selected_ids(), edit, cx) {
-            self.draft = Some(field);
-            return false;
+        let previous = self.catalog.current();
+        let stale = self.stale_press;
+        let result = self.save_ids(self.selected_ids(), edit, cx);
+        let outcome = Commit::after_edit(result, previous, &self.catalog, &self.selection);
+        match outcome {
+            Commit::Ready => {
+                // An editor blur may have synced the fields before mouse-up.
+                // Preserve a valid press only after checking every target.
+                self.stale_press = stale;
+                self.message("更改已保存", cx);
+            }
+            Commit::SelectionChanged => {
+                self.message("更改已保存，所选素材已变，请确认后再操作。", cx)
+            }
+            Commit::Failed | Commit::Pending => self.draft = Some(field),
         }
-        if self.work.is_some() {
-            self.draft = Some(field);
-            return false;
-        }
-        self.message("更改已保存", cx);
-        true
+        outcome
     }
 
     pub(super) fn selected_ids(&self) -> Vec<usize> {
@@ -472,7 +568,6 @@ impl Viewer {
             return;
         }
         let mods = event.keystroke.modifiers;
-        let index = self.catalog.selected;
         let once = !event.is_held;
         if self.work.is_some() {
             if key == "escape" {
@@ -508,6 +603,10 @@ impl Viewer {
             return;
         }
         if self.popup.is_some() {
+            if !self.commit_input(window, cx) {
+                cx.stop_propagation();
+                return;
+            }
             if key == "f10" && (!once || action != Some(Shortcut::MainMenu)) {
                 cx.stop_propagation();
                 return;
@@ -523,22 +622,25 @@ impl Viewer {
             return;
         }
         if !self.preview && action == Some(Shortcut::MainMenu) {
-            if once && self.commit_input(cx) {
+            if once && self.commit_input(window, cx) {
                 self.show_menu(Menu::Main, Point::default(), window, cx);
             }
             cx.stop_propagation();
             return;
         }
         if !self.preview && mods.control && matches!(key, "k" | "f") {
+            cx.stop_propagation();
+            if !self.commit_input(window, cx) {
+                return;
+            }
             self.focus_input(Field::Search, window, cx);
             self.field(Field::Search)
                 .update(cx, |f, cx| f.select_all(cx));
-            cx.stop_propagation();
             return;
         }
         if !self.preview && key == "tab" && !mods.control && !mods.alt && !mods.platform {
             if !mods.shift && self.focus.is_focused(window) {
-                if once && self.commit_input(cx) {
+                if once && self.commit_input(window, cx) {
                     self.toggle_panels(cx);
                 }
                 cx.stop_propagation();
@@ -558,6 +660,10 @@ impl Viewer {
                 cx.stop_propagation();
                 return;
             }
+            if !self.commit_input(window, cx) {
+                cx.stop_propagation();
+                return;
+            }
             let i = if mods.shift {
                 (pos.unwrap_or(0) + order.len() - 1) % order.len()
             } else {
@@ -574,6 +680,11 @@ impl Viewer {
         {
             return;
         }
+        if !self.commit_input(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        let index = self.catalog.selected;
         match key {
             "left" | "right" if mods.alt && !self.preview => self.history(key == "right", cx),
             _ if mods.alt || mods.platform => return,
@@ -703,6 +814,86 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use storage::EditResult;
+
+    #[test]
+    fn saving_in_untagged_does_not_redirect_the_click_to_the_next_row() {
+        let (mut library, _temporary) = demo::open(&AtomicBool::new(false)).unwrap();
+        library.apply(&[0, 1, 2], Edit::Tags(Vec::new())).unwrap();
+        let filter = Query {
+            untagged: true,
+            ..Query::default()
+        };
+        let mut counts = Some(library.counts());
+        for n in [1, 2] {
+            let mut catalog = Catalog {
+                visible: library.query(&filter),
+                ..Default::default()
+            };
+            let mut selected = catalog.visible[..n]
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>();
+            let previous = catalog.current();
+            let ids = selected.iter().copied().collect::<Vec<_>>();
+            let edit = Edit::AddTags(vec!["北".to_owned()]);
+            assert!(
+                !library
+                    .apply_and_refresh(&ids, edit, &filter, &mut counts)
+                    .unwrap()
+            );
+            catalog.replace_rows(library.query(&filter), &mut selected, previous, true);
+            assert_eq!(selected.len(), 1);
+            assert!(!ids.contains(&catalog.current().unwrap()));
+            assert_eq!(
+                Commit::after_edit(EditResult::Applied(ids), previous, &catalog, &selected),
+                Commit::SelectionChanged
+            );
+            assert_eq!(library.undo_len(), n);
+            library.undo().unwrap();
+            counts = Some(library.counts());
+        }
+    }
+
+    #[test]
+    fn drafts_require_the_same_cursor_and_all_targets_even_when_counts_match() {
+        let mut catalog = Catalog {
+            visible: vec![10, 20, 30],
+            ..Default::default()
+        };
+        let mut selected = BTreeSet::from([10, 20]);
+        let saved = |c: &Catalog, s: &BTreeSet<usize>| {
+            Commit::after_edit(EditResult::Applied(vec![10, 20]), Some(10), c, s)
+        };
+        // A sort changed both indices, but neither the target nor the cursor.
+        catalog.replace_rows(vec![30, 20, 10], &mut selected, Some(10), true);
+        assert_eq!(saved(&catalog, &selected), Commit::Ready);
+        assert_eq!(
+            saved(&catalog, &BTreeSet::from([10, 30])),
+            Commit::SelectionChanged
+        );
+        assert_eq!(
+            saved(&catalog, &BTreeSet::from([10])),
+            Commit::SelectionChanged
+        );
+        catalog.selected = 1;
+        assert_eq!(saved(&catalog, &selected), Commit::SelectionChanged);
+        catalog.replace_rows(Vec::new(), &mut selected, Some(20), true);
+        assert_eq!(saved(&catalog, &selected), Commit::SelectionChanged);
+    }
+
+    #[test]
+    fn a_pending_checkpoint_or_failed_save_stops_even_an_unchanged_selection() {
+        let catalog = Catalog {
+            visible: vec![4],
+            ..Default::default()
+        };
+        let selected = BTreeSet::from([4]);
+        let result = |edit| Commit::after_edit(edit, Some(4), &catalog, &selected);
+        assert_eq!(result(EditResult::Pending), Commit::Pending);
+        assert_eq!(result(EditResult::Failed), Commit::Failed);
+        assert_eq!(result(EditResult::Applied(vec![4])), Commit::Ready);
+    }
 
     #[test]
     fn cleared_selection_survives_quick_favorites_filtering_and_background_rebuilds() {

@@ -51,6 +51,20 @@ pub(super) enum Picker {
     Export,
 }
 
+impl Picker {
+    fn targets_match(
+        self,
+        catalog: &Catalog,
+        selection: &BTreeSet<usize>,
+        session: u64,
+        current: Option<usize>,
+        ids: &[usize],
+    ) -> bool {
+        catalog.session == session
+            && (self != Self::Export || catalog.same_selection(selection, current, ids))
+    }
+}
+
 pub(super) struct Work {
     pub title: &'static str,
     pub progress: Option<(usize, usize)>,
@@ -65,6 +79,14 @@ enum Operation {
     Create(Menu, String, Vec<usize>, serde_json::Value),
     Rename(String, String),
     Remove(FolderRef),
+}
+
+pub(super) enum EditResult {
+    Failed,
+    Pending,
+    // Return the original target list so the editor can check the refreshed
+    // selection without taking a second snapshot, even for a bulk edit.
+    Applied(Vec<usize>),
 }
 
 fn library_path(paths: &[PathBuf]) -> bool {
@@ -159,7 +181,7 @@ impl Viewer {
         files: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        if self.work.is_some() || !self.commit_input(cx) {
+        if self.work.is_some() || self.save_input(cx) != controls::Commit::Ready {
             return;
         }
         self.popup = None;
@@ -208,7 +230,10 @@ impl Viewer {
                         s.history.clear();
                         s.forward.clear();
                         s.selection.clear();
-                        s.catalog = Catalog::default();
+                        s.catalog = Catalog {
+                            session: s.catalog.session.wrapping_add(1),
+                            ..Catalog::default()
+                        };
                         s.demo = demo;
                         if s.demo.is_none() && s.prefs.root.as_ref() != Some(&lib.root) {
                             s.prefs.root = Some(lib.root.clone());
@@ -243,7 +268,15 @@ impl Viewer {
             return;
         }
         self.popup = None;
-        let root = self.catalog.library.as_ref().map(|lib| lib.root.clone());
+        let session = self.catalog.session;
+        // A native folder picker need not block input to the main window.
+        // Reuse this list for export, never look up a fresh selection on return.
+        let current = self.catalog.current();
+        let ids = if kind == Picker::Export {
+            self.selected_ids()
+        } else {
+            Vec::new()
+        };
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: kind == Picker::Files,
             directories: kind != Picker::Files,
@@ -264,8 +297,12 @@ impl Viewer {
             let selected = paths.await;
             let _ = weak.update(cx, |s, cx| {
                 if s.work.is_some()
-                    || s.catalog.library.as_ref().map(|lib| &lib.root) != root.as_ref()
+                    || s.draft.is_some()
+                    || !kind.targets_match(&s.catalog, &s.selection, session, current, &ids)
                 {
+                    if matches!(selected, Ok(Ok(Some(_)))) {
+                        s.message("当前状态已变，请确认选择后重试。", cx);
+                    }
                     return;
                 }
                 match selected {
@@ -285,9 +322,7 @@ impl Viewer {
                                 );
                             }
                         }
-                        Picker::Export => {
-                            s.run_work(Operation::Export(s.selected_ids(), paths[0].clone()), cx)
-                        }
+                        Picker::Export => s.run_work(Operation::Export(ids, paths[0].clone()), cx),
                     },
                     Ok(Ok(_)) => {}
                     _ => s.message("无法打开文件选择窗口，请重试。", cx),
@@ -297,16 +332,18 @@ impl Viewer {
         .detach();
     }
 
-    pub(super) fn dropped(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+    pub(super) fn dropped(
+        &mut self,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.commit_input(window, cx) {
+            return;
+        }
         self.close_compare(cx);
         self.duplicates = None;
         self.peeking = false;
-        if !self.commit_input(cx) {
-            return;
-        }
-        if self.work.is_some() {
-            return;
-        }
         if library_path(paths) {
             self.open(Destination::Existing(paths[0].clone()), Vec::new(), cx);
         } else {
@@ -443,9 +480,7 @@ impl Viewer {
                     s.catalog.folders = rows;
                 }
                 s.catalog.library = Some(lib);
-                if result.is_ok() {
-                    s.draft = None;
-                }
+                let saved_draft = result.is_ok() && s.draft.take().is_some();
                 if let Some(formats) = formats {
                     s.formats = formats;
                 }
@@ -472,7 +507,11 @@ impl Viewer {
                 {
                     s.scan_duplicates(report.level, cx);
                 }
-                s.message(result.unwrap_or_else(|e| e), cx);
+                if saved_draft {
+                    s.message("更改已保存，请确认所选素材后再操作。", cx);
+                } else {
+                    s.message(result.unwrap_or_else(|e| e), cx);
+                }
             });
         })
         .detach();
@@ -498,15 +537,24 @@ impl Viewer {
     }
 
     pub(super) fn edit_ids(&mut self, ids: Vec<usize>, edit: Edit, cx: &mut Context<Self>) -> bool {
+        !matches!(self.save_ids(ids, edit, cx), EditResult::Failed)
+    }
+
+    pub(super) fn save_ids(
+        &mut self,
+        ids: Vec<usize>,
+        edit: Edit,
+        cx: &mut Context<Self>,
+    ) -> EditResult {
         if ids.is_empty() || self.work.is_some() {
-            return false;
+            return EditResult::Failed;
         }
         if ids.len() > 128 || self.catalog.library().needs_snapshot() {
             self.run_work(Operation::Apply(ids, edit), cx);
-            return true;
+            return EditResult::Pending;
         }
         let Some(lib) = self.catalog.library.as_mut() else {
-            return false;
+            return EditResult::Failed;
         };
         match lib.apply_and_refresh(&ids, edit, &self.query, &mut self.counts) {
             Ok(same_rows) => {
@@ -527,11 +575,11 @@ impl Viewer {
                 if let Some(report) = self.duplicates.as_ref() {
                     self.scan_duplicates(report.level, cx);
                 }
-                true
+                EditResult::Applied(ids)
             }
             Err(error) => {
                 self.message(error, cx);
-                false
+                EditResult::Failed
             }
         }
     }
@@ -563,5 +611,30 @@ impl Viewer {
                 Err(error) => self.message(error, cx),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_picker_never_adopts_another_selection_or_reopened_library() {
+        let mut catalog = Catalog {
+            session: 1,
+            visible: vec![3, 4, 5],
+            ..Default::default()
+        };
+        let selected = BTreeSet::from([3, 4]);
+        let changed = BTreeSet::from([3, 5]);
+        let accepts = |picker: Picker, c: &Catalog, ids: &BTreeSet<usize>| {
+            picker.targets_match(c, ids, 1, Some(3), &[3, 4])
+        };
+        assert!(accepts(Picker::Export, &catalog, &selected));
+        assert!(!accepts(Picker::Export, &catalog, &changed));
+        assert!(accepts(Picker::Files, &catalog, &changed));
+        catalog.session += 1;
+        assert!(!accepts(Picker::Export, &catalog, &selected));
+        assert!(!accepts(Picker::Files, &catalog, &selected));
     }
 }

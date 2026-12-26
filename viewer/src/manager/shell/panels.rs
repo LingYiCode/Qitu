@@ -138,9 +138,7 @@ impl Viewer {
         if self.panel_drag.is_some()
             || cx.has_active_drag()
             || self.popup.is_some()
-            || self.work.is_some()
-            || !self.commit_input(cx)
-            || self.work.is_some()
+            || !self.commit_input(window, cx)
         {
             return;
         }

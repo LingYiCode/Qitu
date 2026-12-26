@@ -117,6 +117,9 @@ pub fn run() -> anyhow::Result<()> {
 
 #[derive(Default)]
 struct Catalog {
+    // Asset indices are stable within one open library. Reopening even the
+    // same path can assign them to different originals.
+    session: u64,
     library: Option<Library>,
     visible: Vec<usize>,
     folders: Vec<quick::FolderRow>,
@@ -197,6 +200,7 @@ pub struct Viewer {
     focus: FocusHandle,
     fields: [Entity<Input>; 6],
     draft: Option<Field>,
+    stale_press: bool,
     annotations: annotations::Annotations,
     motion: bool,
     prefs: Preferences,
@@ -282,6 +286,7 @@ impl Viewer {
             focus,
             fields,
             draft: None,
+            stale_press: false,
             annotations: Default::default(),
             motion: !prefs.reduce_motion && motion_allowed(),
             theme: Theme::new(prefs.dark),
@@ -391,7 +396,10 @@ impl Viewer {
             self.message("请等待当前操作完成后再退出。", cx);
             return false;
         }
-        self.commit_input(cx) && self.work.is_none()
+        matches!(
+            self.save_input(cx),
+            controls::Commit::Ready | controls::Commit::SelectionChanged
+        ) && self.work.is_none()
     }
 
     fn message(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {

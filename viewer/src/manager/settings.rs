@@ -97,7 +97,7 @@ struct Settings {
 
 impl Viewer {
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.work.is_some() || !self.commit_input(cx) {
+        if !self.commit_input(window, cx) {
             return;
         }
         self.popup = None;
@@ -169,7 +169,7 @@ impl Viewer {
     ) -> Result<(), &'static str> {
         // The main window remains usable, including while this window is open.
         // Never hide an invalid in-progress editor or touch a worker-owned library.
-        if self.work.is_some() || !self.commit_input(cx) {
+        if !self.commit_input(window, cx) {
             return Err("请先完成主窗口中的操作，再调整设置。");
         }
         match change {

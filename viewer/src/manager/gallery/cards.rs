@@ -284,12 +284,10 @@ impl Viewer {
             .cursor_pointer()
             .active(|d| d.opacity(0.88))
             .when(item.removed == 0, |d| drag::draggable(d, id, cx))
+            .capture_any_mouse_down(cx.listener(Self::begin_press))
             .on_click(cx.listener(move |s, e: &ClickEvent, window, cx| {
                 cx.stop_propagation();
-                if s.work.is_some()
-                    || !s.commit_input(cx)
-                    || s.catalog.visible.get(index) != Some(&id)
-                {
+                if !s.prepare_click(e, window, cx) || s.catalog.visible.get(index) != Some(&id) {
                     return;
                 }
                 s.focus.focus(window, cx);
@@ -306,10 +304,7 @@ impl Viewer {
                 MouseButton::Right,
                 cx.listener(move |s, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    if s.work.is_some()
-                        || !s.commit_input(cx)
-                        || s.catalog.visible.get(index) != Some(&id)
-                    {
+                    if !s.commit_input(window, cx) || s.catalog.visible.get(index) != Some(&id) {
                         return;
                     }
                     if !s.selection.contains(&id) {

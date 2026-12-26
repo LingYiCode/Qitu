@@ -284,7 +284,7 @@ impl Render for Viewer {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_key_up(cx.listener(Self::key_up))
-            .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| s.dropped(paths.paths(), cx)))
+            .on_drop(cx.listener(|s, paths: &ExternalPaths, w, cx| s.dropped(paths.paths(), w, cx)))
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
                 if s.panel_drag.is_some() && e.pressed_button == Some(MouseButton::Left) {
                     s.move_panel(e.position.x, cx);

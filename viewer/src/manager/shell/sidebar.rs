@@ -398,19 +398,21 @@ impl Viewer {
                     .border_1()
                     .border_color(rgb(t.accent))
             })
-            .on_drop(cx.listener(move |s, drag: &gallery::DragAssets, _, cx| {
-                cx.stop_propagation();
-                if s.work.is_none()
-                    && s.commit_input(cx)
-                    && let Some(ids) = drag.take_ids(s)
-                {
-                    let f = &s.catalog.library().folders[i];
-                    let name = f.name.clone();
-                    if s.edit_ids(ids, Edit::AddFolder(f.id.clone()), cx) && s.work.is_none() {
-                        s.message(format!("已加入「{name}」，可用 Ctrl+Z 撤销"), cx);
+            .on_drop(
+                cx.listener(move |s, drag: &gallery::DragAssets, window, cx| {
+                    cx.stop_propagation();
+                    if !s.stale_press
+                        && s.commit_input(window, cx)
+                        && let Some(ids) = drag.take_ids(s)
+                    {
+                        let f = &s.catalog.library().folders[i];
+                        let name = f.name.clone();
+                        if s.edit_ids(ids, Edit::AddFolder(f.id.clone()), cx) && s.work.is_none() {
+                            s.message(format!("已加入「{name}」，可用 Ctrl+Z 撤销"), cx);
+                        }
                     }
-                }
-            }))
+                }),
+            )
             .when(!parent, |d| d.child(div().flex_none().w(px(18.))))
             .when(parent, |d| {
                 d.child(

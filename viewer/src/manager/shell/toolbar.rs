@@ -376,7 +376,7 @@ impl Viewer {
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseDownEvent, w, cx| {
                     cx.stop_propagation();
-                    if s.work.is_some() || !s.commit_input(cx) {
+                    if !s.commit_input(w, cx) {
                         return;
                     }
                     s.focus.focus(w, cx);
