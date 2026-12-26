@@ -4,6 +4,10 @@ use std::sync::LazyLock;
 
 pub type Point = [f32; 3];
 
+pub fn valid_color(hex: &str) -> bool {
+    hex.len() == 7 && hex.starts_with('#') && hex.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+}
+
 pub fn rgb(hex: &str) -> Option<Point> {
     static CHANNELS: LazyLock<[f32; 256]> = LazyLock::new(|| {
         std::array::from_fn(|i| {
@@ -15,11 +19,10 @@ pub fn rgb(hex: &str) -> Option<Point> {
             }
         })
     });
-    let s = hex.strip_prefix('#')?;
-    if s.len() != 6 || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
+    if !valid_color(hex) {
         return None;
     }
-    let value = u32::from_str_radix(s, 16).ok()? as usize;
+    let value = u32::from_str_radix(&hex[1..], 16).ok()? as usize;
     let [r, g, b] = [value >> 16, (value >> 8) & 255, value & 255].map(|i| CHANNELS[i]);
     // Oklab scaled to the 0..100 range used by saved color filters.
     let l = (0.41222146 * r + 0.53633255 * g + 0.051445995 * b).cbrt();

@@ -260,7 +260,7 @@ impl<'a> Test<'a> {
     }
     fn matches(&self, a: &Asset, index: &super::index::TextIndex, i: usize) -> bool {
         let q = self.q;
-        if a.rating < q.rating
+        if q.rating != 0 && a.rating < q.rating
             || q.favorite && !a.entry.favorite
             || q.recent && a.created < self.since
             || q.untagged && !a.tags.is_empty()

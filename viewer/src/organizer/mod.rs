@@ -27,6 +27,14 @@ pub use prefs::Preferences;
 pub use query::{Counts, Query, Sort};
 pub use visual::rgb as lab;
 
+// Trim the spare capacity of common short lists while the allocator
+// can reuse it on the next item instead of after the complete snapshot.
+fn strings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let mut values = Vec::<String>::deserialize(d)?;
+    values.shrink_to_fit();
+    Ok(values)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Asset {
     #[serde(flatten)]
@@ -38,10 +46,13 @@ pub struct Asset {
     pub modified: u64,
     pub removed: u64,
     pub rating: u8,
+    #[serde(deserialize_with = "strings")]
     pub tags: Vec<String>,
+    #[serde(deserialize_with = "strings")]
     pub folders: Vec<String>,
     pub note: String,
     pub source: String,
+    #[serde(deserialize_with = "strings")]
     pub colors: Vec<String>,
     pub fingerprint: String,
     pub duration: f64,

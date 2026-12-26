@@ -5,7 +5,7 @@ use super::{Asset, Change, Folder, Library, SmartFolder};
 use crate::model::{MAX_ITEMS, redirected};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
     fs::{self, File, Metadata},
     io::{self, BufReader, BufWriter, Read, Write},
     path::{Component, Path, PathBuf},
@@ -190,6 +190,9 @@ pub(super) fn valid_id(id: &str) -> bool {
 }
 
 pub(super) fn valid_marks(a: &Asset) -> bool {
+    if a.marks.is_empty() {
+        return true;
+    }
     let mut seen = HashSet::new();
     let video = matches!(a.ext.as_str(), "mp4" | "webm" | "mov" | "m4v");
     for mark in &a.marks {
@@ -235,7 +238,7 @@ pub(super) fn validate(a: &Asset) -> Result<(), String> {
         || !a.duration.is_finite()
         || a.duration < 0.
         || !hex(&a.fingerprint, 16)
-        || a.colors.iter().any(|s| super::visual::rgb(s).is_none())
+        || a.colors.iter().any(|s| !super::visual::valid_color(s))
         || !valid_marks(a)
     {
         return Err(INVALID.into());
@@ -256,14 +259,6 @@ pub(super) fn paths(root: &Path, id: &str, ext: &str) -> (PathBuf, PathBuf) {
         path
     };
     (location("originals", ext), location("thumbnails", "webp"))
-}
-
-fn prepare(a: &mut Asset) -> Result<(), String> {
-    validate(a)?;
-    a.tags.shrink_to_fit();
-    a.folders.shrink_to_fit();
-    a.colors.shrink_to_fit();
-    Ok(())
 }
 
 fn validate_folders(folders: &[Folder]) -> Result<(), String> {
@@ -514,6 +509,8 @@ pub(super) fn open(input: &Path, create: bool) -> Result<Library, String> {
     check_media(&root, files.is_empty())?;
     let mut revision = 0;
     let mut assets: Vec<Asset> = Vec::new();
+    // During replay the map owns each ID in place of its asset. Move live IDs
+    // back after the last delta; superseded or removed rows remain empty.
     let mut positions = HashMap::new();
     let mut folders = Vec::new();
     let mut smart = Vec::new();
@@ -533,12 +530,9 @@ pub(super) fn open(input: &Path, create: bool) -> Result<Library, String> {
             validate_smart(&next)?;
             smart = next;
         }
-        if let Some(mut put) = change.put {
+        if let Some(put) = change.put {
             if put.len() > MAX_ITEMS {
                 return Err(LIMIT.into());
-            }
-            for a in &mut put {
-                prepare(a)?;
             }
             positions.reserve(put.len().saturating_sub(positions.len()));
             if assets.is_empty() {
@@ -546,23 +540,26 @@ pub(super) fn open(input: &Path, create: bool) -> Result<Library, String> {
                 // Adopt the first snapshot buffer directly. A repeated id
                 // replaces its earlier row while retaining that row's order.
                 for i in 0..assets.len() {
-                    if let Some(&first) = positions.get(&assets[i].id) {
+                    validate(&assets[i])?;
+                    let id = std::mem::take(&mut assets[i].id);
+                    let first = *positions.entry(id).or_insert(i);
+                    if first != i {
                         assets.swap(first, i);
-                        assets[i].id.clear();
-                    } else {
-                        positions.insert(assets[i].id.clone(), i);
                     }
                 }
             } else {
-                for a in put {
-                    if let Some(&i) = positions.get(&a.id) {
-                        assets[i] = a;
-                    } else {
-                        if positions.len() >= MAX_ITEMS {
-                            return Err(LIMIT.into());
+                for mut a in put {
+                    validate(&a)?;
+                    let full = positions.len() >= MAX_ITEMS;
+                    match positions.entry(std::mem::take(&mut a.id)) {
+                        Entry::Occupied(slot) => assets[*slot.get()] = a,
+                        Entry::Vacant(slot) => {
+                            if full {
+                                return Err(LIMIT.into());
+                            }
+                            slot.insert(assets.len());
+                            assets.push(a);
                         }
-                        positions.insert(a.id.clone(), assets.len());
-                        assets.push(a);
                     }
                 }
             }
@@ -571,14 +568,17 @@ pub(super) fn open(input: &Path, create: bool) -> Result<Library, String> {
             if !valid_id(&id) {
                 return Err(UNSAFE.into());
             }
-            if let Some(i) = positions.remove(&id) {
-                assets[i].id.clear();
-            }
+            positions.remove(&id);
         }
         revision = rev;
     }
-    drop(positions);
-    assets.retain(|a| !a.id.is_empty());
+    let gaps = assets.len() != positions.len();
+    for (id, i) in positions {
+        assets[i].id = id;
+    }
+    if gaps {
+        assets.retain(|a| !a.id.is_empty());
+    }
     let text = super::index::TextIndex::build(&assets);
     Ok(Library {
         root,
@@ -702,4 +702,80 @@ pub(super) fn persist(lib: &Library, change: &Change, files: &mut [Pending]) -> 
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn replay_preserves_ids_order_and_short_lists_after_replacements() {
+        struct Temp(PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let temp = Temp(std::env::temp_dir().join(format!("qitu-replay-{}", Uuid::new_v4())));
+        let root = Library::open_or_create(&temp.0).unwrap().root;
+        let id = |n: u32| format!("{n:064x}");
+        let row = |n, name: &str| {
+            json!({
+                "id": id(n), "name": name, "ext":"png", "size": 1, "width":1, "height":1,
+                "favorite":false, "rating":0, "duration":0.0, "created":1, "modified":1, "removed":0,
+                "tags":["中","文","三","四","五","六","七"], "folders":[], "source":"", "note":"",
+                "colors":["#aB0cF9"], "fingerprint":"0000000000000000"
+            })
+        };
+        let write = |file: &str, rev, change| {
+            let record = json!({"rev": rev, "change": change});
+            fs::write(
+                root.join("index").join(file),
+                serde_json::to_vec(&record).unwrap(),
+            )
+            .unwrap();
+        };
+        write(
+            "full-0000000001.json",
+            1,
+            json!({
+                "put": [row(1,"旧名"),row(2,"移除"),row(1,"新版"),row(3,"待更新")],
+                "folders": [], "smart": []
+            }),
+        );
+        write(
+            "delta-0000000002.json",
+            2,
+            json!({
+                "put":[row(3,"新名"),row(4,"添加"),row(4,"再改")], "remove":[id(2),id(9)]
+            }),
+        );
+        write("delta-0000000003.json", 3, json!({"put":[row(2,"重加")]}));
+        let library = Library::reopen(&root).unwrap();
+        let live: Vec<_> = library
+            .assets
+            .iter()
+            .map(|a| (a.id.clone(), a.entry.title.as_str()))
+            .collect();
+        assert_eq!(
+            live,
+            [
+                (id(1), "新版"),
+                (id(3), "新名"),
+                (id(4), "再改"),
+                (id(2), "重加")
+            ]
+        );
+        let saved = serde_json::to_value(&library.assets[0]).unwrap();
+        assert_eq!(saved, row(1, "新版"));
+        let mut bad = row(2, "损坏");
+        bad["colors"] = json!(["#12345Ｇ"]);
+        write(
+            "delta-0000000004.json",
+            4,
+            json!({"put":[bad,row(2,"忽略前项")]}),
+        );
+        assert!(Library::reopen(&root).is_err());
+    }
 }

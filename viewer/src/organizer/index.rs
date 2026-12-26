@@ -20,8 +20,9 @@ impl TextIndex {
             rows: Vec::with_capacity(assets.len()),
             stale: 0,
         };
+        let mut rest = String::new();
         for (i, a) in assets.iter().enumerate() {
-            index.set(i, a);
+            index.set(i, a, &mut rest);
         }
         index
     }
@@ -39,20 +40,20 @@ impl TextIndex {
             let old = &self.rows[i];
             self.stale += old.end - old.start;
         }
-        self.set(i, a);
+        self.set(i, a, &mut String::new());
     }
     pub fn compact(&mut self, assets: &[Asset]) {
         if self.stale > 1024 * 1024 && self.stale > self.bytes.len() / 4 {
             *self = Self::build(assets);
         }
     }
-    fn set(&mut self, i: usize, a: &Asset) {
+    fn set(&mut self, i: usize, a: &Asset, rest: &mut String) {
         let start = self.bytes.len();
         self.bytes.push_str(&normalize(&a.entry.title));
         let name_end = self.bytes.len();
         self.bytes.push('.');
         self.bytes.push_str(&a.ext);
-        let mut rest = String::new();
+        rest.clear();
         for field in a.tags.iter().chain([&a.note, &a.source]) {
             rest.push_str(field);
             rest.push('\n');
@@ -65,7 +66,7 @@ impl TextIndex {
         }
         if !rest.trim().is_empty() {
             self.bytes.push('\n');
-            self.bytes.push_str(&normalize(&rest));
+            self.bytes.push_str(&normalize(rest));
         }
         let row = Slice {
             start,
