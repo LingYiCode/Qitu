@@ -323,3 +323,132 @@ fn benchmark_similar() {
         }
     }
 }
+
+// Keep the old numeric comparator independent of the production query path.
+fn metadata_key(a: &Asset, q: &Query) -> (u64, u64) {
+    let value = match q.sort {
+        Sort::Created if q.trash => a.removed,
+        Sort::Created => a.created,
+        Sort::Modified => a.modified,
+        Sort::Size => a.size,
+        Sort::Rating => a.rating.into(),
+        Sort::Area => u64::from(a.entry.width) * u64::from(a.entry.height),
+        Sort::Name => unreachable!(),
+    };
+    (if q.descending { !value } else { value }, !a.created)
+}
+
+#[test]
+fn numeric_order_preserves_catalog_ties_at_both_thresholds() {
+    for n in [0, 1, 1_023, 1_024, 1_025, crate::model::MAX_ITEMS + 1] {
+        for group in [1, 4, usize::MAX] {
+            let descending = |i: usize| (!(i / group) as u64, 0);
+            let mut ids: Vec<_> = (0..n).collect();
+            let mut expected = ids.clone();
+            expected.sort_by_key(|&i| descending(i));
+            sort_metadata(&mut ids, descending);
+            assert_eq!(ids, expected);
+            // A second pass over an already sorted slice must be a no-op.
+            sort_metadata(&mut ids, descending);
+            assert_eq!(ids, expected);
+        }
+    }
+}
+
+#[test]
+fn numeric_queries_match_stable_sort_with_extremes_and_trash() {
+    let mut lib = catalog(4_096);
+    for (i, a) in lib.assets.iter_mut().enumerate() {
+        if i % 8 < 2 {
+            a.entry.width = u32::MAX;
+            a.entry.height = u32::MAX;
+            a.created = u64::MAX;
+            a.size = u64::MAX;
+            a.modified = 0;
+        }
+        if i % 2 != 0 {
+            a.removed = u64::MAX - (i % 5) as u64;
+        }
+    }
+    for sort in [
+        Sort::Created,
+        Sort::Modified,
+        Sort::Size,
+        Sort::Rating,
+        Sort::Area,
+    ] {
+        for descending in [false, true] {
+            for trash in [false, true] {
+                let q = Query {
+                    sort,
+                    descending,
+                    trash,
+                    ..Default::default()
+                };
+                let mut expected: Vec<_> = (0..lib.assets.len())
+                    .filter(|&i| (lib.assets[i].removed != 0) == trash)
+                    .collect();
+                expected.sort_by_key(|&i| metadata_key(&lib.assets[i], &q));
+                assert_eq!(lib.query(&q), expected, "{q:?}");
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "cargo test --release --locked --lib benchmark_metadata_sort -- --ignored --nocapture"]
+fn benchmark_metadata_sort() {
+    let mut lib = catalog(100_000);
+    for (i, a) in lib.assets.iter_mut().enumerate() {
+        // Strictly increasing creation times exercise default reverse order.
+        // File sizes vary, with repeated ratings and modification timestamps.
+        a.created = i as u64;
+        a.size = a.created.wrapping_mul(0x9e37_79b9_7f4a_7c15) % 9_000_000;
+    }
+    for (sort, descending, favorite) in [
+        (Sort::Created, true, false),
+        (Sort::Created, false, false),
+        (Sort::Modified, true, false),
+        (Sort::Size, true, false),
+        (Sort::Rating, true, false),
+        (Sort::Area, true, false),
+        (Sort::Size, true, true),
+    ] {
+        let q = Query {
+            sort,
+            descending,
+            favorite,
+            ..Default::default()
+        };
+        let key = |i: usize| metadata_key(&lib.assets[i], &q);
+        let matches: Vec<_> = (0..lib.assets.len())
+            .filter(|&i| !favorite || lib.assets[i].entry.favorite)
+            .collect();
+        let expected = lib.query(&q);
+        let mut samples: [Vec<Duration>; 2] = Default::default();
+        for turn in 0..9 {
+            for k in [turn % 2, 1 - turn % 2] {
+                // Only time the sorting stage. Verify the entire visible order
+                // against a real query outside the measurement window.
+                let mut ids = matches.clone();
+                let start = Instant::now();
+                if k == 0 {
+                    ids.sort_by_key(|&i| key(i));
+                } else {
+                    sort_metadata(&mut ids, key);
+                }
+                samples[k].push(start.elapsed());
+                assert_eq!(ids, expected);
+            }
+        }
+        for times in &mut samples {
+            times.sort_unstable();
+        }
+        println!(
+            "10 万项 · {} 条结果 {sort:?} 降序={descending} 排序中位数 原实现 {:.2?} 当前 {:.2?}",
+            matches.len(),
+            samples[0][4],
+            samples[1][4]
+        );
+    }
+}

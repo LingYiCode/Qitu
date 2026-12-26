@@ -662,9 +662,30 @@ impl Library {
         if q.sort == Sort::Name {
             self.sort_names(&mut ids, q.descending);
         } else {
-            ids.sort_by_key(|&i| key(i));
+            sort_metadata(&mut ids, key);
         }
         ids
+    }
+}
+
+fn sort_metadata(ids: &mut [usize], key: impl Fn(usize) -> (u64, u64)) {
+    // Keep small results cheap and bound temporary keys to the catalog limit
+    // (24 bytes per match including its original position on 64-bit targets).
+    if !(1_024..=crate::model::MAX_ITEMS).contains(&ids.len()) {
+        ids.sort_by_key(|&i| key(i));
+        return;
+    }
+
+    // Opening a library normally visits assets in import order. Skip allocation
+    // in either direction, but never reverse runs of equal timestamps.
+    let keys = ids.iter().map(|&i| key(i));
+    if keys.clone().is_sorted() {
+        return;
+    }
+    if keys.is_sorted_by(|a, b| a > b) {
+        ids.reverse();
+    } else {
+        ids.sort_by_cached_key(|&i| key(i));
     }
 }
 
