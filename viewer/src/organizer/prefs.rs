@@ -1,23 +1,53 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::store;
 use serde::{Deserialize, Serialize};
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Component, Path, PathBuf},
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Preferences {
     pub root: Option<PathBuf>,
     pub dark: bool,
+    pub reduce_motion: bool,
+    pub sidebar: bool,
+    pub details: bool,
+    pub panels_hidden: bool,
+    pub show_counts: bool,
     pub layout: String,
+    #[serde(deserialize_with = "pixels")]
     pub zoom: u32,
+    #[serde(deserialize_with = "pixels")]
+    pub gap: u32,
+    pub captions: bool,
+    pub show_ratings: bool,
+    pub show_palette: bool,
 }
+
+// Read signed legacy sizes without losing the remembered root when a size
+// falls outside u32. The actual UI bounds are enforced in validated().
+fn pixels<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    i128::deserialize(d).map(|n| n.clamp(0, u32::MAX.into()) as u32)
+}
+
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             root: None,
             dark: true,
+            reduce_motion: false,
+            sidebar: true,
+            details: true,
+            panels_hidden: false,
+            show_counts: true,
             layout: "masonry".into(),
             zoom: 188,
+            gap: 12,
+            captions: true,
+            show_ratings: true,
+            show_palette: false,
         }
     }
 }
@@ -40,34 +70,63 @@ pub(super) fn directory() -> Result<PathBuf, String> {
     Ok(dir)
 }
 impl Preferences {
-    pub(super) fn read(dir: &std::path::Path) -> Result<Self, String> {
+    pub fn reset_interface(&mut self) {
+        *self = Self {
+            root: self.root.take(),
+            ..Self::default()
+        };
+    }
+
+    fn validated(mut self) -> Result<Self, String> {
+        if self.root.as_ref().is_some_and(|root| {
+            !root.is_absolute()
+                || root.components().any(|part| part == Component::ParentDir)
+                || root.as_os_str().as_encoded_bytes().contains(&0)
+        }) {
+            return Err("偏好设置中的素材库路径无效。".into());
+        }
+        // Old density values and unknown layouts must not discard a valid library.
+        self.zoom = self.zoom.clamp(128, 328);
+        self.gap = self.gap.clamp(4, 24);
+        if !matches!(
+            self.layout.as_str(),
+            "grid" | "justified" | "masonry" | "list"
+        ) {
+            self.layout = Self::default().layout;
+        }
+        Ok(self)
+    }
+
+    pub(super) fn read(dir: &Path) -> Result<Self, String> {
         store::directory(dir, false)?;
         let path = dir.join("settings.json");
         if store::regular(&path)?.is_none() {
             return Ok(Self::default());
         }
-        let value: Self = store::read_json(&path, 1024 * 1024)?;
-        if value.root.as_ref().is_some_and(|p| !p.is_absolute())
-            || value.zoom == 0
-            || value.zoom > 4096
-            || value.layout.len() > 128
+        let value: Self = store::read_json(&path, 1024 * 1024)
+            .map_err(|_| "无法读取偏好设置，请检查 settings.json。".to_owned())?;
+        value.validated()
+    }
+
+    pub fn try_load() -> Result<Self, String> {
+        let dir = directory()?;
+        if matches!(fs::symlink_metadata(&dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
         {
-            return Err("界面偏好设置无效。".into());
+            return Ok(Self::default());
         }
-        Ok(value)
+        Self::read(&dir)
     }
 
     pub fn load() -> Self {
-        directory()
-            .and_then(|dir| Self::read(&dir))
-            .unwrap_or_default()
+        Self::try_load().unwrap_or_default()
     }
-    pub(super) fn write(&self, dir: &std::path::Path) -> Result<(), String> {
+    pub(super) fn write(&self, dir: &Path) -> Result<(), String> {
+        let value = self.clone().validated()?;
         store::directory(dir, true)?;
         let _previous = Self::read(dir)?;
         let path = dir.join("settings.json");
         let mut temp = store::Pending::new(path)?;
-        temp.write_json(self)?;
+        temp.write_json(&value)?;
         // Replace only the application's validated settings, never media.
         fs::rename(&temp.temp, &temp.dest).map_err(|e| format!("保存设置失败，{e}"))
     }

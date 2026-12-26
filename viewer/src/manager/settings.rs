@@ -1,0 +1,414 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A modeless native window. The workspace owns all changes and the library;
+//! the settings view only keeps a display snapshot and built-in previews.
+use super::*;
+use gpui::{Focusable, Image, WindowHandle};
+
+mod preview;
+mod view;
+
+#[derive(Default)]
+pub(super) struct Connection {
+    opening: bool,
+    pub narrow: bool,
+    window: Option<WindowHandle<Settings>>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Page {
+    #[default]
+    Appearance,
+    Sidebar,
+    Gallery,
+    Keys,
+}
+
+impl Page {
+    const ALL: [Self; 4] = [Self::Appearance, Self::Sidebar, Self::Gallery, Self::Keys];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Appearance => "外观",
+            Self::Sidebar => "侧栏",
+            Self::Gallery => "图片列表",
+            Self::Keys => "快捷键",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Appearance => "palette",
+            Self::Sidebar => "left-panel",
+            Self::Gallery => "grid",
+            Self::Keys => "keyboard",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Change {
+    Theme(bool),
+    Motion,
+    Sidebar,
+    Details,
+    Counts,
+    Layout(View),
+    Zoom(i32),
+    Gap(i32),
+    Captions,
+    Ratings,
+    Palette,
+    Reset,
+    Retry,
+}
+
+struct Settings {
+    main: WindowHandle<Viewer>,
+    prefs: Preferences,
+    pending: bool,
+    motion: bool,
+    narrow: bool,
+    error: Option<String>,
+    blocked: Option<&'static str>,
+    page: Page,
+    search: Entity<Input>,
+    query: String,
+    nav: [FocusHandle; Page::ALL.len()],
+    groups: Vec<FocusHandle>,
+    scroll: ScrollHandle,
+    drag: Option<f32>,
+    samples: Vec<preview::Sample>,
+}
+
+impl Viewer {
+    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.work.is_some() || !self.commit_input(cx) {
+            return;
+        }
+        self.popup = None;
+        self.peeking = false;
+        self.focus.focus(window, cx);
+        cx.notify();
+        if self.settings.opening {
+            return;
+        }
+        if let Some(handle) = self.settings.window.take()
+            && handle.update(cx, |_, w, _| w.activate_window()).is_ok()
+        {
+            self.settings.window = Some(handle);
+            return;
+        }
+
+        let display_id = window.display(cx).map(|display| display.id());
+        let mut extent = size(px(828.), px(624.));
+        if let Some(display) = window.display(cx) {
+            let work = display.visible_bounds().size;
+            extent.width = extent.width.min(work.width * 0.94);
+            extent.height = extent.height.min(work.height * 0.90);
+        }
+        let options = WindowOptions {
+            display_id,
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                display_id, extent, cx,
+            ))),
+            window_min_size: Some(size(
+                px(540.).min(extent.width),
+                px(380.).min(extent.height),
+            )),
+            titlebar: Some(TitlebarOptions {
+                title: Some("栖图 · 偏好设置".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        self.settings.opening = true;
+        let main = WindowHandle::new(Window::window_handle(window).window_id());
+        let open = cx.open_window(options, move |w, cx| {
+            cx.new(|cx| Settings::new(main, w, cx))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = open.await;
+            let _ = weak.update(cx, |s, cx| {
+                s.settings.opening = false;
+                match result {
+                    Ok(handle) => s.settings.window = Some(handle),
+                    Err(error) => s.message(format!("无法打开偏好设置。{error}"), cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn apply_setting(
+        &mut self,
+        change: Change,
+        keyboard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        // The main window remains usable, including while this window is open.
+        // Never hide an invalid in-progress editor or touch a worker-owned library.
+        if self.work.is_some() || !self.commit_input(cx) {
+            return Err("请先完成主窗口中的操作，再调整设置。");
+        }
+        match change {
+            Change::Theme(dark) => {
+                if dark != self.prefs.dark {
+                    self.toggle_theme(window, cx);
+                }
+                return Ok(());
+            }
+            Change::Motion => {
+                self.prefs.reduce_motion = !self.prefs.reduce_motion;
+                self.refresh_motion();
+            }
+            Change::Sidebar => {
+                self.toggle_sidebar(window, cx);
+                return Ok(());
+            }
+            Change::Details => {
+                self.toggle_details(cx);
+                return Ok(());
+            }
+            Change::Counts => self.prefs.show_counts = !self.prefs.show_counts,
+            Change::Layout(view) => {
+                self.set_view(view, cx);
+                if keyboard {
+                    self.transition = None;
+                }
+                return Ok(());
+            }
+            Change::Zoom(step) => {
+                self.set_density(self.prefs.zoom as f32 + step as f32, None);
+            }
+            Change::Gap(step) => {
+                self.prefs.gap = self.prefs.gap.saturating_add_signed(step).clamp(4, 24);
+                self.transition = None;
+            }
+            Change::Captions => {
+                self.toggle_captions(cx);
+                return Ok(());
+            }
+            Change::Ratings => self.prefs.show_ratings = !self.prefs.show_ratings,
+            Change::Palette => {
+                self.prefs.show_palette = !self.prefs.show_palette;
+                self.transition = None;
+            }
+            Change::Reset => {
+                self.prefs.reset_interface();
+                self.sidebar = self.prefs.sidebar;
+                self.details = self.prefs.details;
+                self.captions = self.prefs.captions;
+                self.theme = Theme::new(self.prefs.dark);
+                appearance(window, self.prefs.dark);
+                self.refresh_motion();
+                self.view = View::parse(&self.prefs.layout);
+                self.transition = None;
+            }
+            Change::Retry => {}
+        }
+        self.persist(cx);
+        Ok(())
+    }
+}
+
+impl Settings {
+    fn new(main: WindowHandle<Viewer>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| Input::new("", "搜索设置", cx).transparent());
+        search.focus_handle(cx).tab_stop(true);
+        cx.subscribe_in(&search, window, |s, input, event, w, cx| match event {
+            InputEvent::Change => {
+                s.query = input.read(cx).text().trim().to_lowercase();
+                s.drag = None;
+                s.scroll.set_offset(Point::default());
+                cx.notify();
+            }
+            InputEvent::Cancel => s.escape(w, cx),
+            InputEvent::Submit => s.focus_content(w, cx),
+            InputEvent::Blur => cx.notify(),
+        })
+        .detach();
+        let nav = Page::ALL.map(|_| cx.focus_handle().tab_stop(true));
+        nav[0].focus(window, cx);
+        let mut state = Self {
+            main,
+            prefs: Preferences::default(),
+            pending: false,
+            motion: false,
+            narrow: false,
+            error: None,
+            blocked: None,
+            page: Page::default(),
+            search,
+            query: String::new(),
+            nav,
+            groups: Vec::new(),
+            scroll: ScrollHandle::new(),
+            drag: None,
+            samples: preview::samples(cx),
+        };
+        cx.on_release(|s, cx| {
+            for sample in s.samples.drain(..) {
+                sample.image.release_asset(cx);
+            }
+        })
+        .detach();
+        if let Ok(viewer) = main.entity(cx) {
+            state.sync(viewer.read(cx), window);
+            cx.observe_in(&viewer, window, |s, main, w, cx| {
+                let main = main.read(cx);
+                let unblocked =
+                    main.work.is_none() && main.draft.is_none() && s.blocked.take().is_some();
+                if unblocked
+                    || s.prefs != main.prefs
+                    || s.motion != main.motion
+                    || s.narrow != main.settings.narrow
+                    || s.pending != main.preference_writer.pending()
+                    || s.error != main.preference_writer.error
+                {
+                    s.sync(main, w);
+                    cx.notify();
+                }
+            })
+            .detach();
+        } else {
+            window.remove_window();
+        }
+        appearance(window, state.prefs.dark);
+        state
+    }
+
+    fn sync(&mut self, main: &Viewer, window: &Window) {
+        if self.prefs.dark != main.prefs.dark {
+            appearance(window, main.prefs.dark);
+        }
+        self.prefs.clone_from(&main.prefs);
+        self.motion = main.motion;
+        self.narrow = main.settings.narrow;
+        self.pending = main.preference_writer.pending();
+        self.error.clone_from(&main.preference_writer.error);
+    }
+
+    fn sidebar_visible(&self) -> bool {
+        self.prefs.sidebar && !self.prefs.panels_hidden && (!self.narrow || !self.prefs.details)
+    }
+
+    fn apply(&mut self, change: Change, event: &ClickEvent, cx: &mut Context<Self>) {
+        let keyboard = matches!(event, ClickEvent::Keyboard(_));
+        self.blocked = None;
+        let main = self.main;
+        let weak = cx.weak_entity();
+        // Finish dispatch in this window before entering the main view. Its
+        // observer sends the actual result back, including any save failure.
+        cx.defer(move |cx| {
+            let result = main
+                .update(cx, |s, w, cx| s.apply_setting(change, keyboard, w, cx))
+                .unwrap_or(Err("主窗口已关闭。"));
+            if let Err(message) = result {
+                let _ = weak.update(cx, |s, cx| {
+                    s.blocked = Some(message);
+                    cx.notify();
+                });
+            }
+        });
+    }
+
+    fn select(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = page;
+        self.drag = None;
+        self.query.clear();
+        self.search.update(cx, |input, cx| input.set_text("", cx));
+        self.scroll.set_offset(Point::default());
+        self.nav[page as usize].focus(window, cx);
+        cx.notify();
+    }
+
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.search.read(cx).text().is_empty() {
+            self.select(self.page, window, cx);
+        } else {
+            window.remove_window();
+        }
+    }
+
+    fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(group) = self.groups.first() {
+            group.focus(window, cx);
+            window.focus_next(cx);
+            self.scroll.scroll_to_top_of_item(0);
+            cx.notify();
+        }
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let mods = event.keystroke.modifiers;
+        if mods.alt || mods.platform {
+            return;
+        }
+        let editing = self.search.read(cx).is_focused(window);
+        let nav = self.nav.iter().position(|f| f.is_focused(window));
+        match key {
+            "f" if mods.control => {
+                self.search.update(cx, |input, cx| {
+                    input.focus(window, cx);
+                    input.select_all(cx);
+                });
+            }
+            "tab" if mods.control => {
+                let next = cycle(self.page as usize, mods.shift);
+                self.select(next, window, cx);
+            }
+            "tab" if editing && !mods.shift && !self.query.is_empty() => {
+                self.focus_content(window, cx)
+            }
+            "tab" => self.move_focus(mods.shift, window, cx),
+            _ if editing || mods.control => return,
+            "escape" if !event.is_held => self.escape(window, cx),
+            "up" | "down" if nav.is_some() => {
+                let page = cycle(nav.unwrap_or_default(), key == "up");
+                self.select(page, window, cx);
+            }
+            "right" if nav.is_some() => self.focus_content(window, cx),
+            "left" | "right" | "up" | "down" => {
+                self.move_focus(matches!(key, "up" | "left"), window, cx);
+            }
+            "pageup" | "pagedown" | "home" | "end" => {
+                let step = self.scroll.bounds().size.height * 0.85;
+                let offset = self.scroll.offset().y;
+                let limit = -self.scroll.max_offset().y;
+                let y = match key {
+                    "pageup" => offset + step,
+                    "pagedown" => offset - step,
+                    "home" => px(0.),
+                    _ => limit,
+                };
+                self.scroll
+                    .set_offset(point(px(0.), y.clamp(limit, px(0.))));
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn move_focus(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        if let Some(index) = self
+            .groups
+            .iter()
+            .position(|f| f.contains_focused(window, cx))
+        {
+            self.scroll.scroll_to_item(index);
+        }
+    }
+}
+
+fn cycle(index: usize, back: bool) -> Page {
+    let n = Page::ALL.len();
+    Page::ALL[(index + if back { n - 1 } else { 1 }) % n]
+}

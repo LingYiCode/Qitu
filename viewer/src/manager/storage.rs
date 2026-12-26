@@ -1,6 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use gpui::PathPromptOptions;
+use std::sync::Mutex;
+
+#[derive(Default)]
+pub(super) struct PreferenceWriter {
+    revision: u64,
+    task: Option<gpui::Task<()>>,
+    written: Arc<Mutex<u64>>,
+    pub error: Option<String>,
+}
+
+impl PreferenceWriter {
+    // A cancelled task may have started its atomic rename already. Serialize the
+    // writes, including the final flush, to prevent stale snapshots winning.
+    fn write(prefs: &Preferences, revision: u64, written: &Mutex<u64>) -> Result<(), String> {
+        let mut saved = written.lock().map_err(|_| "保存偏好设置失败。")?;
+        if *saved < revision {
+            prefs.save()?;
+            *saved = revision;
+        }
+        Ok(())
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        self.task.is_some()
+    }
+
+    pub(super) fn flush(&mut self, prefs: &Preferences) {
+        if self.task.take().is_some() {
+            let _ = Self::write(prefs, self.revision, &self.written);
+        }
+    }
+}
 
 pub(super) enum Destination {
     Demo,
@@ -62,9 +94,32 @@ fn formats(lib: &Library) -> Vec<String> {
 
 impl Viewer {
     pub(super) fn persist(&mut self, cx: &mut Context<Self>) {
-        if let Err(error) = self.prefs.save() {
-            self.message(error, cx);
-        }
+        let writer = &mut self.preference_writer;
+        writer.revision += 1;
+        let revision = writer.revision;
+        let written = writer.written.clone();
+        let prefs = self.prefs.clone();
+        let executor = cx.background_executor().clone();
+        // Coalesce key repeats, wheel zoom and slider drags. The workspace
+        // always reflects the live value while disk I/O runs off the UI thread.
+        writer.task = Some(cx.spawn(async move |weak, cx| {
+            executor.timer(Duration::from_millis(160)).await;
+            let result = executor
+                .spawn(async move { PreferenceWriter::write(&prefs, revision, &written) })
+                .await;
+            let _ = weak.update(cx, |s, cx| {
+                if s.preference_writer.revision != revision {
+                    return;
+                }
+                s.preference_writer.task = None;
+                s.preference_writer.error = result.err();
+                if let Some(error) = s.preference_writer.error.clone() {
+                    s.message(format!("偏好设置未保存。{error}"), cx);
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     pub(super) fn launch(&mut self, args: Vec<PathBuf>, cx: &mut Context<Self>) {
@@ -155,7 +210,7 @@ impl Viewer {
                         s.selection.clear();
                         s.catalog = Catalog::default();
                         s.demo = demo;
-                        if s.demo.is_none() {
+                        if s.demo.is_none() && s.prefs.root.as_ref() != Some(&lib.root) {
                             s.prefs.root = Some(lib.root.clone());
                             s.persist(cx);
                         }

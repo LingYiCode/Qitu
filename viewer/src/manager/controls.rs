@@ -71,6 +71,7 @@ impl Viewer {
     }
 
     pub(super) fn sync_inputs(&self, cx: &mut App) {
+        self.selection_summary.set(None);
         self.set_field(Field::Search, &self.query.text, cx);
         let selected = self
             .catalog
@@ -244,6 +245,7 @@ impl Viewer {
         }
         self.reveal = target.is_some();
         self.layout = Layout::default();
+        self.pin = None;
         self.transition = None;
         if current.is_none() {
             self.show_preview(false, cx);
@@ -422,6 +424,13 @@ impl Viewer {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
+        if cx.has_active_drag() {
+            if key == "escape" {
+                cx.stop_active_drag(window);
+            }
+            cx.stop_propagation();
+            return;
+        }
         let mods = event.keystroke.modifiers;
         let index = self.catalog.selected;
         let once = !event.is_held;
@@ -448,8 +457,18 @@ impl Viewer {
             cx.stop_propagation();
             return;
         }
+        if self.preview && self.popup.is_none() && self.annotation_key(event, window, cx) {
+            return;
+        }
+        if key == "," && mods.control && !mods.shift && !mods.alt && !mods.platform {
+            if once {
+                self.open_settings(window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if self.popup.is_some() {
-            if self.quick_key(key, cx) {
+            if self.main_key(key, window, cx) || self.quick_key(key, cx) {
                 cx.stop_propagation();
             } else if key == "escape" {
                 self.popup = None;
@@ -459,7 +478,17 @@ impl Viewer {
             }
             return;
         }
-        if self.preview && self.annotation_key(event, window, cx) {
+        if key == "f10"
+            && !self.preview
+            && !mods.control
+            && !mods.shift
+            && !mods.alt
+            && !mods.platform
+        {
+            if once && self.commit_input(cx) {
+                self.show_menu(Menu::Main, Point::default(), window, cx);
+            }
+            cx.stop_propagation();
             return;
         }
         if !self.preview && mods.control && matches!(key, "k" | "f") {
@@ -469,7 +498,14 @@ impl Viewer {
             cx.stop_propagation();
             return;
         }
-        if !self.preview && key == "tab" {
+        if !self.preview && key == "tab" && !mods.control && !mods.alt && !mods.platform {
+            if !mods.shift && self.focus.is_focused(window) {
+                if once && self.commit_input(cx) {
+                    self.toggle_panels(cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
             let mut order = vec![Field::Search];
             let (_, right) = self.sides(window.viewport_size().width.into());
             if right > 0. && self.selection.len() == 1 {
@@ -525,7 +561,9 @@ impl Viewer {
                 if key == "f2" && self.selection.len() != 1 {
                     self.message("请选择一张素材后重命名。", cx);
                 } else {
-                    self.details = true;
+                    if !self.details {
+                        self.toggle_details(cx);
+                    }
                     self.info_scroll = ScrollHandle::new();
                     let field = if key == "t" {
                         Field::Tags
@@ -587,12 +625,13 @@ impl Viewer {
                 self.edit(Edit::Rating(key.as_bytes()[0] - b'0'), cx)
             }
             "+" | "=" | "-" => {
+                let before = self.prefs.zoom;
                 self.resize(if key == "-" { -1. } else { 1. });
-                if !self.preview {
+                if self.prefs.zoom != before {
                     self.persist(cx);
                 }
             }
-            "i" if once && !self.preview => self.details = !self.details,
+            "i" if once && !self.preview => self.toggle_details(cx),
             "j" if once && !self.preview => {
                 self.show_menu(Menu::Quick, point(px(0.), px(0.)), window, cx)
             }

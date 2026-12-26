@@ -1,0 +1,859 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use super::*;
+use gpui::{Div, FontWeight, Role, Stateful, canvas, div, fill, rgb, rgba};
+
+const VIEWS: [(View, &str); 4] = [
+    (View::Grid, "网格"),
+    (View::Justified, "自适应"),
+    (View::Masonry, "瀑布流"),
+    (View::List, "列表"),
+];
+
+type Keys = (&'static str, &'static [(&'static str, &'static str)]);
+const SHORTCUTS: &[Keys] = &[
+    (
+        "工作区",
+        &[
+            ("打开主菜单", "F10"),
+            ("打开偏好设置", "Ctrl + ,"),
+            ("搜索素材", "Ctrl + K"),
+            ("快速切换文件夹或标签", "J"),
+            ("隐藏或还原两侧面板", "Tab"),
+            ("显示或隐藏检查器", "I"),
+            ("后退或前进", "Alt + ← / →"),
+            ("查看帮助", "F1"),
+        ],
+    ),
+    (
+        "整理素材",
+        &[
+            ("导入文件", "Ctrl + O"),
+            ("导入文件夹", "Ctrl + Shift + O"),
+            ("全选当前结果", "Ctrl + A"),
+            ("重命名", "F2"),
+            ("添加标签", "T"),
+            ("收藏或取消收藏", "F"),
+            ("设置或清除评分", "1 – 5 / 0"),
+            ("移到回收站或还原", "Delete"),
+            ("撤销上一步", "Ctrl + Z"),
+        ],
+    ),
+    (
+        "浏览与预览",
+        &[
+            ("调整缩略图或预览大小", "+ / −"),
+            ("临时预览", "按住 Z"),
+            ("打开或关闭预览", "空格 / Enter"),
+            ("对比选中素材", "C"),
+            ("添加区域标注", "预览时按 C"),
+            ("查看下一条标注", "预览时按 Tab"),
+            ("适应窗口或原始尺寸", "预览时按 0 / 1"),
+            ("切换全屏", "预览时按 F5"),
+        ],
+    ),
+    (
+        "偏好设置",
+        &[
+            ("搜索设置", "Ctrl + F"),
+            ("切换设置分类", "Ctrl + Tab"),
+            ("移到下一个选项", "Tab"),
+            ("选择或切换", "空格 / Enter"),
+            ("清除搜索或关闭窗口", "Esc"),
+        ],
+    ),
+];
+
+fn heading(label: &'static str) -> Div {
+    div()
+        .flex_none()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(label)
+}
+
+fn rule(t: Theme) -> Div {
+    div().w_full().flex_none().h(px(1.)).bg(rgb(t.line))
+}
+
+fn label(title: &'static str, description: &'static str, t: Theme) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(title)
+        .when(!description.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(t.muted))
+                    .child(description),
+            )
+        })
+}
+
+fn card(t: Theme, rows: Vec<Div>) -> Div {
+    let mut block = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w_full()
+        .rounded(px(10.))
+        .bg(rgb(t.bar))
+        .border_1()
+        .border_color(rgb(t.line))
+        .p(px(12.));
+    for (i, row) in rows.into_iter().enumerate() {
+        if i > 0 {
+            block = block.child(rule(t).my(px(4.)));
+        }
+        block = block.child(row);
+    }
+    block
+}
+
+fn row() -> Div {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .min_h(px(36.))
+        .gap(px(8.))
+        .flex_none()
+}
+
+fn button(t: Theme, id: &'static str, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .accessibility_id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .tab_index(0)
+        .cursor_pointer()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(rgba(0))
+        .hover(move |s| s.bg(rgb(t.hover)))
+        .active(move |s| s.bg(rgb(t.active)))
+        .focus_visible(move |s| s.border_color(rgb(t.accent)))
+}
+
+// Use GPUI's measured content so the thumb stays accurate after a search,
+// window resize or text wrap, without a second layout pass.
+fn thumb(scroll: &ScrollHandle) -> Option<(f32, f32, f32)> {
+    let h = f32::from(scroll.bounds().size.height);
+    let limit = f32::from(scroll.max_offset().y);
+    if limit <= 0. || h <= 28. {
+        return None;
+    }
+    let length = (h * h / (h + limit)).max(24.);
+    let scale = (h - length).max(1.) / limit;
+    Some((-f32::from(scroll.offset().y) * scale, length, scale))
+}
+
+impl Settings {
+    fn drag_scroll(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        if let (Some(grab), Some((_, _, scale))) = (self.drag, thumb(&self.scroll)) {
+            let next = (f32::from(y - self.scroll.bounds().top()) - grab) / scale;
+            let value = px(next).clamp(px(0.), self.scroll.max_offset().y);
+            self.scroll.set_offset(point(px(0.), -value));
+            cx.notify();
+        }
+    }
+
+    fn scrollbar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let scroll = self.scroll.clone();
+        let t = Theme::new(self.prefs.dark);
+        let color = if self.drag.is_some() { t.muted } else { t.edge };
+        div()
+            .id("settings-scrollbar")
+            .absolute()
+            .right_0()
+            .h_full()
+            .w(px(12.))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                    if let Some((top, length, _)) = thumb(&s.scroll) {
+                        let offset = f32::from(e.position.y - s.scroll.bounds().top()) - top;
+                        s.drag = Some(if (0. ..=length).contains(&offset) {
+                            offset
+                        } else {
+                            length * 0.5
+                        });
+                        s.drag_scroll(e.position.y, cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        if let Some((top, length, _)) = thumb(&scroll) {
+                            let origin = point(bounds.left() + px(3.), bounds.top() + px(top));
+                            let bar = Bounds {
+                                origin,
+                                size: size(px(6.), px(length)),
+                            };
+                            window.paint_quad(fill(bar, rgb(color)).corner_radii(px(3.)));
+                        }
+                    },
+                )
+                .size_full(),
+            )
+    }
+
+    fn command(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        change: Change,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        button(Theme::new(self.prefs.dark), id, title).on_click(cx.listener(
+            move |s, event, _, cx| {
+                cx.stop_propagation();
+                s.apply(change, event, cx);
+            },
+        ))
+    }
+
+    fn switch(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        description: &'static str,
+        on: bool,
+        change: Change,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = Theme::new(self.prefs.dark);
+        let track = div()
+            .flex()
+            .items_center()
+            .flex_none()
+            .w(px(32.))
+            .h(px(18.))
+            .px(px(2.))
+            .rounded(px(9.))
+            .bg(rgb(if on { t.primary } else { t.edge }))
+            .when(on, |d| d.justify_end())
+            .child(div().size(px(14.)).rounded(px(7.)).bg(rgb(0xffffff)));
+        div().w_full().child(
+            self.command(id, title, change, cx)
+                .role(Role::Switch)
+                .aria_description(description)
+                .aria_toggled(on.into())
+                .w_full()
+                .min_h(px(36.))
+                .px(px(6.))
+                .py(px(6.))
+                .gap(px(12.))
+                .child(label(title, description, t))
+                .child(track),
+        )
+    }
+
+    fn stepper(&self, zoom: bool, cx: &mut Context<Self>) -> Div {
+        let t = Theme::new(self.prefs.dark);
+        let (title, value, min, max, minus, plus) = if zoom {
+            (
+                "缩略图大小",
+                self.prefs.zoom,
+                128,
+                328,
+                ("zoom-out", "缩小缩略图", Change::Zoom(-10)),
+                ("zoom-in", "放大缩略图", Change::Zoom(10)),
+            )
+        } else {
+            (
+                "图片间距",
+                self.prefs.gap,
+                4,
+                24,
+                ("gap-out", "减小图片间距", Change::Gap(-1)),
+                ("gap-in", "增大图片间距", Change::Gap(1)),
+            )
+        };
+        let mut line = row().px(px(6.)).child(label(title, "", t));
+        if zoom && self.prefs.layout == "list" {
+            return line.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(t.muted))
+                    .child("列表使用固定尺寸"),
+            );
+        }
+        for ((id, name, change), symbol, disabled) in [
+            (minus, "smaller", value <= min),
+            (plus, "larger", value >= max),
+        ] {
+            if id == plus.0 {
+                line = line.child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .w(px(64.))
+                        .child(format!("{value} 像素")),
+                );
+            }
+            let control = if disabled {
+                button(t, id, name)
+                    .aria_description("已达到调整范围边界")
+                    .opacity(0.4)
+                    .cursor_default()
+                    .tab_stop(false)
+            } else {
+                self.command(id, name, change, cx)
+            };
+            let control = control
+                .size(px(28.))
+                .bg(rgb(t.soft))
+                .child(icon(symbol, 14., t.ink));
+            line = line.child(control);
+        }
+        line
+    }
+
+    fn themes(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let t = Theme::new(self.prefs.dark);
+        let w = ((width - 12.) * 0.5).floor();
+        let mut choices = div().flex().gap(px(12.)).w_full();
+        for (dark, id, title) in [(true, "theme-dark", "深色"), (false, "theme-light", "浅色")]
+        {
+            let checked = self.prefs.dark == dark;
+            choices = choices.child(
+                self.command(id, title, Change::Theme(dark), cx)
+                    .role(Role::RadioButton)
+                    .aria_toggled(checked.into())
+                    .flex_col()
+                    .w(px(w))
+                    .p(px(4.))
+                    .gap(px(4.))
+                    .rounded(px(9.))
+                    .border_2()
+                    .border_color(rgb(if checked { t.accent } else { t.line }))
+                    .when(checked, |d| d.bg(rgb(t.active)))
+                    .focus_visible(move |d| d.border_color(rgb(t.ink)))
+                    .child(self.preview(dark, w - 12., true))
+                    .child(
+                        div()
+                            .flex()
+                            .w_full()
+                            .h(px(26.))
+                            .px(px(6.))
+                            .items_center()
+                            .gap(px(6.))
+                            .child(icon(if dark { "moon" } else { "sun" }, 15., t.muted))
+                            .child(title)
+                            .child(div().flex_1())
+                            .when(checked, |d| d.child(icon("done", 16., t.accent))),
+                    ),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(heading("界面主题"))
+            .child(choices)
+    }
+
+    fn layouts(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let t = Theme::new(self.prefs.dark);
+        let mut choices = div()
+            .w_full()
+            .flex()
+            .p(px(3.))
+            .gap(px(4.))
+            .rounded(px(7.))
+            .bg(rgb(t.bg));
+        for (view, title) in VIEWS {
+            let selected = self.prefs.layout == view.key();
+            choices = choices.child(
+                self.command(view.key(), title, Change::Layout(view), cx)
+                    .role(Role::RadioButton)
+                    .aria_toggled(selected.into())
+                    .flex_1()
+                    .h(px(30.))
+                    .gap(px(6.))
+                    .when(selected, |d| d.bg(rgb(t.active)).text_color(rgb(t.accent)))
+                    .when(width >= 332., |d| {
+                        d.child(icon(
+                            view.key(),
+                            15.,
+                            if selected { t.accent } else { t.muted },
+                        ))
+                    })
+                    .child(title),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(choices)
+            .child(self.preview(self.prefs.dark, width, false))
+    }
+
+    fn matches(&self, page: Page, keywords: &str) -> bool {
+        if self.query.is_empty() {
+            self.page == page
+        } else {
+            self.query
+                .split_whitespace()
+                .all(|word| page.label().contains(word) || keywords.contains(word))
+        }
+    }
+
+    fn content(&self, width: f32, cx: &mut Context<Self>) -> Vec<Div> {
+        let p = &self.prefs;
+        let t = Theme::new(p.dark);
+        let mut blocks = Vec::new();
+        let mut rows = Vec::new();
+        if self.matches(
+            Page::Appearance,
+            "界面主题 深色 浅色 白色 黑色 夜间 配色 明暗",
+        ) {
+            blocks.push(card(t, vec![self.themes(width, cx)]));
+        }
+        if self.matches(Page::Appearance, "减少动态效果 跟随系统 动画 过渡 windows") {
+            rows.push(self.switch(
+                "reduce-motion",
+                "减少动态效果",
+                if p.reduce_motion {
+                    "已关闭界面过渡动画"
+                } else if self.motion {
+                    "跟随 Windows 设置，动画已开启"
+                } else {
+                    "Windows 已关闭动画"
+                },
+                p.reduce_motion,
+                Change::Motion,
+                cx,
+            ));
+        }
+        if self.matches(Page::Appearance, "恢复默认界面设置 重置 还原 素材库") {
+            rows.push(
+                row()
+                    .px(px(6.))
+                    .py(px(6.))
+                    .child(label("恢复默认界面", "保留素材库位置和所有素材", t))
+                    .child(
+                        self.command("reset-interface", "恢复默认", Change::Reset, cx)
+                            .h(px(30.))
+                            .px(px(12.))
+                            .bg(rgb(t.soft))
+                            .child("恢复默认"),
+                    ),
+            );
+        }
+        if !rows.is_empty() {
+            blocks.push(card(t, std::mem::take(&mut rows)));
+        }
+
+        if self.matches(Page::Sidebar, "左侧栏 显示导航 文件夹 标签") {
+            rows.push(self.switch(
+                "show-sidebar",
+                "显示左侧栏",
+                "浏览文件夹、标签和智能文件夹",
+                self.sidebar_visible(),
+                Change::Sidebar,
+                cx,
+            ));
+        }
+        if self.matches(Page::Sidebar, "素材数量 计数 统计 标签 文件夹") {
+            rows.push(self.switch(
+                "show-counts",
+                "显示素材数量",
+                "在侧栏名称右侧显示计数",
+                p.show_counts,
+                Change::Counts,
+                cx,
+            ));
+        }
+        if self.matches(Page::Sidebar, "检查器 右侧栏 素材详情 标签 评分 备注 属性")
+        {
+            rows.push(self.switch(
+                "show-inspector",
+                "显示检查器",
+                "在右侧查看和编辑素材信息",
+                p.details && !p.panels_hidden,
+                Change::Details,
+                cx,
+            ));
+        }
+        if !rows.is_empty() {
+            if self.query.is_empty() {
+                blocks.push(card(t, vec![self.preview(p.dark, width, true)]));
+            }
+            blocks.push(card(t, std::mem::take(&mut rows)));
+            if self.query.is_empty() {
+                blocks.push(
+                    div()
+                        .text_color(rgb(t.muted))
+                        .text_size(px(12.))
+                        .child("图库中按 Tab 可临时隐藏或还原两侧面板。窗口较窄时一次显示一侧。"),
+                );
+            }
+        }
+
+        if self.matches(
+            Page::Gallery,
+            "图片布局 显示模式 网格 自适应 瀑布流 缩略图 列表",
+        ) {
+            rows.push(self.layouts(width, cx));
+        }
+        if self.matches(Page::Gallery, "缩略图大小 密度 缩放 尺寸 像素 宽度") {
+            rows.push(self.stepper(true, cx));
+        }
+        if self.matches(Page::Gallery, "图片间距 缩略图间距 空隙 留白 像素") {
+            rows.push(self.stepper(false, cx));
+        }
+        if !rows.is_empty() {
+            blocks.push(card(t, std::mem::take(&mut rows)));
+        }
+        for (id, title, keywords, on, change) in [
+            (
+                "show-captions",
+                "显示名称和尺寸",
+                "显示名称和尺寸 文件名 标题 文字 说明",
+                p.captions,
+                Change::Captions,
+            ),
+            (
+                "show-ratings",
+                "显示评分角标",
+                "显示评分角标 星级 星标",
+                p.show_ratings,
+                Change::Ratings,
+            ),
+            (
+                "show-palette",
+                "显示颜色条",
+                "显示颜色条 主色调 调色板 色带",
+                p.show_palette,
+                Change::Palette,
+            ),
+        ] {
+            if self.matches(Page::Gallery, keywords) {
+                rows.push(self.switch(id, title, "", on, change, cx));
+            }
+        }
+        if !rows.is_empty() {
+            blocks.push(card(t, rows));
+        }
+
+        for &(group, keys) in SHORTCUTS {
+            if self.page != Page::Keys && self.query.is_empty() {
+                break;
+            }
+            let mut hits = Vec::new();
+            for &(action, keys) in keys {
+                if self.query.is_empty()
+                    || self.matches(
+                        Page::Keys,
+                        &format!(
+                            "{group} {action} {}",
+                            keys.replace(' ', "").to_ascii_lowercase()
+                        ),
+                    )
+                {
+                    hits.push(
+                        div().child(
+                            row()
+                                .id(action)
+                                .role(Role::Label)
+                                .aria_label(format!("{action}，{keys}"))
+                                .min_h(px(28.))
+                                .justify_between()
+                                .child(action)
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .rounded(px(4.))
+                                        .bg(rgb(t.soft))
+                                        .px(px(8.))
+                                        .py(px(2.))
+                                        .text_size(px(12.))
+                                        .child(keys),
+                                ),
+                        ),
+                    );
+                }
+            }
+            if !hits.is_empty() {
+                let mut content = vec![heading(group)];
+                content.extend(hits);
+                blocks.push(card(t, content));
+            }
+        }
+
+        if blocks.is_empty() {
+            blocks.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(12.))
+                    .py(px(40.))
+                    .child(icon("search", 24., t.muted))
+                    .child("没有找到匹配的设置")
+                    .child(
+                        button(t, "clear-results", "清空搜索")
+                            .bg(rgb(t.soft))
+                            .h(px(30.))
+                            .px(px(12.))
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                s.select(s.page, w, cx);
+                                s.search.update(cx, |input, cx| input.focus(w, cx));
+                            }))
+                            .child("清空搜索"),
+                    ),
+            );
+        }
+        blocks
+    }
+
+    fn sidebar(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t = Theme::new(self.prefs.dark);
+        let editing = self.search.read(cx).is_focused(window);
+        let search = div()
+            .flex()
+            .items_center()
+            .flex_none()
+            .w_full()
+            .h(px(34.))
+            .px(px(8.))
+            .gap(px(6.))
+            .rounded(px(7.))
+            .bg(rgb(t.bg))
+            .border_1()
+            .border_color(rgb(if editing { t.accent } else { t.line }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, _, w, cx| {
+                    s.search.update(cx, |input, cx| input.focus(w, cx));
+                    cx.notify();
+                }),
+            )
+            .child(icon("search", 15., t.muted))
+            .child(div().flex_1().min_w_0().child(self.search.clone()))
+            .when(!self.query.is_empty(), |d| {
+                d.child(
+                    button(t, "clear-search", "清空搜索")
+                        .size(px(20.))
+                        .on_click(cx.listener(|s, _, w, cx| s.select(s.page, w, cx)))
+                        .child(icon("close", 13., t.muted)),
+                )
+            });
+        let mut tabs = div()
+            .id("settings-navigation")
+            .role(Role::TabList)
+            .aria_label("偏好设置分类")
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .w_full();
+        for page in Page::ALL {
+            let selected = self.query.is_empty() && self.page == page;
+            if page == Page::Keys {
+                tabs = tabs.child(rule(t).my(px(6.)));
+            }
+            tabs = tabs.child(
+                button(t, page.label(), page.label())
+                    .track_focus(&self.nav[page as usize].clone().tab_stop(self.page == page))
+                    .role(Role::Tab)
+                    .aria_selected(selected)
+                    .justify_start()
+                    .w_full()
+                    .h(px(36.))
+                    .gap(px(10.))
+                    .px(px(10.))
+                    .when(selected, |d| d.bg(rgb(t.active)).text_color(rgb(t.accent)))
+                    .on_click(cx.listener(move |s, _, w, cx| s.select(page, w, cx)))
+                    .child(icon(
+                        page.icon(),
+                        17.,
+                        if selected { t.accent } else { t.muted },
+                    ))
+                    .child(page.label()),
+            );
+        }
+        div()
+            .flex_none()
+            .w(px(width))
+            .h_full()
+            .flex()
+            .flex_col()
+            .px(px(12.))
+            .bg(rgb(t.bar))
+            .border_r_1()
+            .border_color(rgb(t.line))
+            .child(
+                div()
+                    .h(px(56.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .px(px(4.))
+                    .child(heading("偏好设置").text_size(px(16.))),
+            )
+            .child(search)
+            .child(tabs.mt(px(12.)))
+    }
+
+    fn footer(&self, cx: &mut Context<Self>) -> Div {
+        let t = Theme::new(self.prefs.dark);
+        let issue = self.blocked.or(self.error.as_deref());
+        let message = issue.unwrap_or(if self.pending {
+            "正在保存…"
+        } else {
+            "更改会自动保存"
+        });
+        let status = div()
+            .id("preference-status")
+            .role(if issue.is_some() {
+                Role::Alert
+            } else {
+                Role::Status
+            })
+            .aria_label(message.to_owned())
+            .flex_1()
+            .min_w_0()
+            .text_size(px(12.))
+            .text_color(rgb(if issue.is_some() { t.red } else { t.muted }))
+            .child(message.to_owned());
+        row()
+            .min_h(px(56.))
+            .py(px(8.))
+            .px(px(16.))
+            .border_t_1()
+            .border_color(rgb(t.line))
+            .child(status)
+            .when(self.error.is_some() && self.blocked.is_none(), |d| {
+                d.child(
+                    self.command("retry-save", "重试保存", Change::Retry, cx)
+                        .h(px(32.))
+                        .px(px(12.))
+                        .bg(rgb(t.soft))
+                        .child("重试"),
+                )
+            })
+            .child(
+                button(t, "preferences-done", "完成")
+                    .aria_keyshortcuts("Escape")
+                    .h(px(32.))
+                    .px(px(20.))
+                    .bg(rgb(t.primary))
+                    .text_color(rgb(0xffffff))
+                    .hover(move |s| s.bg(rgb(t.primary)).opacity(0.9))
+                    .active(move |s| s.bg(rgb(t.primary)).opacity(0.78))
+                    .on_click(|_, w, _| w.remove_window())
+                    .child("完成"),
+            )
+    }
+}
+
+impl Render for Settings {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::new(self.prefs.dark);
+        let width = f32::from(window.viewport_size().width);
+        let side = if width >= 680. { 184. } else { 148. };
+        let padding = if width >= 680. { 20. } else { 12. };
+        let page = if self.query.is_empty() {
+            self.page.label()
+        } else {
+            "搜索结果"
+        };
+        let content = self.content((width - side - 2. * padding - 26.).clamp(220., 700.), cx);
+        self.groups.resize_with(content.len(), || cx.focus_handle());
+        let scroll = div()
+            .id("settings-content")
+            .role(Role::TabPanel)
+            .aria_label(page)
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .px(px(padding))
+            .pb(px(16.))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .items_center()
+            .children(content.into_iter().enumerate().map(|(i, block)| {
+                div()
+                    .id(("settings-group", i))
+                    .w_full()
+                    .max_w(px(726.))
+                    .flex_none()
+                    .track_focus(&self.groups[i])
+                    .child(block)
+            }));
+        div()
+            .id("preferences")
+            .size_full()
+            .flex()
+            .tab_group()
+            .overflow_hidden()
+            .font_family("Microsoft YaHei UI")
+            .text_size(px(13.))
+            .text_color(rgb(t.ink))
+            .bg(rgb(t.bg))
+            .on_key_down(cx.listener(Self::key))
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                if e.pressed_button == Some(MouseButton::Left) {
+                    s.drag_scroll(e.position.y, cx);
+                } else {
+                    s.drag = None;
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, _, _, cx| {
+                    if s.drag.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|s, _, _, _| s.drag = None))
+            .child(self.sidebar(side, window, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .flex_1()
+                    .h_full()
+                    .child(
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .h(px(56.))
+                            .px(px(padding))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(heading(page).text_size(px(16.)).w_full().max_w(px(726.))),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .w_full()
+                            .flex_1()
+                            .min_h_0()
+                            .child(scroll)
+                            .child(self.scrollbar(cx)),
+                    )
+                    .child(self.footer(cx)),
+            )
+    }
+}

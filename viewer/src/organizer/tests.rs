@@ -382,12 +382,102 @@ fn settings_round_trip_without_overwriting_corrupt_files() {
     prefs.root = Some(temp.library().root);
     prefs.zoom = 230;
     prefs.layout = "grid".into();
+    prefs.sidebar = false;
+    prefs.panels_hidden = true;
+    prefs.show_counts = false;
+    prefs.reduce_motion = true;
+    prefs.gap = 22;
+    prefs.captions = false;
+    prefs.show_ratings = false;
+    prefs.show_palette = true;
     prefs.write(&temp.0).unwrap();
     assert_eq!(Preferences::read(&temp.0).unwrap(), prefs);
     let path = temp.0.join("settings.json");
     fs::write(&path, b"broken").unwrap();
     assert!(prefs.write(&temp.0).is_err());
     assert_eq!(fs::read(path).unwrap(), b"broken");
+}
+
+#[test]
+fn settings_upgrade_and_reset_keep_the_library() {
+    let temp = Temp::new();
+    let root = temp.library().root;
+    let path = temp.0.join("settings.json");
+    fs::write(
+        &path,
+        json!({
+            "root": root, "dark": false, "zoom": 230, "layout": "justified"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut prefs = Preferences::read(&temp.0).unwrap();
+    assert_eq!(
+        prefs,
+        Preferences {
+            root: Some(root.clone()),
+            dark: false,
+            zoom: 230,
+            layout: "justified".into(),
+            ..Preferences::default()
+        }
+    );
+    assert!(prefs.show_counts && prefs.show_ratings && prefs.captions);
+    assert!(prefs.sidebar && prefs.details && !prefs.panels_hidden);
+    assert!(!prefs.reduce_motion && !prefs.show_palette);
+    assert_eq!(prefs.gap, 12);
+    prefs.reset_interface();
+    prefs.reset_interface();
+    prefs.write(&temp.0).unwrap();
+    assert_eq!(
+        Preferences::read(&temp.0).unwrap(),
+        Preferences {
+            root: Some(root.clone()),
+            ..Preferences::default()
+        }
+    );
+    assert!(Library::reopen(&root).is_ok());
+}
+
+#[test]
+fn settings_bound_layout_and_reject_unsafe_roots_before_replacing() {
+    let temp = Temp::new();
+    let path = temp.0.join("settings.json");
+    for (zoom, gap, expected) in [
+        (0, 25, (128, 24)),
+        (329, 0, (328, 4)),
+        (i64::MIN, i64::MAX, (128, 24)),
+        (i64::MAX, -1, (328, 4)),
+    ] {
+        fs::write(
+            &path,
+            json!({
+                "root": temp.0, "zoom": zoom, "gap": gap, "layout": "unknown"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let prefs = Preferences::read(&temp.0).unwrap();
+        assert_eq!((prefs.zoom, prefs.gap), expected);
+        assert_eq!(prefs.root.as_ref(), Some(&temp.0));
+        assert_eq!(prefs.layout, "masonry");
+    }
+    for root in [
+        PathBuf::from("relative"),
+        temp.0.join("..").join("outside"),
+        temp.0.join("bad\0path"),
+    ] {
+        let original = fs::read(&path).unwrap();
+        let prefs = Preferences {
+            root: Some(root),
+            ..Preferences::default()
+        };
+        assert!(prefs.write(&temp.0).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        fs::write(&path, serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert!(Preferences::read(&temp.0).is_err());
+        fs::write(&path, &original).unwrap();
+    }
 }
 
 #[test]

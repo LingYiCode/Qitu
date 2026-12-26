@@ -41,6 +41,7 @@ mod menus;
 mod preview;
 mod quick;
 mod review;
+mod settings;
 mod shell;
 mod storage;
 use storage::{Destination, Picker, Work};
@@ -48,13 +49,13 @@ use storage::{Destination, Picker, Work};
 const LIKE: &str = "加入收藏";
 const UNLIKE: &str = "取消收藏";
 const PREVIEW_HINT: &str = "滚轮缩放    ·    F 收藏    ·    F5 全屏    ·    Esc 返回";
-const SIDEBAR: f32 = 222.;
-const DETAILS: f32 = 272.;
-const TOP: f32 = 64.;
-const BOTTOM: f32 = 38.;
-const BANNER: f32 = 32.;
-const TOOLBAR: f32 = 72.;
-const INSET: f32 = 26.;
+const SIDEBAR: f32 = 220.;
+const DETAILS: f32 = 254.;
+const TOP: f32 = 48.;
+const BOTTOM: f32 = 30.;
+const TOOLBAR: f32 = 44.;
+const INSET: f32 = 16.;
+const BOTH_PANELS: f32 = 900.;
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -102,7 +103,7 @@ pub fn run() -> anyhow::Result<()> {
     let platform = Rc::new(gpui_platform_windows::WindowsPlatform::new(false)?);
     Application::with_platform(platform)
         .with_assets(Icons)
-        .with_quit_mode(QuitMode::LastWindowClosed)
+        .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             let mut extent = size(px(1360.), px(890.));
             if let Some(display) = cx.primary_display() {
@@ -190,6 +191,7 @@ impl FolderRef {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
+    Main,
     Library,
     Import,
     Sort,
@@ -220,6 +222,9 @@ pub struct Viewer {
     annotations: annotations::Annotations,
     motion: bool,
     prefs: Preferences,
+    settings: settings::Connection,
+    preference_writer: storage::PreferenceWriter,
+    navigation: shell::Navigation,
     theme: Theme,
     catalog: Catalog,
     counts: Option<Counts>,
@@ -234,11 +239,11 @@ pub struct Viewer {
     history: Vec<Query>,
     forward: Vec<Query>,
     selection: BTreeSet<usize>,
+    selection_summary: std::cell::Cell<Option<details::Summary>>,
     anchor: usize,
     sidebar: bool,
     details: bool,
     captions: bool,
-    side_scroll: ScrollHandle,
     info_scroll: ScrollHandle,
     expanded_tags: bool,
     layout: Layout,
@@ -267,7 +272,10 @@ pub struct Viewer {
 
 impl Viewer {
     fn new(args: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let prefs = Preferences::load();
+        let (prefs, load_error) = match Preferences::try_load() {
+            Ok(prefs) => (prefs, None),
+            Err(error) => (Preferences::default(), Some(error)),
+        };
         appearance(window, prefs.dark);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -280,7 +288,11 @@ impl Viewer {
             (Field::Prompt, "输入名称…"),
         ]
         .map(|(field, placeholder)| {
-            let input = cx.new(|cx| Input::new("", placeholder, cx).transparent());
+            let input = cx.new(|cx| {
+                Input::new("", placeholder, cx)
+                    .transparent()
+                    .short_placeholder((field == Field::Search).then_some("搜索素材"))
+            });
             cx.subscribe_in(&input, window, move |s, _, event, window, cx| {
                 s.input(field, *event, window, cx);
             })
@@ -292,10 +304,16 @@ impl Viewer {
             fields,
             draft: None,
             annotations: Default::default(),
-            motion: motion_allowed(),
+            motion: !prefs.reduce_motion && motion_allowed(),
             theme: Theme::new(prefs.dark),
             view: View::parse(&prefs.layout),
+            sidebar: prefs.sidebar && !prefs.panels_hidden,
+            details: prefs.details && !prefs.panels_hidden,
+            captions: prefs.captions,
             prefs,
+            settings: Default::default(),
+            preference_writer: Default::default(),
+            navigation: Default::default(),
             catalog: Catalog::default(),
             counts: None,
             formats: Vec::new(),
@@ -309,11 +327,8 @@ impl Viewer {
             history: Vec::new(),
             forward: Vec::new(),
             selection: BTreeSet::new(),
+            selection_summary: Default::default(),
             anchor: 0,
-            sidebar: true,
-            details: true,
-            captions: true,
-            side_scroll: ScrollHandle::new(),
             info_scroll: ScrollHandle::new(),
             expanded_tags: false,
             layout: Layout::default(),
@@ -338,6 +353,25 @@ impl Viewer {
             pan: point(0., 0.),
             drag: None,
         };
+        // Preferences is an independent window. Only closing the workspace ends the app.
+        let main = Window::window_handle(window).window_id();
+        cx.on_window_closed(move |cx, closed| {
+            if closed == main {
+                cx.quit();
+            }
+        })
+        .detach();
+        cx.on_release(|s, _| s.preference_writer.flush(&s.prefs))
+            .detach();
+        state.settings.narrow = f32::from(window.viewport_size().width) < BOTH_PANELS;
+        cx.observe_window_bounds(window, |s, w, cx| {
+            let narrow = f32::from(w.viewport_size().width) < BOTH_PANELS;
+            if narrow != s.settings.narrow {
+                s.settings.narrow = narrow;
+                cx.notify();
+            }
+        })
+        .detach();
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
             weak.update(cx, |s, cx| {
@@ -350,16 +384,26 @@ impl Viewer {
             .unwrap_or(true)
         });
         cx.observe_window_activation(window, |s, w, cx| {
-            if !w.is_window_active() {
+            if w.is_window_active() {
+                s.refresh_motion();
+            } else {
+                cx.stop_active_drag(w);
                 s.peeking = false;
                 s.images.reset_hold();
+                if s.slider {
+                    s.persist(cx);
+                }
                 s.slider = false;
                 s.scroll_drag = None;
-                cx.notify();
             }
+            cx.notify();
         })
         .detach();
         state.launch(args, cx);
+        if let Some(error) = load_error {
+            state.preference_writer.error = Some(error.clone());
+            state.message(error, cx);
+        }
         state
     }
 
@@ -382,17 +426,64 @@ impl Viewer {
     }
 
     fn sides(&self, width: f32) -> (f32, f32) {
-        let left = if self.sidebar && (width >= 900. || !self.details) {
+        let left = if self.sidebar && (width >= BOTH_PANELS || !self.details) {
             SIDEBAR
         } else {
             0.
         };
-        let right = if self.details && width - left >= 640. {
+        let right = if self.details && width - left >= DETAILS + 280. {
             DETAILS
         } else {
             0.
         };
         (left, right)
+    }
+
+    fn refresh_motion(&mut self) {
+        self.motion = !self.prefs.reduce_motion && motion_allowed();
+        if !self.motion {
+            self.transition = None;
+        }
+    }
+
+    fn toggle_panels(&mut self, cx: &mut Context<Self>) {
+        // Keep the last individual choices so that Tab restores the same sides after a restart.
+        self.prefs.panels_hidden = self.sidebar || self.details;
+        if !self.prefs.sidebar && !self.prefs.details {
+            self.prefs.sidebar = true;
+            self.prefs.details = true;
+        }
+        self.sidebar = self.prefs.sidebar && !self.prefs.panels_hidden;
+        self.details = self.prefs.details && !self.prefs.panels_hidden;
+        self.transition = None;
+        self.persist(cx);
+    }
+
+    fn update_panels(&mut self, sidebar: bool, details: bool, cx: &mut Context<Self>) {
+        self.prefs.panels_hidden = false;
+        self.sidebar = sidebar;
+        self.details = details;
+        self.prefs.sidebar = sidebar;
+        self.prefs.details = details;
+        self.transition = None;
+        self.persist(cx);
+    }
+
+    fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let width = f32::from(window.viewport_size().width);
+        let show = self.sides(width).0 == 0.;
+        self.update_panels(show, self.details && (!show || width >= BOTH_PANELS), cx);
+    }
+
+    fn toggle_details(&mut self, cx: &mut Context<Self>) {
+        self.update_panels(self.sidebar, !self.details, cx);
+    }
+
+    fn toggle_captions(&mut self, cx: &mut Context<Self>) {
+        self.captions = !self.captions;
+        self.prefs.captions = self.captions;
+        self.transition = None;
+        self.persist(cx);
     }
 
     fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
