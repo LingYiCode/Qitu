@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{
-    Asset, Change, Folder, Library, now,
+    Asset, Change, Color, Folder, Library, now,
     query::normalize,
     store::{self, Pending},
     visual,
@@ -243,7 +243,7 @@ struct Thumbnail {
 
 struct Analysis {
     index: usize,
-    colors: Vec<String>,
+    colors: Vec<Color>,
     fingerprint: String,
     file: Option<Pending>,
 }
@@ -251,7 +251,11 @@ struct Analysis {
 impl Thumbnail {
     fn finish(self) -> Result<Analysis, String> {
         let Self { index, path, rgba } = self;
-        let (colors, fingerprint) = visual::analyze(&rgba);
+        let (hex, fingerprint) = visual::analyze(&rgba);
+        let mut colors = Vec::with_capacity(hex.len());
+        for value in hex {
+            colors.push(value.parse()?);
+        }
         let file = if store::regular(&path)?.is_none() {
             let mut pending = Pending::new(path)?;
             pending.write(|out| {

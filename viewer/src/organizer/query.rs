@@ -360,8 +360,7 @@ impl<'a> Test<'a> {
             && !a
                 .colors
                 .iter()
-                .filter_map(|v| rgb(v))
-                .any(|p| distance(p, color) <= q.tolerance.powi(2))
+                .any(|v| distance(v.lab(), color) <= q.tolerance.powi(2))
         {
             return false;
         }
@@ -567,7 +566,7 @@ impl Library {
         const KEEP: usize = 100;
         const BATCH: usize = KEEP * 4;
         let hash = |a: &Asset| u64::from_str_radix(&a.fingerprint, 16).unwrap_or(0);
-        let color = |a: &Asset| a.colors.first().and_then(|v| rgb(v));
+        let color = |a: &Asset| a.colors.first().map(|v| v.lab());
         let seed_hash = hash(seed);
         let seed_color = color(seed);
         type Row = (u32, usize);

@@ -33,11 +33,7 @@ impl Report {
             if item.removed != 0 || matches!(item.ext.as_str(), "mp4" | "webm" | "mov" | "m4v") {
                 continue;
             }
-            let Some([l, a, b]) = item
-                .colors
-                .first()
-                .and_then(|s| qitu_view::organizer::lab(s))
-            else {
+            let Some([l, a, b]) = item.colors.first().map(|color| color.lab()) else {
                 continue;
             };
             let Ok(fingerprint) = u64::from_str_radix(&item.fingerprint, 16) else {

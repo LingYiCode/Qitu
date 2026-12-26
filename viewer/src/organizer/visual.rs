@@ -4,10 +4,6 @@ use std::sync::LazyLock;
 
 pub type Point = [f32; 3];
 
-pub fn valid_color(hex: &str) -> bool {
-    hex.len() == 7 && hex.starts_with('#') && hex.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
-}
-
 pub fn rgb(hex: &str) -> Option<Point> {
     static CHANNELS: LazyLock<[f32; 256]> = LazyLock::new(|| {
         std::array::from_fn(|i| {
@@ -19,11 +15,27 @@ pub fn rgb(hex: &str) -> Option<Point> {
             }
         })
     });
-    if !valid_color(hex) {
+    // Decode and validate all six ASCII digits together. Invalid bytes
+    // contribute 0xff to the mask and never reach the channel lookup.
+    const DIGIT: [u8; 256] = {
+        let mut digits = [u8::MAX; 256];
+        let mut i = 0;
+        while i < 16 {
+            digits[b"0123456789abcdef"[i] as usize] = i as u8;
+            digits[b"0123456789ABCDEF"[i] as usize] = i as u8;
+            i += 1;
+        }
+        digits
+    };
+    let &[b'#', a, b, c, d, e, f] = hex.as_bytes() else {
+        return None;
+    };
+    let [a, b, c, d, e, f] = [a, b, c, d, e, f].map(|v| DIGIT[v as usize]);
+    if a | b | c | d | e | f == u8::MAX {
         return None;
     }
-    let value = u32::from_str_radix(&hex[1..], 16).ok()? as usize;
-    let [r, g, b] = [value >> 16, (value >> 8) & 255, value & 255].map(|i| CHANNELS[i]);
+    let channels = &*CHANNELS;
+    let [r, g, b] = [a << 4 | b, c << 4 | d, e << 4 | f].map(|i| channels[i as usize]);
     // Oklab scaled to the 0..100 range used by saved color filters.
     let l = (0.41222146 * r + 0.53633255 * g + 0.051445995 * b).cbrt();
     let m = (0.2119035 * r + 0.6806995 * g + 0.10739696 * b).cbrt();

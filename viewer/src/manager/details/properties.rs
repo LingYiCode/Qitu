@@ -31,7 +31,7 @@ impl Viewer {
         let radius = if compact { 2. } else { 4. };
         let chips = palette.iter().take(8).enumerate().filter_map(|(i, value)| {
             let color = u32::from_str_radix(value.trim_start_matches('#'), 16).ok()?;
-            let shade = gpui::SharedString::from(value.clone());
+            let shade = gpui::SharedString::from(value.to_string());
             let copy = shade.clone();
             Some(
                 div()

@@ -238,7 +238,6 @@ pub(super) fn validate(a: &Asset) -> Result<(), String> {
         || !a.duration.is_finite()
         || a.duration < 0.
         || !hex(&a.fingerprint, 16)
-        || a.colors.iter().any(|s| !super::visual::valid_color(s))
         || !valid_marks(a)
     {
         return Err(INVALID.into());

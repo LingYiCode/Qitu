@@ -26,7 +26,7 @@ fn catalog(count: usize) -> Library {
             a.rating = (n % 6) as u8;
             a.fingerprint = format!("{n:016x}");
             if i % 13 != 0 {
-                a.colors.push(format!("#{:06x}", n >> 40));
+                a.colors.push(format!("#{:06x}", n >> 40).parse().unwrap());
             }
             a
         })

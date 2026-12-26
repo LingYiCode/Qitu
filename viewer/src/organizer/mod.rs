@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Writable Qitu.library v1 storage for the native organizer. The read-only
 //! viewer never initializes this module or writes settings.
+mod color;
 mod eagle;
 mod edit;
 mod expression;
@@ -21,6 +22,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub use color::Color;
 pub use edit::Edit;
 pub use import::ImportReport;
 pub use prefs::Preferences;
@@ -52,8 +54,8 @@ pub struct Asset {
     pub folders: Vec<String>,
     pub note: String,
     pub source: String,
-    #[serde(deserialize_with = "strings")]
-    pub colors: Vec<String>,
+    #[serde(deserialize_with = "color::palette")]
+    pub colors: Vec<Color>,
     pub fingerprint: String,
     pub duration: f64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

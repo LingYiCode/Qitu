@@ -555,12 +555,23 @@ fn malformed_snapshots_invalid_ids_and_missing_deltas_fail_closed() {
         ("ext", json!("../x")),
         ("marks", json!([{}])),
         ("rating", json!(6)),
+        ("colors", json!(["#123456", "#12345g"])),
+        ("colors", json!(["123456"])),
+        ("colors", json!(["#FFffFF "])),
+        ("colors", json!(["#00é00"])),
+        ("colors", json!([null])),
+        ("colors", json!([123456])),
+        ("colors", json!(null)),
     ] {
         let mut bad_row = record.clone();
         bad_row["change"]["put"][0][field] = bad;
         write(&file, &bad_row);
         assert!(Library::reopen(&root).is_err());
     }
+    let colors = json!([
+        "#AbCdEf", "#abcdef", "#000000", "#AabbCc", "#112233", "#123456", "#FFFFFF"
+    ]);
+    record["change"]["put"][0]["colors"] = colors.clone();
     let extra = json!({"key":"新字段","值":[1,2,3]});
     record["change"]["put"][0]["custom"] = extra.clone();
     let marks = json!([{"kind":"area","id":"mark","text":"测试标注","region":{"x":0.0,"y":0.1,"width":0.2,"height":0.5}}]);
@@ -583,6 +594,20 @@ fn malformed_snapshots_invalid_ids_and_missing_deltas_fail_closed() {
     assert_eq!(row["custom"], extra);
     assert_eq!(row["marks"], marks);
     assert_eq!(row["id"], old);
+    assert_eq!(row["colors"], colors);
+    let q = Query {
+        color: "#ffffff".into(),
+        tolerance: 0.,
+        ..Default::default()
+    };
+    assert_eq!(lib.query(&q), [0]);
+    lib.apply(&[0], Edit::Tags(vec!["清晨".into()])).unwrap();
+    lib.undo().unwrap();
+    let reopened = Library::reopen(&root).unwrap();
+    assert_eq!(reopened.query(&q), [0]);
+    let restored = serde_json::to_value(&reopened.assets[0]).unwrap();
+    assert_eq!(restored["colors"], colors);
+    assert_eq!(restored["custom"], extra);
     let alias = temp.0.join("素材资料");
     fs::rename(&root, &alias).unwrap();
     assert_eq!(
@@ -1023,10 +1048,27 @@ fn selected_folder_creation_is_one_undo_and_the_index_tracks_all_edits() {
 }
 
 fn synthetic_catalog(temp: &Temp, count: usize) -> PathBuf {
+    synthetic_palette(temp, count, &["#222222", "#ffffff", "#41ba6c"], false)
+}
+
+// Odd multiplication modulo 2²⁴ and xor-shifts are reversible, so the
+// 600,000 generated colors are distinct without a large set of seen values.
+fn distinct_hex(i: usize) -> String {
+    let x = (i as u32).wrapping_mul(0x9e3779) & 0xffffff;
+    let x = (x ^ (x >> 11)).wrapping_mul(0xc27d4d) & 0xffffff;
+    let x = x ^ (x >> 7);
+    if i.is_multiple_of(2) {
+        format!("#{x:06x}")
+    } else {
+        format!("#{x:06X}")
+    }
+}
+
+fn synthetic_palette(temp: &Temp, count: usize, colors: &[&str], distinct: bool) -> PathBuf {
     use std::io::{BufWriter, Write};
     let mut lib = temp.one();
     let mut asset = lib.assets.pop().unwrap();
-    asset.colors = vec!["#222222".into(), "#ffffff".into(), "#41ba6c".into()];
+    asset.colors = colors.iter().map(|s| s.parse().unwrap()).collect();
     asset.tags = vec!["素材".into(), "旅行".into()];
     asset.folders = vec!["nature".into()];
     let mut file =
@@ -1035,6 +1077,11 @@ fn synthetic_catalog(temp: &Temp, count: usize) -> PathBuf {
     for i in 0..count {
         if i > 0 {
             file.write_all(b",").unwrap();
+        }
+        if distinct {
+            for (j, swatch) in asset.colors.iter_mut().enumerate() {
+                *swatch = distinct_hex(i * colors.len() + j).parse().unwrap();
+            }
         }
         asset.id = format!("{i:064x}");
         asset.entry.title = format!("{} {i}", ["山谷", "森林", "城市", "建筑"][i % 4]);
@@ -1047,6 +1094,80 @@ fn synthetic_catalog(temp: &Temp, count: usize) -> PathBuf {
     file.write_all(b"]}}").unwrap();
     file.flush().unwrap();
     lib.root
+}
+
+// Run each size in its own process to keep the previous allocator high-water
+// mark out of the measurement. The fixture writer is outside the timed open.
+fn measure_palette(colors: usize, distinct: bool) {
+    use std::time::{Duration, Instant};
+    const N: usize = 100_000;
+    let temp = Temp::new();
+    let hex = [
+        "#222222", "#ffffff", "#41bA6C", "#c18f24", "#8899ee", "#bA118D",
+    ];
+    let palette = &hex[..colors];
+    let root = synthetic_palette(&temp, N, palette, distinct);
+    let start = Instant::now();
+    let lib = Library::reopen(&root).unwrap();
+    let elapsed = start.elapsed();
+    assert_eq!(lib.assets.len(), N);
+    println!("{N} 条合成元数据，每图 {colors} 色，全部不同={distinct}，重开 {elapsed:.2?}");
+    #[cfg(target_os = "linux")]
+    for line in fs::read_to_string("/proc/self/status")
+        .unwrap_or_default()
+        .lines()
+        .filter(|s| s.starts_with("VmRSS") || s.starts_with("VmHWM"))
+    {
+        println!("{line}");
+    }
+    let mut samples = [Duration::ZERO; 9];
+    let q = Query {
+        color: if distinct {
+            distinct_hex((N / 2 + 1) * colors - 1).to_ascii_lowercase()
+        } else {
+            palette.last().unwrap_or(&"#000000").to_ascii_lowercase()
+        },
+        tolerance: 0.,
+        ..Default::default()
+    };
+    for elapsed in &mut samples {
+        let start = Instant::now();
+        let rows = lib.query(&q);
+        *elapsed = start.elapsed();
+        if distinct {
+            assert_eq!(rows, [N / 2]);
+        } else if colors == 0 {
+            assert!(rows.is_empty());
+        } else {
+            assert!(rows.into_iter().eq(0..N));
+        }
+    }
+    samples.sort_unstable();
+    println!("完整颜色查询中位耗时 {:.2?}", samples[4]);
+}
+
+#[test]
+#[ignore = "cargo test --release --locked --lib benchmark_palette_0 -- --ignored --nocapture"]
+fn benchmark_palette_0() {
+    measure_palette(0, false);
+}
+
+#[test]
+#[ignore = "cargo test --release --locked --lib benchmark_palette_3 -- --ignored --nocapture"]
+fn benchmark_palette_3() {
+    measure_palette(3, false);
+}
+
+#[test]
+#[ignore = "cargo test --release --locked --lib benchmark_palette_6 -- --ignored --nocapture"]
+fn benchmark_palette_6() {
+    measure_palette(6, false);
+}
+
+#[test]
+#[ignore = "cargo test --release --locked --lib benchmark_palette_entropy -- --ignored --nocapture"]
+fn benchmark_palette_entropy() {
+    measure_palette(6, true);
 }
 
 // A synthetic metadata benchmark. It never opens a personal library or launches
@@ -1210,7 +1331,7 @@ fn web_smart_folder_dates_sorting_and_undo_preserve_the_original_selection() {
     for (i, a) in lib.assets.iter_mut().enumerate() {
         a.created = start - 1 + i as u64;
         a.modified = start - 1;
-        a.colors = vec!["#123456".into()];
+        a.colors = vec!["#123456".parse().unwrap()];
     }
     let name = Query {
         sort: Sort::Name,
