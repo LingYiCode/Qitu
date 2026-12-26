@@ -484,6 +484,7 @@ impl Viewer {
         let rows = self
             .navigation
             .prepare(&self.catalog, counts, &self.query.folder);
+        let expanded = self.menu_open(Menu::Library);
         let location = self
             .button("locations", "切换素材库", cx, |s, _, w, cx| {
                 s.show_menu(Menu::Library, point(px(8.), px(TOP + TOOLBAR - 4.)), w, cx)
@@ -497,6 +498,8 @@ impl Viewer {
                 },
             )
             .h(px(32.))
+            .aria_expanded(expanded)
+            .when(expanded, |d| d.bg(rgb(t.hover)))
             .flex_1()
             .min_w_0()
             .px(px(8.))

@@ -15,6 +15,10 @@ const SOURCE_URL: &str = concat!(
 );
 
 impl Viewer {
+    pub(super) fn menu_open(&self, menu: Menu) -> bool {
+        self.popup.as_ref().is_some_and(|p| p.menu == menu)
+    }
+
     pub(super) fn folder_menu(
         &mut self,
         folder: FolderRef,

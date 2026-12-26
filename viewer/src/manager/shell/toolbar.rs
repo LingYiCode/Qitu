@@ -106,6 +106,7 @@ impl Viewer {
 
     fn brand(&self, layout: TopLayout, sidebar: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
+        let expanded = self.menu_open(Menu::Main);
         div()
             .flex_none()
             .flex()
@@ -120,10 +121,12 @@ impl Viewer {
                     s.show_menu(Menu::Main, e.position(), w, cx);
                 })
                 .aria_keyshortcuts("F10")
-                .aria_expanded(self.popup.as_ref().is_some_and(|p| p.menu == Menu::Main))
+                .aria_expanded(expanded)
                 .workspace_tip(self, "主菜单    F10")
                 .px(px(7.))
                 .h(px(32.))
+                .rounded(px(6.))
+                .when(expanded, |d| d.bg(rgb(t.hover)))
                 .gap(px(8.))
                 .child(icon("menu", 17., t.ink))
                 .when(sidebar, |d| d.child(icon("logo", 23., t.accent)))
@@ -355,6 +358,7 @@ impl Viewer {
 
     fn import_button(&self, layout: TopLayout, width: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
+        let expanded = self.menu_open(Menu::Import);
         let anchor = point(px(width - 50.), px(TOP - 4.));
         div()
             .flex_none()
@@ -386,10 +390,12 @@ impl Viewer {
                 })
                 .h_full()
                 .w(px(26.))
+                .aria_expanded(expanded)
                 .workspace_tip(self, "导入文件夹或 Eagle 资源库")
                 .hover(|s| s.bg(rgba(0xffffff12)))
                 .active(|s| s.bg(rgba(0x00000025)))
-                .child(icon("down", 13., 0xffffff)),
+                .when(expanded, |s| s.bg(rgba(0x00000025)))
+                .child(icon(if expanded { "up" } else { "down" }, 13., 0xffffff)),
             )
     }
 
@@ -397,8 +403,8 @@ impl Viewer {
         let t = self.theme;
         let (left, right) = self.sides(width);
         let layout = TopLayout::new(width, left, right);
-        let active = self.query.has_media_filters()
-            || self.popup.as_ref().is_some_and(|p| p.menu == Menu::Filter);
+        let expanded = self.menu_open(Menu::Filter);
+        let active = self.query.has_media_filters();
         let fg = if active { t.accent } else { t.muted };
         let filter = self
             .button("filter", "筛选", cx, move |s, _, w, cx| {
@@ -408,8 +414,10 @@ impl Viewer {
             .w(px(layout.filter))
             .gap(px(5.))
             .rounded(px(5.))
+            .aria_expanded(expanded)
             .workspace_tip(self, "按方向、评分、颜色或格式筛选")
             .text_color(rgb(fg))
+            .when(expanded, |d| d.bg(rgb(t.hover)))
             .when(active, |d| d.bg(rgb(t.active)))
             .child(icon("funnel", 16., fg))
             .when(layout.filter > 30., |d| d.child("筛选"));
@@ -550,7 +558,7 @@ impl Viewer {
                 d.child(
                     self.button(
                         "clear-filters",
-                        if self.popup.as_ref().is_some_and(|p| p.menu == Menu::Filter) {
+                        if self.menu_open(Menu::Filter) {
                             "当前筛选"
                         } else {
                             "清除筛选"

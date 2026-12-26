@@ -4,6 +4,55 @@ use super::*;
 const ROWS: usize = 9;
 const COMMANDS: usize = 2 * ROWS;
 
+#[derive(Debug, PartialEq, Eq)]
+enum MainAction {
+    Focus(usize),
+    Run(usize),
+    Close,
+    Ignore,
+}
+
+fn main_action(
+    key: &str,
+    current: Option<usize>,
+    enabled: impl Fn(usize) -> bool,
+) -> Option<MainAction> {
+    use MainAction::*;
+
+    // A pointer-opened menu starts without a highlight. Enter must never
+    // launch an invisible default action, including over a disabled row.
+    let last = COMMANDS - 1;
+    let (start, step) = match key {
+        "enter" | "space" => {
+            return Some(current.filter(|&i| enabled(i)).map_or(Ignore, Run));
+        }
+        "f10" => return Some(Close),
+        "up" => (current.map_or(last, |i| i + last), last),
+        "down" => (current.map_or(0, |i| i + 1), 1),
+        "home" => (0, 1),
+        "end" => (last, last),
+        "left" | "right" => {
+            let target = current.map_or(if key == "left" { 0 } else { ROWS }, |i| {
+                (i + ROWS) % COMMANDS
+            });
+            let column = target / ROWS * ROWS;
+            return Some(
+                (0..ROWS)
+                    .map(|n| column + (target + n) % ROWS)
+                    .find(|&i| enabled(i))
+                    .map_or(Ignore, Focus),
+            );
+        }
+        _ => return None,
+    };
+    Some(
+        (0..COMMANDS)
+            .map(|n| (start + step * n) % COMMANDS)
+            .find(|&i| enabled(i))
+            .map_or(Ignore, Focus),
+    )
+}
+
 #[derive(Clone, Copy)]
 struct Command {
     name: &'static str,
@@ -138,38 +187,24 @@ impl Viewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.popup.as_ref().is_none_or(|p| p.menu != Menu::Main) {
+        if !self.menu_open(Menu::Main) {
             return false;
         }
         let commands = self.commands();
-        let current = self.navigation.main_index.unwrap_or(0);
-        let (start, delta) = match key {
-            "up" => ((current + COMMANDS - 1) % COMMANDS, COMMANDS - 1),
-            "down" => ((current + 1) % COMMANDS, 1),
-            "left" | "right" => ((current + ROWS) % COMMANDS, 1),
-            "home" => (0, 1),
-            "end" => (COMMANDS - 1, COMMANDS - 1),
-            "enter" | "space" => {
-                let command = commands[current];
-                if command.enabled {
-                    self.popup = None;
-                    self.focus.focus(window, cx);
-                    (command.run)(self, window, cx);
-                    cx.notify();
-                }
-                return true;
-            }
-            "f10" => {
+        match main_action(key, self.navigation.main_index, |i| commands[i].enabled) {
+            Some(MainAction::Focus(i)) => self.navigation.main_index = Some(i),
+            Some(MainAction::Run(i)) => {
                 self.popup = None;
                 self.focus.focus(window, cx);
-                cx.notify();
-                return true;
+                (commands[i].run)(self, window, cx);
             }
-            _ => return false,
-        };
-        self.navigation.main_index = (0..COMMANDS)
-            .map(|n| (start + delta * n) % COMMANDS)
-            .find(|&i| commands[i].enabled);
+            Some(MainAction::Close) => {
+                self.popup = None;
+                self.focus.focus(window, cx);
+            }
+            Some(MainAction::Ignore) => return true,
+            None => return false,
+        }
         cx.notify();
         true
     }
@@ -188,6 +223,7 @@ impl Viewer {
                             .h(px(26.))
                             .px(px(8.))
                             .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(t.muted))
                             .when(i > start, |d| {
                                 d.mt(px(4.)).border_t_1().border_color(rgb(t.edge))
@@ -195,11 +231,12 @@ impl Viewer {
                             .child(if i == start { upper } else { lower }),
                     );
                 }
-                let focused = self.navigation.main_index == Some(i);
+                let focused = cmd.enabled && self.navigation.main_index == Some(i);
                 let row = if cmd.enabled {
-                    self.button(("command", i), cmd.name, cx, move |s, _, w, cx| {
+                    self.button_base(("command", i), cmd.name, cx, move |s, _, w, cx| {
                         (cmd.run)(s, w, cx)
                     })
+                    .active(move |d| d.bg(rgb(t.hover)))
                     .when(focused, |d| {
                         d.aria_active_descendant()
                             .bg(rgb(t.active))
@@ -210,26 +247,33 @@ impl Viewer {
                     div().id(("command", i)).flex().items_center().opacity(0.45)
                 };
                 body = body.child(
-                    row.h(px(30.))
-                        .rounded(px(5.))
-                        .w_full()
-                        .gap(px(8.))
-                        .px(px(8.))
-                        .child(icon(
-                            cmd.icon,
-                            16.,
-                            if focused { t.accent } else { t.muted },
-                        ))
-                        .child(div().flex_1().min_w_0().truncate().child(cmd.name))
-                        .when(!cmd.key.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .flex_none()
-                                    .text_color(rgb(t.muted))
-                                    .text_size(px(12.))
-                                    .child(cmd.key),
-                            )
-                        }),
+                    row.on_hover(cx.listener(move |s, hovered: &bool, _, cx| {
+                        let index = cmd.enabled.then_some(i);
+                        if *hovered && s.menu_open(Menu::Main) && s.navigation.main_index != index {
+                            s.navigation.main_index = index;
+                            cx.notify();
+                        }
+                    }))
+                    .h(px(30.))
+                    .rounded(px(5.))
+                    .w_full()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .child(icon(
+                        cmd.icon,
+                        16.,
+                        if focused { t.accent } else { t.muted },
+                    ))
+                    .child(div().flex_1().min_w_0().truncate().child(cmd.name))
+                    .when(!cmd.key.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_color(rgb(if focused { t.accent } else { t.muted }))
+                                .text_size(px(12.))
+                                .child(cmd.key),
+                        )
+                    }),
                 );
             }
             body
@@ -240,5 +284,53 @@ impl Viewer {
             .child(column(0, "素材库", "导入与导出"))
             .child(div().w(px(1.)).bg(rgb(t.edge)))
             .child(column(ROWS, "编辑与整理", "视图与帮助"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{COMMANDS, MainAction::*, ROWS, main_action};
+
+    #[test]
+    fn pointer_open_cannot_activate_an_unhighlighted_command() {
+        for key in ["enter", "space"] {
+            assert_eq!(main_action(key, None, |_| true), Some(Ignore));
+            assert_eq!(main_action(key, Some(4), |i| i != 4), Some(Ignore));
+        }
+    }
+
+    #[test]
+    fn first_arrow_after_pointer_open_includes_the_edge_command() {
+        assert_eq!(main_action("down", None, |_| true), Some(Focus(0)));
+        assert_eq!(main_action("up", None, |_| true), Some(Focus(COMMANDS - 1)));
+        assert_eq!(
+            main_action("right", None, |i| i != ROWS),
+            Some(Focus(ROWS + 1))
+        );
+    }
+
+    #[test]
+    fn arrows_continue_from_hover_and_skip_disabled_commands() {
+        assert_eq!(main_action("down", Some(3), |i| i != 4), Some(Focus(5)));
+        assert_eq!(
+            main_action("left", Some(COMMANDS - 1), |i| i != ROWS - 1),
+            Some(Focus(0))
+        );
+        assert_eq!(main_action("enter", Some(5), |_| true), Some(Run(5)));
+    }
+
+    #[test]
+    fn keyboard_navigation_wraps_and_preserves_escape_handling() {
+        assert_eq!(
+            main_action("up", Some(0), |_| true),
+            Some(Focus(COMMANDS - 1))
+        );
+        assert_eq!(main_action("home", Some(3), |i| i != 0), Some(Focus(1)));
+        assert_eq!(
+            main_action("end", Some(3), |_| true),
+            Some(Focus(COMMANDS - 1))
+        );
+        assert_eq!(main_action("f10", Some(0), |_| true), Some(Close));
+        assert_eq!(main_action("escape", Some(0), |_| true), None);
     }
 }
