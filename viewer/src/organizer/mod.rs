@@ -23,7 +23,7 @@ use std::{
 };
 
 pub use color::Color;
-pub use edit::Edit;
+pub use edit::{Edit, FolderTargets};
 pub use import::ImportReport;
 pub use prefs::Preferences;
 pub use query::{Counts, Query, Sort};
@@ -140,18 +140,22 @@ impl MediaSource for Item<'_> {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Folder {
     pub id: String,
     pub name: String,
     pub parent: String,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct SmartFolder {
     pub id: String,
     pub name: String,
     pub filters: Value,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Default)]

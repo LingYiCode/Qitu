@@ -78,6 +78,7 @@ enum Operation {
     Undo,
     Create(Menu, String, Vec<usize>, serde_json::Value),
     Rename(String, String),
+    Move(String, String),
     Remove(FolderRef),
 }
 
@@ -391,6 +392,7 @@ impl Viewer {
             Operation::Create(..)
             | Operation::Apply(..)
             | Operation::Rename(..)
+            | Operation::Move(..)
             | Operation::Remove(_) => ("正在保存更改…", false),
         };
         let cancel = Arc::new(AtomicBool::new(false));
@@ -405,6 +407,8 @@ impl Viewer {
             let (progress, updates) = async_channel::bounded(1);
             let worker = executor.spawn(async move {
                 let old_count = lib.folders.len();
+                let may_move = matches!(task, Operation::Move(..))
+                    || matches!(task, Operation::Undo) && lib.undo_len() == 0;
                 let mut last_update = Instant::now();
                 let report = move |n, total| {
                     if n == total || last_update.elapsed() >= Duration::from_millis(40) {
@@ -437,6 +441,9 @@ impl Viewer {
                         .export(&ids, &path, &cancel, report)
                         .map(|n| format!("已导出 {n} 个原文件")),
                     Operation::Undo => lib.undo().map(|_| "已撤销上一步".to_string()),
+                    Operation::Move(id, parent) => lib
+                        .move_folder(&id, &parent)
+                        .map(|_| "文件夹已移动，可用 Ctrl+Z 撤销。".to_owned()),
                     Operation::Rename(id, name) => lib
                         .rename_folder(&id, &name)
                         .map(|_| "文件夹已重命名".to_string()),
@@ -472,8 +479,8 @@ impl Viewer {
                 };
                 let counts = lib.counts();
                 let formats = importing.then(|| formats(&lib));
-                let rows =
-                    (lib.folders.len() != old_count).then(|| quick::folder_rows(&lib.folders));
+                let rows = (lib.folders.len() != old_count || may_move && result.is_ok())
+                    .then(|| quick::folder_rows(&lib.folders));
                 (lib, result, added, created, counts, formats, rows)
             });
             while let Ok(progress) = updates.recv().await {
@@ -487,12 +494,17 @@ impl Viewer {
             let (lib, result, added, created, counts, formats, rows) = worker.await;
             let _ = weak.update(cx, |s, cx| {
                 s.work = None;
+                s.catalog.library = Some(lib);
+                if let Some(rows) = rows {
+                    let moved =
+                        quick::moved_folder(&s.catalog.folders, &s.catalog.library().folders);
+                    s.catalog.folders = rows;
+                    if let Some(index) = moved {
+                        s.navigation.reveal_move(&s.catalog, &counts, index);
+                    }
+                }
                 s.counts = Some(counts);
                 s.tag_suggestions = Default::default();
-                if let Some(rows) = rows {
-                    s.catalog.folders = rows;
-                }
-                s.catalog.library = Some(lib);
                 let saved_draft = result.is_ok() && s.draft.take().is_some();
                 if let Some(formats) = formats {
                     s.formats = formats;
@@ -551,6 +563,10 @@ impl Viewer {
             serde_json::Value::Null
         };
         self.run_work(Operation::Create(menu, name, ids, filters), cx);
+    }
+
+    pub(super) fn move_folder(&mut self, id: String, parent: String, cx: &mut Context<Self>) {
+        self.run_work(Operation::Move(id, parent), cx);
     }
 
     pub(super) fn remove_folder(&mut self, folder: FolderRef, cx: &mut Context<Self>) {
@@ -624,7 +640,9 @@ impl Viewer {
         if let Some(lib) = self.catalog.library.as_mut()
             && lib.can_undo()
         {
-            if lib.undo_len() > 128 || lib.needs_snapshot() {
+            // A metadata-only undo may reparent a large subtree. Rebuild that
+            // tree on the worker even though no asset rows changed.
+            if !(1..=128).contains(&lib.undo_len()) || lib.needs_snapshot() {
                 self.run_work(Operation::Undo, cx);
                 return;
             }

@@ -189,6 +189,7 @@ enum Menu {
     Folder,
     AddFolder,
     Manage(FolderRef),
+    MoveFolder,
     Child(usize),
     Rename(usize),
     Remove(FolderRef),
@@ -205,6 +206,7 @@ struct Popup {
     note_buttons: Option<[FocusHandle; 2]>,
     tag_batch: Option<Box<menus::TagBatch>>,
     tag_scope: Option<Box<menus::TagScope>>,
+    folder_move: Option<Box<menus::FolderMove>>,
 }
 
 pub struct Viewer {

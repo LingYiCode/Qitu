@@ -24,6 +24,45 @@ pub enum Edit {
     DeleteMark(String),
 }
 
+/// One picker snapshot. The mask uses the original Library::folders order.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FolderTargets {
+    pub root: bool,
+    pub folders: Vec<bool>,
+}
+
+// Apply the same constraints to the picker and the final write. A parent
+// already containing this spelling includes the current parent itself.
+struct MoveRules<'a> {
+    branch: HashSet<&'a str>,
+    occupied: HashSet<&'a str>,
+}
+
+impl<'a> MoveRules<'a> {
+    fn new(folders: &'a [Folder], source: &'a Folder) -> Self {
+        let key = normalized_tag(&source.name);
+        let occupied = folders
+            .iter()
+            .filter(|f| normalized_tag(&f.name) == key)
+            .map(|f| f.parent.as_str())
+            .collect();
+        Self {
+            branch: query::subtree(folders, &source.id),
+            occupied,
+        }
+    }
+
+    fn check(&self, parent: &str) -> Result<(), &'static str> {
+        if self.branch.contains(parent) {
+            Err("不能将文件夹移到自身或它的子文件夹中。")
+        } else if self.occupied.contains(parent) {
+            Err("同一层级已有同名文件夹。")
+        } else {
+            Ok(())
+        }
+    }
+}
+
 fn name(text: &str) -> Result<String, String> {
     let value = text.trim();
     if value.is_empty() {
@@ -145,8 +184,29 @@ impl Previous {
 pub(super) struct Undo {
     rows: Vec<(usize, u64, Previous)>,
     folders: Option<Vec<Folder>>,
+    moved: Option<(String, String)>,
     smart: Option<Vec<SmartFolder>>,
     bytes: usize,
+}
+
+// Account for nested extension data without serializing it again just to
+// measure it. The enclosing struct or collection already counts the Value.
+fn json_heap(value: &Value) -> usize {
+    match value {
+        Value::String(text) => text.capacity(),
+        Value::Array(items) => {
+            items.capacity() * size_of::<Value>() + items.iter().map(json_heap).sum::<usize>()
+        }
+        Value::Object(fields) => fields_heap(fields),
+        _ => 0,
+    }
+}
+
+fn fields_heap<'a>(fields: impl IntoIterator<Item = (&'a String, &'a Value)>) -> usize {
+    fields
+        .into_iter()
+        .map(|(key, value)| size_of::<(String, Value)>() + key.capacity() + json_heap(value))
+        .sum()
 }
 
 impl Library {
@@ -313,7 +373,13 @@ impl Library {
             if let Some(ref list) = inverse.folders {
                 inverse.bytes += list
                     .iter()
-                    .map(|f| size_of::<Folder>() + f.id.len() + f.name.len() + f.parent.len())
+                    .map(|f| {
+                        size_of::<Folder>()
+                            + f.id.len()
+                            + f.name.len()
+                            + f.parent.len()
+                            + fields_heap(&f.extra)
+                    })
                     .sum::<usize>();
             }
             if let Some(ref list) = inverse.smart {
@@ -323,20 +389,26 @@ impl Library {
                         size_of::<SmartFolder>()
                             + f.id.len()
                             + f.name.len()
-                            + f.filters.to_string().len()
+                            + json_heap(&f.filters)
+                            + fields_heap(&f.extra)
                     })
                     .sum::<usize>();
             }
-            self.undo.push_back(inverse);
-            while self.undo.len() > 1
-                && (self.undo.len() > 30
-                    || self.undo.iter().map(|c| c.bytes).sum::<usize>() > 20 * 1024 * 1024)
-            {
-                self.undo.pop_front();
-            }
+            self.remember(inverse);
         }
         Ok(count)
     }
+
+    fn remember(&mut self, inverse: Undo) {
+        self.undo.push_back(inverse);
+        while self.undo.len() > 1
+            && (self.undo.len() > 30
+                || self.undo.iter().map(|c| c.bytes).sum::<usize>() > 20 * 1024 * 1024)
+        {
+            self.undo.pop_front();
+        }
+    }
+
     pub fn undo(&mut self) -> Result<usize, String> {
         let Some(previous) = self.undo.back() else {
             return Ok(0);
@@ -351,9 +423,17 @@ impl Library {
                 (*index, row)
             })
             .collect();
+        let folders = if let Some((id, parent)) = &previous.moved {
+            let i = self.folder_index(id)?;
+            let mut folders = self.folders.clone();
+            folders[i].parent.clone_from(parent);
+            Some(folders)
+        } else {
+            previous.folders.clone()
+        };
         let change = Change {
             put,
-            folders: previous.folders.clone(),
+            folders,
             smart: previous.smart.clone(),
         };
         let count = self.commit(change, &mut [], false)?;
@@ -385,6 +465,57 @@ impl Library {
         self.undo.back().map_or(0, |previous| previous.rows.len())
     }
 
+    fn folder_index(&self, id: &str) -> Result<usize, String> {
+        self.folders
+            .iter()
+            .position(|f| f.id == id)
+            .ok_or_else(|| "找不到指定文件夹。".into())
+    }
+
+    pub fn folder_move_targets(&self, id: &str) -> Result<FolderTargets, String> {
+        let source = &self.folders[self.folder_index(id)?];
+        let rules = MoveRules::new(&self.folders, source);
+        Ok(FolderTargets {
+            root: rules.check("").is_ok(),
+            folders: self
+                .folders
+                .iter()
+                .map(|f| rules.check(&f.id).is_ok())
+                .collect(),
+        })
+    }
+
+    /// Reparent a subtree by ID. An empty parent denotes the library root.
+    pub fn move_folder(&mut self, id: &str, parent: &str) -> Result<(), String> {
+        let i = self.folder_index(id)?;
+        let source = &self.folders[i];
+        if source.parent == parent {
+            return Ok(());
+        }
+        if !parent.is_empty() && !self.folders.iter().any(|f| f.id == parent) {
+            return Err("找不到上级文件夹。".into());
+        }
+        MoveRules::new(&self.folders, source).check(parent)?;
+        let mut folders = self.folders.clone();
+        let old = std::mem::replace(&mut folders[i].parent, parent.into());
+        // v1 writes the folder list atomically. The inverse needs only two
+        // IDs; retaining every prior tree would exhaust the undo budget.
+        self.commit(
+            Change {
+                folders: Some(folders),
+                ..Default::default()
+            },
+            &mut [],
+            false,
+        )?;
+        self.remember(Undo {
+            bytes: id.len() + old.capacity(),
+            moved: Some((id.to_owned(), old)),
+            ..Default::default()
+        });
+        Ok(())
+    }
+
     pub fn create_folder(&mut self, title: &str, parent: &str) -> Result<String, String> {
         self.create_folder_with_assets(title, parent, &[])
     }
@@ -404,6 +535,7 @@ impl Library {
             id: id.clone(),
             name,
             parent: parent.into(),
+            ..Default::default()
         });
         let mut change = Change {
             folders: Some(folders),
@@ -493,6 +625,7 @@ impl Library {
             id: id.clone(),
             name,
             filters,
+            ..Default::default()
         });
         self.commit(
             Change {

@@ -9,6 +9,8 @@ use std::{
 };
 use uuid::Uuid;
 
+mod folder_moves;
+
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {

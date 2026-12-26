@@ -79,6 +79,15 @@ impl Navigation {
         });
     }
 
+    // Reveal the new location once, even when the active query did not change.
+    // Keep the old navigation cursor so a different current folder stays selected.
+    pub(in crate::app) fn reveal_move(&mut self, catalog: &Catalog, counts: &Counts, index: usize) {
+        let active = std::mem::take(&mut self.active_folder);
+        self.reindex(catalog);
+        self.prepare(catalog, counts, &catalog.library().folders[index].id);
+        self.active_folder = active;
+    }
+
     fn sections(&self, catalog: &Catalog, counts: &Counts) -> Sections {
         let lib = catalog.library();
         let size = |s: Section, n| if self.folded[s as usize] { 0 } else { n };
@@ -666,6 +675,7 @@ mod tests {
             id: id.into(),
             parent: parent.into(),
             name: "设计".into(),
+            ..Default::default()
         }
     }
 
@@ -678,6 +688,40 @@ mod tests {
         assert_eq!(nav.locate_folder(&folders, "b"), Some((0, Some(2))));
         assert_eq!(nav.locate_folder(&folders[..2], "b"), Some((0, None)));
         assert_eq!(nav.locate_folder(&[], "b"), None);
+    }
+
+    #[test]
+    fn moving_into_a_collapsed_branch_reveals_the_new_path_and_preserves_other_folds() {
+        let (mut lib, _dir) = demo::open(&AtomicBool::new(false)).unwrap();
+        lib.folders = vec![
+            folder("a", ""),
+            folder("b", "a"),
+            folder("source", ""),
+            folder("other", ""),
+            folder("other-child", "other"),
+        ];
+        let counts = Counts::default();
+        let mut catalog = Catalog {
+            folders: quick::folder_rows(&lib.folders),
+            library: Some(lib),
+            ..Default::default()
+        };
+        let mut nav = Navigation::default();
+        nav.prepare(&catalog, &counts, "source");
+        nav.closed.extend(["a".into(), "b".into(), "other".into()]);
+        nav.folded[Section::Folders as usize] = true;
+        nav.reindex(&catalog);
+        catalog.library.as_mut().unwrap().folders[2].parent = "b".into();
+        catalog.folders = quick::folder_rows(&catalog.library().folders);
+        nav.reveal_move(&catalog, &counts, 2);
+        assert_eq!(nav.active_folder, "source");
+        assert!(!nav.folded[Section::Folders as usize]);
+        assert_eq!(nav.closed, BTreeSet::from(["other".into()]));
+        assert_eq!(nav.visible.as_deref(), Some([0, 1, 2, 3].as_slice()));
+        assert_eq!(
+            nav.locate_folder(&catalog.library().folders, "source"),
+            Some((2, Some(1)))
+        );
     }
 
     #[test]

@@ -42,6 +42,7 @@ fn catalog(count: usize) -> Library {
             id: "f".into(),
             name: "旅行".into(),
             parent: String::new(),
+            ..Default::default()
         }],
         smart: Vec::new(),
         undo: Default::default(),
@@ -111,6 +112,7 @@ fn benchmark_smart_name() {
         id: "one".into(),
         name: "名称".into(),
         filters,
+        ..Default::default()
     });
     let expected = lib.query(&Query {
         smart: "one".into(),
@@ -228,6 +230,7 @@ fn similar_respects_smart_filters_explicit_seed_and_missing_seed() {
         id: "one".into(),
         name: "收藏夹".into(),
         filters: base.filters(),
+        ..Default::default()
     });
     let mut q = Query {
         smart: "one".into(),

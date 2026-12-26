@@ -7,11 +7,13 @@ use gpui::{
 
 mod filter;
 mod main;
+mod move_folder;
 mod note;
 mod tag_batch;
 mod tag_list;
 mod tag_scope;
 
+pub(super) use move_folder::FolderMove;
 pub(super) use tag_batch::TagBatch;
 pub(super) use tag_scope::TagScope;
 
@@ -46,6 +48,7 @@ impl Popup {
             note_buttons: None,
             tag_batch: None,
             tag_scope: None,
+            folder_move: None,
         }
     }
 
@@ -252,6 +255,13 @@ impl Viewer {
                             false,
                             cx,
                             move |s, w, cx| s.show_menu(Menu::Child(i), Point::default(), w, cx),
+                        ))
+                        .child(self.item(
+                            "移动到…",
+                            "folder-open",
+                            false,
+                            cx,
+                            move |s, w, cx| s.open_folder_move(i, w, cx),
                         ))
                         .child(self.item("重命名…", "edit", false, cx, move |s, w, cx| {
                             s.show_menu(Menu::Rename(i), Point::default(), w, cx)
@@ -526,6 +536,7 @@ impl Viewer {
                     t,
                     "筛选与整理",
                     &[
+                        ("Ctrl+Shift+M", "将当前普通文件夹移至其他位置"),
                         ("Ctrl+Shift+F", "在当前范围按标签、标签状态等条件筛选"),
                         ("Ctrl+Shift+T", "多选后批量移除标签，搜索时 Enter 只切换勾选"),
                         ("Alt+←  /  Alt+→", "后退或前进，保存筛选后可返回原目录"),
@@ -660,6 +671,7 @@ impl Viewer {
             Menu::Help
                 | Menu::Note
                 | Menu::RemoveTags
+                | Menu::MoveFolder
                 | Menu::TagScope
                 | Menu::Folder
                 | Menu::AddFolder
@@ -680,12 +692,12 @@ impl Viewer {
                 (196., 264.)
             }
             Menu::Context => (196., 230.),
-            Menu::Manage(FolderRef::Folder(_)) => (208., 158.),
+            Menu::Manage(FolderRef::Folder(_)) => (208., 188.),
             Menu::Manage(FolderRef::Smart(_)) => (208., 85.),
             Menu::Remove(_) => (408., 242.),
             Menu::Help => (556., HELP_HEIGHT),
             Menu::Note => ((w - 40.).clamp(260., 630.), 480.),
-            Menu::RemoveTags | Menu::TagScope => (488., 492.),
+            Menu::RemoveTags | Menu::TagScope | Menu::MoveFolder => (488., 492.),
             Menu::Quick | Menu::Assign => (440., 480.),
             _ => (390., 212.),
         };
@@ -711,6 +723,8 @@ impl Viewer {
             .shadow_xl();
         if let Some(buttons) = &p.note_buttons {
             panel = panel.child(self.note_panel(height, buttons, window, cx));
+        } else if let Some(picker) = &p.folder_move {
+            panel = panel.child(picker.panel(height, self, cx));
         } else if let Some(batch) = &p.tag_batch {
             panel = panel.child(batch.panel(height, window, self, cx));
         } else if let Some(scope) = &p.tag_scope {

@@ -176,6 +176,7 @@ fn attach(
                         id: id.clone(),
                         name,
                         parent,
+                        ..Default::default()
                     });
                     id
                 })

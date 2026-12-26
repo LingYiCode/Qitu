@@ -640,8 +640,11 @@ impl Viewer {
         if self.catalog.library.is_none() {
             return;
         }
-        if key == "r" && mods.control && !mods.shift && !mods.alt && !mods.platform {
-            // Never commit an editor or close a menu on the way to a reference.
+        let reference = key == "r" && !mods.shift;
+        let move_folder = key == "m" && mods.shift && !self.preview;
+        if (reference || move_folder) && mods.control && !mods.alt && !mods.platform {
+            // Neither shortcut should commit an editor, close a menu or
+            // act on the next item revealed by a pending edit.
             if once
                 && self.focus.is_focused(window)
                 && self.pending_pickers == 0
@@ -654,7 +657,13 @@ impl Viewer {
                 && self.draft.is_none()
                 && !self.fields.iter().any(|input| input.read(cx).composing())
             {
-                self.open_reference(window, cx);
+                if reference {
+                    self.open_reference(window, cx);
+                } else if let Some(index) = self.catalog.movable_folder(&self.query) {
+                    self.open_folder_move(index, window, cx);
+                } else {
+                    self.message("请先进入一个普通文件夹。", cx);
+                }
                 cx.stop_propagation();
             }
             return;
@@ -672,6 +681,10 @@ impl Viewer {
             return;
         }
         if self.preview && self.popup.is_none() && self.annotation_key(event, window, cx) {
+            return;
+        }
+        if self.menu_open(Menu::MoveFolder) {
+            self.folder_move_key(event, window, cx);
             return;
         }
         if self.menu_open(Menu::Note) {

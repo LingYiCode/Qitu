@@ -9,7 +9,7 @@ pub(super) struct FolderRow {
     pub index: usize,
     pub depth: usize,
     pub branch: usize,
-    parent: Option<usize>,
+    pub parent: Option<usize>,
 }
 
 // The store validates the tree, but the index need not be in display order.
@@ -41,6 +41,18 @@ pub(super) fn folder_rows(folders: &[Folder]) -> Vec<FolderRow> {
         }
     }
     rows
+}
+
+// Moving a folder (including via undo) changes its parent without changing
+// the library's folder indices. Compare against the old display tree once.
+pub(super) fn moved_folder(rows: &[FolderRow], folders: &[Folder]) -> Option<usize> {
+    if rows.len() != folders.len() {
+        return None;
+    }
+    rows.iter().find_map(|row| {
+        let parent = row.parent.map_or("", |i| folders[i].id.as_str());
+        (folders[row.index].parent != parent).then_some(row.index)
+    })
 }
 
 #[derive(Clone)]
@@ -247,6 +259,7 @@ mod tests {
                 id: i.to_string(),
                 parent: if i == 1999 { "0".into() } else { String::new() },
                 name: format!("素材 {i}"),
+                ..Default::default()
             })
             .collect();
         lib.smart = (0..128)
@@ -254,6 +267,7 @@ mod tests {
                 id: format!("filter-{i}"),
                 name: format!("Cloud {i}"),
                 filters: Query::default().filters(),
+                ..Default::default()
             })
             .collect();
         let catalog = Catalog {
