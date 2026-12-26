@@ -161,6 +161,128 @@ fn similar_omits_the_seed_id_even_when_repeated_outside_the_first_batch() {
 }
 
 #[test]
+fn rating_and_favorite_refresh_keeps_only_independent_results() {
+    let mut lib = catalog(200);
+    lib.assets[0].removed = 1;
+    lib.assets[1].created = now() - 8 * DAY;
+    lib.assets[2].created = now();
+    let mut counts = lib.counts();
+    counts.recent += 1; // The last refresh included a now-expired row.
+    let base = Query {
+        text: "山谷 OR 海报".into(),
+        tags: vec!["夏天".into()],
+        folder: "f".into(),
+        ext: "jpg".into(),
+        shape: "landscape".into(),
+        ..Default::default()
+    };
+    for sort in [Sort::Created, Sort::Name, Sort::Size, Sort::Area] {
+        for descending in [false, true] {
+            for trash in [false, true] {
+                let q = Query {
+                    sort,
+                    descending,
+                    trash,
+                    ..base.clone()
+                };
+                let before = lib.query(&q);
+                assert!(!before.is_empty());
+                for a in &mut lib.assets {
+                    a.entry.favorite ^= true;
+                    a.rating = 5 - a.rating;
+                    a.modified = now();
+                }
+                assert!(lib.refresh_rating_or_favorite(&q, &mut counts));
+                assert_eq!(counts, lib.counts());
+                assert_eq!(lib.query(&q), before);
+            }
+        }
+    }
+    for q in [
+        Query {
+            favorite: true,
+            ..base.clone()
+        },
+        Query {
+            rating: 4,
+            ..base.clone()
+        },
+        Query {
+            recent: true,
+            ..base.clone()
+        },
+        Query {
+            sort: Sort::Modified,
+            ..base.clone()
+        },
+        Query {
+            sort: Sort::Rating,
+            ..base.clone()
+        },
+        Query {
+            smart: "date".into(),
+            ..base.clone()
+        },
+        Query {
+            similar: lib.assets[0].id.clone(),
+            ..base.clone()
+        },
+        Query {
+            folder: "gone".into(),
+            ..base
+        },
+    ] {
+        assert!(!lib.refresh_rating_or_favorite(&q, &mut counts), "{q:?}");
+        assert_eq!(counts, lib.counts());
+    }
+}
+
+#[test]
+#[ignore = "cargo test --release --locked --lib benchmark_rating_refresh -- --ignored --nocapture"]
+fn benchmark_rating_refresh() {
+    let mut lib = catalog(100_000);
+    for (i, a) in lib.assets.iter_mut().enumerate() {
+        a.created = i as u64;
+    }
+    let mut counts = lib.counts();
+    for sort in [Sort::Created, Sort::Name, Sort::Rating] {
+        let q = Query {
+            sort,
+            ..Default::default()
+        };
+        let mut rows = lib.query(&q);
+        let mut samples: [Vec<Duration>; 2] = Default::default();
+        for i in 0..9 {
+            // Time only the refresh after commit, excluding disk I/O and painting.
+            let a = &mut lib.assets[50_000 + i];
+            a.entry.favorite ^= true;
+            a.rating = 5 - a.rating;
+            a.modified = now();
+            let mut expected = None;
+            for k in [i % 2, 1 - i % 2] {
+                let start = Instant::now();
+                if k == 0 {
+                    expected = Some((lib.counts(), lib.query(&q)));
+                } else if !lib.refresh_rating_or_favorite(&q, &mut counts) {
+                    rows = lib.query(&q);
+                }
+                samples[k].push(start.elapsed());
+            }
+            let (expected_counts, expected_rows) = expected.unwrap();
+            assert_eq!(counts, expected_counts);
+            assert_eq!(rows, expected_rows);
+        }
+        for times in &mut samples {
+            times.sort_unstable();
+        }
+        println!(
+            "10 万项 {sort:?} 提交后计数与查询中位数 全量刷新 {:.2?} 当前实现 {:.2?}",
+            samples[0][4], samples[1][4]
+        );
+    }
+}
+
+#[test]
 #[ignore = "cargo test --release --locked --lib benchmark_similar -- --ignored --nocapture"]
 fn benchmark_similar() {
     let mut lib = catalog(100_000);

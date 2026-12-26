@@ -508,10 +508,22 @@ impl Viewer {
         let Some(lib) = self.catalog.library.as_mut() else {
             return false;
         };
-        match lib.apply(&ids, edit) {
-            Ok(_) => {
-                self.counts = Some(lib.counts());
-                self.rebuild(self.catalog.current(), true, cx);
+        match lib.apply_and_refresh(&ids, edit, &self.query, &mut self.counts) {
+            Ok(same_rows) => {
+                let current = self.catalog.current();
+                if same_rows && current.is_some_and(|id| self.selection.contains(&id)) {
+                    // Keep the existing tiles and selection. Mirror rebuild's
+                    // focus and editor updates, including the multi-item summary.
+                    self.peeking = false;
+                    self.anchor = self.catalog.selected;
+                    self.reveal = true;
+                    self.pin = None;
+                    self.transition = None;
+                    self.sync_inputs(cx);
+                    cx.notify();
+                } else {
+                    self.rebuild(current, true, cx);
+                }
                 if let Some(report) = self.duplicates.as_ref() {
                     self.scan_duplicates(report.level, cx);
                 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::expression::Expression;
 use super::{
-    Asset, Folder, Library, now,
+    Asset, Edit, Folder, Library, now,
     store::valid_id,
     visual::{Point, distance, rgb},
 };
@@ -384,6 +384,48 @@ fn search_text(a: &Asset, field: &str) -> String {
 }
 
 impl Library {
+    /// Apply a synchronous edit and refresh the active library's counters.
+    /// A true result guarantees that the current query keeps the same rows in
+    /// the same order. A failed commit leaves the cached counts untouched.
+    pub fn apply_and_refresh(
+        &mut self,
+        ids: &[usize],
+        edit: Edit,
+        query: &Query,
+        counts: &mut Option<Counts>,
+    ) -> Result<bool, String> {
+        let rating_or_favorite = matches!(edit, Edit::Favorite(_) | Edit::Rating(_));
+        self.apply(ids, edit)?;
+        if rating_or_favorite && let Some(counts) = counts {
+            return Ok(self.refresh_rating_or_favorite(query, counts));
+        }
+        *counts = Some(self.counts());
+        Ok(false)
+    }
+
+    fn refresh_rating_or_favorite(&self, q: &Query, counts: &mut Counts) -> bool {
+        // Recount from committed data, not requested IDs (duplicates, unchanged
+        // values, trash). The rolling seven-day boundary can also move on edit.
+        let since = now().saturating_sub(7 * DAY);
+        counts.favorite = 0;
+        counts.recent = 0;
+        for a in &self.assets {
+            if a.removed == 0 {
+                counts.favorite += usize::from(a.entry.favorite);
+                counts.recent += usize::from(a.created >= since);
+            }
+        }
+        // Every edit updates modified. Smart folders can contain additional
+        // rating, favorite and date rules, even when the visible filter is empty.
+        !q.favorite
+            && q.rating == 0
+            && !q.recent
+            && q.smart.is_empty()
+            && q.similar.is_empty()
+            && !matches!(q.sort, Sort::Modified | Sort::Rating)
+            && (q.folder.is_empty() || self.folders.iter().any(|f| f.id == q.folder))
+    }
+
     pub fn counts(&self) -> Counts {
         let mut counts = Counts::default();
         let parents: HashMap<_, _> = self

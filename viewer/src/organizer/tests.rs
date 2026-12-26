@@ -106,6 +106,80 @@ fn import_keeps_all_folder_memberships_and_restores_duplicates() {
 }
 
 #[test]
+fn inline_rating_and_favorite_edits_publish_only_committed_state() {
+    let temp = Temp::new();
+    let mut lib = temp.one();
+    let paths = [
+        temp.image("第二张.png", [1, 2, 3]),
+        temp.image("回收站.png", [4, 5, 6]),
+    ];
+    lib.import(&paths, &AtomicBool::new(false), |_, _| {})
+        .unwrap();
+    lib.apply(&[2], Edit::Trash(true)).unwrap();
+    let mut stale = temp.library();
+    let mut stale_counts = Some(stale.counts());
+    let q = Query::default();
+    let mut counts = Some(lib.counts());
+    let rows = lib.query(&q);
+    let [current, other]: [usize; 2] = rows.as_slice().try_into().unwrap();
+    for i in 0..10 {
+        let liked = i % 2 == 0;
+        assert!(
+            lib.apply_and_refresh(&[other, other, 2], Edit::Favorite(liked), &q, &mut counts)
+                .unwrap()
+        );
+        assert_eq!(lib.query(&q), rows);
+        assert!(!lib.entry(current).favorite);
+        assert_eq!(counts, Some(lib.counts()));
+        assert_eq!(lib.counts().favorite, usize::from(liked));
+    }
+    for _ in 0..2 {
+        assert!(
+            lib.apply_and_refresh(&rows, Edit::Rating(4), &q, &mut counts)
+                .unwrap()
+        );
+    }
+    // A no-op must not add an undo step. Invalid edits and stale writes
+    // must not publish partial changes into the side bar or selected items.
+    assert_eq!(lib.undo_len(), 2);
+    assert!(
+        lib.apply_and_refresh(&rows, Edit::Rating(6), &q, &mut counts)
+            .is_err()
+    );
+    assert!(
+        stale
+            .apply_and_refresh(&rows, Edit::Favorite(true), &q, &mut stale_counts)
+            .is_err()
+    );
+    assert_eq!(stale_counts, Some(stale.counts()));
+    assert_eq!(stale.counts().favorite, 0);
+    assert_eq!(counts, Some(lib.counts()));
+    assert!(rows.iter().all(|&id| lib.assets[id].rating == 4));
+    assert_eq!(lib.undo().unwrap(), 2);
+    let mut reopened = temp.library();
+    assert!(rows.iter().all(|&id| reopened.assets[id].rating == 0));
+    assert_eq!(reopened.query(&q), rows);
+    let favorites = Query {
+        favorite: true,
+        ..Default::default()
+    };
+    assert!(
+        !reopened
+            .apply_and_refresh(&rows, Edit::Favorite(true), &favorites, &mut counts)
+            .unwrap()
+    );
+    assert_eq!(reopened.query(&favorites), rows);
+    assert_eq!(counts, Some(reopened.counts()));
+    assert!(
+        !reopened
+            .apply_and_refresh(&rows, Edit::Trash(true), &q, &mut counts)
+            .unwrap()
+    );
+    assert_eq!(counts, Some(reopened.counts()));
+    assert!(reopened.query(&q).is_empty());
+}
+
+#[test]
 fn edits_and_smart_filters_round_trip_through_a_full_snapshot() {
     let temp = Temp::new();
     let mut lib = temp.one();
