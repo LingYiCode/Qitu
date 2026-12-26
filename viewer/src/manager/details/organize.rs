@@ -4,7 +4,7 @@ use gpui::{Stateful, uniform_list};
 use std::ops::Range;
 
 impl Viewer {
-    fn tag_chip(&self, tag: &str, i: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn tag_chip(&self, tag: &str, i: usize, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let remove = tag.to_owned();
         self.button(
@@ -14,7 +14,7 @@ impl Viewer {
             move |s, _, _, cx| s.edit(Edit::RemoveTags(vec![remove.clone()]), cx),
         )
         .min_w_0()
-        .max_w(px(WIDTH - 16.))
+        .max_w(px(width - 16.))
         .overflow_hidden()
         .tooltip(tip(t, format!("移除标签「{tag}」")))
         .h(px(24.))
@@ -26,14 +26,14 @@ impl Viewer {
         .child(
             div()
                 .min_w_0()
-                .max_w(px(WIDTH - 44.))
+                .max_w(px(width - 44.))
                 .truncate()
                 .child(tag.to_owned()),
         )
         .child(icon("close", 11., t.accent))
     }
 
-    pub(super) fn tags(&self, id: usize, cx: &mut Context<Self>) -> Div {
+    pub(super) fn tags(&self, id: usize, width: f32, cx: &mut Context<Self>) -> Div {
         const SHOWN: usize = 6;
         let t = self.theme;
         let row = self.catalog.asset(id);
@@ -80,7 +80,7 @@ impl Viewer {
                     move |s, _, _, cx| s.edit(Edit::AddTags(vec![tag.clone()]), cx),
                 )
                 .min_w_0()
-                .max_w(px(WIDTH - 12.))
+                .max_w(px(width - 12.))
                 .overflow_hidden()
                 .tooltip(tip(t, format!("添加标签「{name}」")))
                 .gap(px(2.))
@@ -92,7 +92,7 @@ impl Viewer {
                 .child(
                     div()
                         .min_w_0()
-                        .max_w(px(WIDTH - 32.))
+                        .max_w(px(width - 32.))
                         .truncate()
                         .child(name.clone()),
                 )
@@ -125,7 +125,9 @@ impl Viewer {
                                     let tags = &s.catalog.asset(id).tags;
                                     range
                                         .map(|i| {
-                                            div().h(px(29.)).child(s.tag_chip(&tags[i], i, cx))
+                                            div()
+                                                .h(px(29.))
+                                                .child(s.tag_chip(&tags[i], i, width, cx))
                                         })
                                         .collect()
                                 }),
@@ -148,7 +150,7 @@ impl Viewer {
                                         .iter()
                                         .take(SHOWN)
                                         .enumerate()
-                                        .map(|(i, tag)| self.tag_chip(tag, i, cx)),
+                                        .map(|(i, tag)| self.tag_chip(tag, i, width, cx)),
                                 ),
                         )
                     })

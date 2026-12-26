@@ -620,6 +620,11 @@ fn settings_upgrade_and_reset_keep_the_library() {
     assert!(prefs.sidebar && prefs.details && !prefs.panels_hidden);
     assert!(!prefs.reduce_motion && !prefs.show_palette);
     assert_eq!(prefs.gap, 12);
+    assert_eq!((prefs.sidebar_width, prefs.details_width), (220, 254));
+    prefs.sidebar_width = 367;
+    prefs.details_width = 418;
+    prefs.write(&temp.0).unwrap();
+    assert_eq!(Preferences::read(&temp.0).unwrap(), prefs);
     prefs.reset_interface();
     prefs.reset_interface();
     prefs.write(&temp.0).unwrap();
@@ -646,13 +651,15 @@ fn settings_bound_layout_and_reject_unsafe_roots_before_replacing() {
         fs::write(
             &path,
             json!({
-                "root": temp.0, "zoom": zoom, "gap": gap, "layout": "unknown"
+                "root": temp.0, "zoom": zoom, "gap": gap, "layout": "unknown",
+                "sidebar_width": i64::MAX, "details_width": i64::MIN
             })
             .to_string(),
         )
         .unwrap();
         let prefs = Preferences::read(&temp.0).unwrap();
         assert_eq!((prefs.zoom, prefs.gap), expected);
+        assert_eq!((prefs.sidebar_width, prefs.details_width), (420, 228));
         assert_eq!(prefs.root.as_ref(), Some(&temp.0));
         assert_eq!(prefs.layout, "masonry");
     }

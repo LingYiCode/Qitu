@@ -8,8 +8,6 @@ mod organize;
 mod properties;
 mod scroll;
 
-const WIDTH: f32 = DETAILS - 2. * INSET - 1.;
-
 #[derive(Clone, Copy, Default)]
 pub(super) struct Summary {
     bytes: u64,
@@ -87,13 +85,21 @@ impl Viewer {
             .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(text))
     }
 
-    fn single_preview(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn single_preview(
+        &mut self,
+        id: usize,
+        content_width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         // On a short screen leave room for the full palette and the inline tag editor.
         let compact = self.canvas.size.height < 460.;
         let (width, height) = if compact {
-            (68., 68.)
+            // Leave five 22 px stars, the 28 px heart and the 8 px gutter.
+            let edge = (content_width - 146.).min(68.);
+            (edge, edge)
         } else {
-            (WIDTH, (self.canvas.size.height * 0.22).min(148.))
+            (content_width, (self.canvas.size.height * 0.22).min(148.))
         };
         let photo = self.thumbnail(id, width, height, false, window, cx);
         let preview = self
@@ -120,12 +126,17 @@ impl Viewer {
             )
     }
 
-    fn selection_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn selection_preview(
+        &mut self,
+        content_width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let t = self.theme;
         let count = self.selection.len();
         let stats = self.selection_stats();
         let ids = self.samples().collect::<Vec<_>>();
-        let width = (WIDTH + 4.) / ids.len() as f32 - 4.;
+        let width = (content_width + 4.) / ids.len() as f32 - 4.;
         let height = if count == 2 { 80. } else { 56. };
         let mut samples = div().flex().gap(px(4.));
         for (index, id) in ids.into_iter().enumerate() {
@@ -302,8 +313,14 @@ impl Viewer {
             )
     }
 
-    pub(super) fn inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn inspector(
+        &mut self,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let t = self.theme;
+        let content_width = width - 2. * INSET - 1.;
         let head = div()
             .h(px(TOOLBAR))
             .flex_none()
@@ -327,7 +344,7 @@ impl Viewer {
                 .tooltip(tip(t, "收起详情    I")),
             );
         let panel = div()
-            .w(px(DETAILS))
+            .w(px(width))
             .flex_none()
             .h_full()
             .bg(rgb(t.bar))
@@ -368,10 +385,10 @@ impl Viewer {
             .overflow_y_scroll()
             .track_scroll(&self.info_scroll);
         if single {
-            body = body.child(self.single_preview(id, window, cx));
+            body = body.child(self.single_preview(id, content_width, window, cx));
         } else {
             body = body
-                .child(self.selection_preview(window, cx))
+                .child(self.selection_preview(content_width, window, cx))
                 .child(self.rating_controls(false, cx));
         }
         let item = self.catalog.asset(id);
@@ -379,7 +396,7 @@ impl Viewer {
             .when(single && !item.colors.is_empty(), |d| {
                 d.child(self.palette(id, cx))
             })
-            .child(self.tags(id, cx))
+            .child(self.tags(id, content_width, cx))
             .child(self.folders(id, cx))
             .when(single, |d| {
                 d.child(self.property_editor(id, Field::Note, cx))

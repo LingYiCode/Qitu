@@ -31,7 +31,10 @@ impl TopLayout {
         };
         let filter = if compact { 30. } else { 62. };
         let import = if compact { 58. } else { 92. };
-        let search = (available * 0.28).clamp(120., 292.);
+        // The compact row needs 356 px for history, slider, buttons and gaps.
+        let search = (available * 0.28)
+            .clamp(120., 292.)
+            .min((available - 356.).max(100.));
         // Filter, search, import and inspector, with three gutters and an end inset.
         let tools = width - filter - search - import - 30. - 3. * 8. - 12.;
         let span = track + SLIDER_BUTTON * 2.;
@@ -657,6 +660,16 @@ mod tests {
 
     #[test]
     fn toolbar_controls_never_overlap_and_slider_matches_pointer() {
+        for width in 720..=1600 {
+            let width = width as f32;
+            for (left, right) in [(420., 0.), (420., 480.), (188., 228.), (0., 480.)] {
+                let (left, right) = super::super::panels::fit(width, left, right);
+                let g = TopLayout::new(width, left, right);
+                assert!(g.search >= 100.);
+                assert!(g.slider >= g.brand + 76.);
+                assert!(g.slider + 2. * SLIDER_BUTTON + g.track + 4. <= g.tools);
+            }
+        }
         for width in [720., 840., 860., 900., 1024., 1120., 1360., 1920.] {
             for (left, right) in [(0., 0.), (SIDEBAR, 0.), (0., DETAILS), (SIDEBAR, DETAILS)] {
                 if width < 900. && left > 0. && right > 0. {

@@ -31,9 +31,11 @@ pub(super) fn sort_name(sort: Sort) -> &'static str {
     }
 }
 
+mod panels;
 mod sidebar;
 mod toolbar;
 
+pub(super) use panels::PanelDrag;
 pub(super) use sidebar::Navigation;
 
 struct Tip {
@@ -80,16 +82,19 @@ impl Viewer {
         let height = crate::platform::content_height(window);
         let (left, right) = self.sides(width);
         let center = width - left - right;
+        // Large catalogs keep the measured tiles clipped to the live surface.
+        // The final width reflows once when the gesture ends.
+        let layout_width = self
+            .panel_drag
+            .and_then(|drag| drag.preview_width)
+            .unwrap_or_else(|| (center - 2. * INSET).max(1.));
         self.canvas = Bounds {
             // The gallery reserves four pixels above the first thumbnail for its selection ring.
             origin: point(
                 left + INSET,
                 crate::platform::title_height(window) + TOP + TOOLBAR + 4.,
             ),
-            size: size(
-                (center - 2. * INSET).max(1.),
-                (height - TOP - TOOLBAR - BOTTOM).max(1.),
-            ),
+            size: size(layout_width, (height - TOP - TOOLBAR - BOTTOM).max(1.)),
         };
         let middle = div()
             .flex_1()
@@ -105,7 +110,7 @@ impl Viewer {
             .flex_1()
             .flex()
             .child(middle)
-            .when(right > 0., |d| d.child(self.inspector(window, cx)));
+            .when(right > 0., |d| d.child(self.inspector(right, window, cx)));
         let content = div()
             .flex_1()
             .min_w_0()
@@ -114,7 +119,8 @@ impl Viewer {
             .flex_col()
             .child(line)
             .child(self.bottom(width - left, cx));
-        div()
+        let body = div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -125,9 +131,10 @@ impl Viewer {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .when(left > 0., |d| d.child(self.side(cx)))
+                    .when(left > 0., |d| d.child(self.side(left, cx)))
                     .child(content),
-            )
+            );
+        self.panel_edges(body, left, right, cx)
     }
 
     fn loading(&self, cx: &mut Context<Self>) -> Div {
@@ -241,6 +248,16 @@ impl Render for Viewer {
             }
             self.workspace(window, cx).into_any_element()
         };
+        let release =
+            |s: &mut Viewer, e: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Viewer>| {
+                if s.panel_drag.is_some() {
+                    s.move_panel(e.position.x, cx);
+                    s.finish_panel_drag(true, cx);
+                    cx.stop_propagation();
+                } else {
+                    s.finish_zoom(cx);
+                }
+            };
         let mut body = div()
             .relative()
             .size_full()
@@ -254,6 +271,10 @@ impl Render for Viewer {
             .on_key_up(cx.listener(Self::key_up))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| s.dropped(paths.paths(), cx)))
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
+                if s.panel_drag.is_some() && e.pressed_button == Some(MouseButton::Left) {
+                    s.move_panel(e.position.x, cx);
+                    return;
+                }
                 if s.peeking {
                     s.hover_at(e.position, cx);
                 }
@@ -261,14 +282,8 @@ impl Render for Viewer {
                     s.zoom_at(e.position.x, w, cx);
                 }
             }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|s, _, _, cx| s.finish_zoom(cx)),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|s, _, _, cx| s.finish_zoom(cx)),
-            )
+            .on_mouse_up(MouseButton::Left, cx.listener(release))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(release))
             .child(content);
         if active
             && self.peeking

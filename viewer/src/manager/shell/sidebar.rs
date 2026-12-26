@@ -296,7 +296,7 @@ impl Viewer {
         .into_any_element()
     }
 
-    fn folder_row(&self, offset: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn folder_row(&self, offset: usize, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let tree = &self.catalog.folders;
         let pos = self
@@ -364,7 +364,9 @@ impl Viewer {
             .w_full()
             .h(px(ROW))
             .rounded(px(5.))
-            .pl(px(12. * row.depth.min(6) as f32))
+            .pl(px(
+                (12. * row.depth.min(6) as f32).min((width - 148.).max(0.))
+            ))
             .when(active, |d| d.bg(rgb(t.active)))
             .drag_over::<gallery::DragAssets>(move |style, _, _, _| {
                 style
@@ -446,6 +448,7 @@ impl Viewer {
     fn side_rows(
         &self,
         rows: Sections,
+        width: f32,
         range: Range<usize>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -463,7 +466,7 @@ impl Viewer {
                 } else if i == rows.folders {
                     self.heading(Section::Folders, cx)
                 } else if i < rows.tags {
-                    self.folder_row(i - rows.folders - 1, cx)
+                    self.folder_row(i - rows.folders - 1, width, cx)
                 } else if i == rows.tags {
                     self.heading(Section::Tags, cx)
                 } else {
@@ -474,7 +477,7 @@ impl Viewer {
             .collect()
     }
 
-    pub(super) fn side(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn side(&mut self, width: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let lib = self.catalog.library();
         let counts = self.counts.as_ref().unwrap();
@@ -515,7 +518,7 @@ impl Viewer {
         let list = uniform_list(
             "nav-rows",
             rows.len,
-            cx.processor(move |s, range: Range<usize>, _, cx| s.side_rows(rows, range, cx)),
+            cx.processor(move |s, range: Range<usize>, _, cx| s.side_rows(rows, width, range, cx)),
         )
         .track_scroll(&self.navigation.scroll)
         .size_full();
@@ -567,7 +570,7 @@ impl Viewer {
                 .child(icon("help", 16., t.muted)),
             );
         div()
-            .w(px(SIDEBAR))
+            .w(px(width))
             .h_full()
             .flex_none()
             .flex()

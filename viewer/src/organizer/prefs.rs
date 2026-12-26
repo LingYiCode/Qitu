@@ -16,6 +16,10 @@ pub struct Preferences {
     pub reduce_motion: bool,
     pub sidebar: bool,
     pub details: bool,
+    #[serde(deserialize_with = "pixels")]
+    pub sidebar_width: u32,
+    #[serde(deserialize_with = "pixels")]
+    pub details_width: u32,
     pub panels_hidden: bool,
     pub show_counts: bool,
     pub layout: String,
@@ -42,6 +46,8 @@ impl Default for Preferences {
             reduce_motion: false,
             sidebar: true,
             details: true,
+            sidebar_width: Self::DEFAULT_SIDEBAR_WIDTH,
+            details_width: Self::DEFAULT_DETAILS_WIDTH,
             panels_hidden: false,
             show_counts: true,
             layout: "masonry".into(),
@@ -271,6 +277,17 @@ pub(super) fn directory() -> Result<PathBuf, String> {
 }
 
 impl Preferences {
+    pub const DEFAULT_SIDEBAR_WIDTH: u32 = 220;
+    pub const DEFAULT_DETAILS_WIDTH: u32 = 254;
+
+    pub fn sidebar_pixels(width: u32) -> u32 {
+        width.clamp(188, 420)
+    }
+
+    pub fn details_pixels(width: u32) -> u32 {
+        width.clamp(228, 480)
+    }
+
     pub fn reset_interface(&mut self) {
         *self = Self {
             root: self.root.take(),
@@ -290,6 +307,8 @@ impl Preferences {
         // Old density values and unknown layouts must not discard a valid library.
         self.zoom = self.zoom.clamp(128, 328);
         self.gap = self.gap.clamp(4, 24);
+        self.sidebar_width = Self::sidebar_pixels(self.sidebar_width);
+        self.details_width = Self::details_pixels(self.details_width);
         if !matches!(
             self.layout.as_str(),
             "grid" | "justified" | "masonry" | "list"

@@ -47,8 +47,8 @@ use storage::{Destination, Picker, Work};
 const LIKE: &str = "加入收藏";
 const UNLIKE: &str = "取消收藏";
 const PREVIEW_HINT: &str = "滚轮缩放    ·    F 收藏    ·    F5 全屏    ·    Esc 返回";
-const SIDEBAR: f32 = 220.;
-const DETAILS: f32 = 254.;
+const SIDEBAR: f32 = Preferences::DEFAULT_SIDEBAR_WIDTH as f32;
+const DETAILS: f32 = Preferences::DEFAULT_DETAILS_WIDTH as f32;
 const TOP: f32 = 48.;
 const BOTTOM: f32 = 30.;
 const TOOLBAR: f32 = 44.;
@@ -221,6 +221,7 @@ pub struct Viewer {
     anchor: usize,
     sidebar: bool,
     details: bool,
+    panel_drag: Option<shell::PanelDrag>,
     captions: bool,
     info_scroll: ScrollHandle,
     expanded_tags: bool,
@@ -287,6 +288,7 @@ impl Viewer {
             view: View::parse(&prefs.layout),
             sidebar: prefs.sidebar && !prefs.panels_hidden,
             details: prefs.details && !prefs.panels_hidden,
+            panel_drag: None,
             captions: prefs.captions,
             prefs,
             settings: Default::default(),
@@ -343,6 +345,9 @@ impl Viewer {
             .detach();
         state.settings.narrow = f32::from(window.viewport_size().width) < BOTH_PANELS;
         cx.observe_window_bounds(window, |s, w, cx| {
+            if s.panel_drag.is_some() {
+                s.finish_panel_drag(true, cx);
+            }
             let narrow = f32::from(w.viewport_size().width) < BOTH_PANELS;
             if narrow != s.settings.narrow {
                 s.settings.narrow = narrow;
@@ -359,6 +364,7 @@ impl Viewer {
                 s.refresh_motion();
             } else {
                 cx.stop_active_drag(w);
+                s.finish_panel_drag(true, cx);
                 s.peeking = false;
                 s.images.reset_hold();
                 if s.slider {
@@ -404,20 +410,6 @@ impl Viewer {
         })
         .detach();
         cx.notify();
-    }
-
-    fn sides(&self, width: f32) -> (f32, f32) {
-        let left = if self.sidebar && (width >= BOTH_PANELS || !self.details) {
-            SIDEBAR
-        } else {
-            0.
-        };
-        let right = if self.details && width - left >= DETAILS + 280. {
-            DETAILS
-        } else {
-            0.
-        };
-        (left, right)
     }
 
     fn refresh_motion(&mut self) {

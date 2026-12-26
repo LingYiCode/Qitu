@@ -436,6 +436,15 @@ impl Viewer {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
+        if self.panel_drag.is_some() {
+            if key == "escape" {
+                self.finish_panel_drag(false, cx);
+                cx.stop_propagation();
+                return;
+            }
+            // Hand the next shortcut a stable geometry without delaying its action.
+            self.finish_panel_drag(true, cx);
+        }
         if cx.has_active_drag() {
             if key == "escape" {
                 cx.stop_active_drag(window);
