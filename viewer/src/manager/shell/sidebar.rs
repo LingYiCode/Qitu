@@ -1,0 +1,599 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use super::*;
+use gpui::{ScrollStrategy, UniformListScrollHandle, uniform_list};
+use std::ops::Range;
+
+const ROW: f32 = 30.;
+const SCOPES: usize = 7;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Smart,
+    Folders,
+    Tags,
+}
+
+#[derive(Default)]
+pub(in crate::app) struct Navigation {
+    root: PathBuf,
+    folded: [bool; 3],
+    closed: BTreeSet<String>,
+    // Only needed when some branches are collapsed. Indices refer to the
+    // catalog's precomputed tree, which is also used by quick switching.
+    visible: Option<Vec<usize>>,
+    tree_len: usize,
+    active_folder: String,
+    scroll: UniformListScrollHandle,
+    pub(in crate::app) main_index: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct Sections {
+    folders: usize,
+    tags: usize,
+    len: usize,
+}
+
+impl Navigation {
+    fn reindex(&mut self, catalog: &Catalog) {
+        self.tree_len = catalog.folders.len();
+        self.visible = (!self.closed.is_empty()).then(|| {
+            let folders = &catalog.library().folders;
+            let mut hidden_below = None;
+            let mut indexes = Vec::new();
+            for (pos, row) in catalog.folders.iter().enumerate() {
+                if hidden_below.is_some_and(|level| row.depth > level) {
+                    continue;
+                }
+                indexes.push(pos);
+                hidden_below = self
+                    .closed
+                    .contains(&folders[row.index].id)
+                    .then_some(row.depth);
+            }
+            indexes
+        });
+    }
+
+    fn sections(&self, catalog: &Catalog, counts: &Counts) -> Sections {
+        let lib = catalog.library();
+        let size = |s: Section, n| if self.folded[s as usize] { 0 } else { n };
+        let folders = 1 + size(Section::Smart, lib.smart.len());
+        let count = self
+            .visible
+            .as_ref()
+            .map_or(catalog.folders.len(), Vec::len);
+        let tags = folders + 1 + size(Section::Folders, count);
+        let len = tags + 1 + size(Section::Tags, counts.tags.len());
+        Sections { folders, tags, len }
+    }
+
+    fn prepare(&mut self, catalog: &Catalog, counts: &Counts, target: &str) -> Sections {
+        let lib = catalog.library();
+        if self.root != lib.root {
+            *self = Self {
+                root: lib.root.clone(),
+                ..Default::default()
+            };
+        }
+        if self.tree_len != catalog.folders.len() {
+            self.reindex(catalog);
+        }
+        // J, history and the inspector can jump into a collapsed folder.
+        // Reveal it once on selection, then allow users to fold it again.
+        if target != self.active_folder {
+            self.active_folder = target.to_owned();
+            if !target.is_empty()
+                && let Some(pos) = catalog
+                    .folders
+                    .iter()
+                    .position(|row| lib.folders[row.index].id == target)
+            {
+                self.folded[Section::Folders as usize] = false;
+                if !self.closed.is_empty() {
+                    let mut depth = catalog.folders[pos].depth;
+                    for parent in catalog.folders[..pos].iter().rev() {
+                        if depth == 0 {
+                            break;
+                        }
+                        if parent.depth < depth {
+                            self.closed.remove(&lib.folders[parent.index].id);
+                            depth = parent.depth;
+                        }
+                    }
+                    self.reindex(catalog);
+                }
+                let offset = self
+                    .visible
+                    .as_ref()
+                    .and_then(|v| v.binary_search(&pos).ok())
+                    .unwrap_or(pos);
+                let row = self.sections(catalog, counts).folders + 1 + offset;
+                self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+            }
+        }
+        self.sections(catalog, counts)
+    }
+}
+
+impl Viewer {
+    fn nav_count(&self, count: usize, selected: bool) -> Div {
+        let t = self.theme;
+        div()
+            .flex_none()
+            .text_size(px(12.))
+            .text_color(rgb(if selected { t.accent } else { t.muted }))
+            .child(count.to_string())
+    }
+
+    fn scope_row(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let c = self.counts.as_ref().unwrap();
+        let q = &self.query;
+        let all = !q.trash
+            && !q.recent
+            && !q.favorite
+            && !q.unfiled
+            && !q.untagged
+            && q.folder.is_empty()
+            && q.smart.is_empty()
+            && q.tags.is_empty()
+            && q.similar.is_empty();
+        let (symbol, label, count, selected) = [
+            ("library", "全部素材", c.all, all),
+            ("recent", "最近添加", c.recent, q.recent),
+            ("heart", "我的收藏", c.favorite, q.favorite),
+            ("archive", "未分类", c.unfiled, q.unfiled),
+            ("tag", "无标签", c.untagged, q.untagged),
+            ("find", "相似图查重", 0, false),
+            ("trash", "回收站", c.trash, q.trash),
+        ][i];
+        self.button(("scope", i), label, cx, move |s, _, _, cx| {
+            if i == 5 {
+                s.scan_duplicates(duplicates::Level::Balanced, cx);
+                return;
+            }
+            if i == 0 {
+                s.navigation
+                    .scroll
+                    .scroll_to_item_strict(0, ScrollStrategy::Top);
+            }
+            s.browse(
+                |q| match i {
+                    1 => q.recent = true,
+                    2 => q.favorite = true,
+                    3 => q.unfiled = true,
+                    4 => q.untagged = true,
+                    6 => q.trash = true,
+                    _ => {}
+                },
+                cx,
+            )
+        })
+        .aria_selected(selected)
+        .h(px(ROW))
+        .w_full()
+        .rounded(px(5.))
+        .px(px(10.))
+        .gap(px(9.))
+        .when(selected, |d| d.bg(rgb(t.active)).text_color(rgb(t.accent)))
+        .child(icon(symbol, 16., if selected { t.accent } else { t.muted }))
+        .child(div().flex_1().child(label))
+        .when(i != 5 && self.prefs.show_counts, |d| {
+            d.child(self.nav_count(count, selected))
+        })
+        .into_any_element()
+    }
+
+    fn heading(&self, section: Section, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let lib = self.catalog.library();
+        let (name, count, add, action, symbol) = match section {
+            Section::Smart => (
+                "智能文件夹",
+                lib.smart.len(),
+                "保存为智能文件夹",
+                Menu::Smart,
+                "larger",
+            ),
+            Section::Folders => (
+                "文件夹",
+                lib.folders.len(),
+                "新建文件夹",
+                Menu::Folder,
+                "larger",
+            ),
+            Section::Tags => (
+                "标签",
+                self.counts.as_ref().unwrap().tags.len(),
+                "查找标签和文件夹",
+                Menu::Quick,
+                "quick",
+            ),
+        };
+        let folded = self.navigation.folded[section as usize];
+        let label = if self.prefs.show_counts {
+            format!("{name}  {count}")
+        } else {
+            name.to_owned()
+        };
+        let title = self
+            .button(
+                ("section", section as usize),
+                name,
+                cx,
+                move |s, e, w, cx| {
+                    if count == 0 {
+                        s.show_menu(action, e.position(), w, cx);
+                    } else {
+                        s.navigation.folded[section as usize] = !folded;
+                    }
+                },
+            )
+            .when(count > 0, |d| d.aria_expanded(!folded))
+            .flex_1()
+            .h(px(26.))
+            .rounded(px(4.))
+            .pl(px(4.))
+            .gap(px(4.))
+            .text_size(px(12.))
+            .text_color(rgb(t.muted))
+            .child(icon(
+                if folded {
+                    "chevron-right"
+                } else {
+                    "chevron-down"
+                },
+                12.,
+                t.muted,
+            ))
+            .child(div().flex_1().truncate().child(label));
+        div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(ROW))
+            .pt(px(4.))
+            .child(title)
+            .child(
+                self.button(
+                    ("section-add", section as usize),
+                    add,
+                    cx,
+                    move |s, e, w, cx| s.show_menu(action, e.position(), w, cx),
+                )
+                .size(px(26.))
+                .rounded(px(4.))
+                .tooltip(tip(t, add))
+                .child(icon(symbol, 15., t.muted)),
+            )
+            .into_any_element()
+    }
+
+    fn smart_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let f = &self.catalog.library().smart[index];
+        let active = self.query.smart == f.id;
+        self.button(("smart", index), f.name.clone(), cx, move |s, _, _, cx| {
+            let id = s.catalog.library().smart[index].id.clone();
+            s.browse(|q| q.smart = id, cx)
+        })
+        .aria_selected(active)
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |s, e, w, cx| s.folder_menu(FolderRef::Smart(index), e, w, cx)),
+        )
+        .tooltip(tip(t, f.name.clone()))
+        .h(px(ROW))
+        .w_full()
+        .rounded(px(5.))
+        .pl(px(18.))
+        .gap(px(8.))
+        .pr(px(10.))
+        .when(active, |d| d.bg(rgb(t.active)).text_color(rgb(t.accent)))
+        .child(icon("smart", 16., t.accent))
+        .child(div().flex_1().min_w_0().truncate().child(f.name.clone()))
+        .into_any_element()
+    }
+
+    fn folder_row(&self, offset: usize, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let tree = &self.catalog.folders;
+        let pos = self
+            .navigation
+            .visible
+            .as_ref()
+            .map_or(offset, |rows| rows[offset]);
+        let row = &tree[pos];
+        let i = row.index;
+        let f = &self.catalog.library().folders[i];
+        let active = self.query.folder == f.id;
+        let count = self
+            .counts
+            .as_ref()
+            .unwrap()
+            .folders
+            .get(&f.id)
+            .copied()
+            .unwrap_or_default();
+        let parent = tree.get(pos + 1).is_some_and(|next| next.depth > row.depth);
+        let folded = self.navigation.closed.contains(&f.id);
+        let colors = if self.prefs.dark {
+            [0x93cda9, 0xd6a675, 0xaaaff1, 0x82b7dc, 0xd48c9f, 0x90c7c5]
+        } else {
+            [0x33855f, 0x9c6428, 0x6259ad, 0x346fa0, 0xa44765, 0x277c79]
+        };
+        let hue = colors[row.branch % colors.len()];
+        let button = self
+            .button(("folder", i), f.name.clone(), cx, move |s, _, _, cx| {
+                let id = s.catalog.library().folders[i].id.clone();
+                s.browse(|q| q.folder = id, cx)
+            })
+            .aria_selected(active)
+            .aria_level(row.depth + 1)
+            .when(parent, |d| d.aria_expanded(!folded))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |s, e, w, cx| s.folder_menu(FolderRef::Folder(i), e, w, cx)),
+            )
+            .tooltip(tip(t, f.name.clone()))
+            .flex_1()
+            .min_w_0()
+            .h(px(ROW))
+            .rounded(px(5.))
+            .gap(px(8.))
+            .pr(px(10.))
+            .when(active, |d| d.text_color(rgb(t.accent)))
+            .child(icon(
+                if parent && !folded {
+                    "folder-open"
+                } else {
+                    "folder-line"
+                },
+                16.,
+                hue,
+            ))
+            .child(div().flex_1().min_w_0().truncate().child(f.name.clone()))
+            .when(self.prefs.show_counts, |d| {
+                d.child(self.nav_count(count, active))
+            });
+        div()
+            .id(("folder-target", i))
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(ROW))
+            .rounded(px(5.))
+            .pl(px(12. * row.depth.min(6) as f32))
+            .when(active, |d| d.bg(rgb(t.active)))
+            .drag_over::<gallery::DragAssets>(move |style, _, _, _| {
+                style
+                    .bg(rgb(t.active))
+                    .border_1()
+                    .border_color(rgb(t.accent))
+            })
+            .on_drop(cx.listener(move |s, drag: &gallery::DragAssets, _, cx| {
+                cx.stop_propagation();
+                if s.work.is_none()
+                    && s.commit_input(cx)
+                    && let Some(ids) = drag.take_ids(s)
+                {
+                    let f = &s.catalog.library().folders[i];
+                    let name = f.name.clone();
+                    if s.edit_ids(ids, Edit::AddFolder(f.id.clone()), cx) && s.work.is_none() {
+                        s.message(format!("已加入「{name}」，可用 Ctrl+Z 撤销"), cx);
+                    }
+                }
+            }))
+            .when(!parent, |d| d.child(div().flex_none().w(px(18.))))
+            .when(parent, |d| {
+                d.child(
+                    self.button(
+                        ("branch", i),
+                        format!("{}{}", if folded { "展开" } else { "折叠" }, f.name),
+                        cx,
+                        move |s, _, _, _| {
+                            let id = &s.catalog.library().folders[i].id;
+                            if !s.navigation.closed.remove(id) {
+                                s.navigation.closed.insert(id.clone());
+                            }
+                            s.navigation.reindex(&s.catalog);
+                        },
+                    )
+                    .aria_expanded(!folded)
+                    .h(px(26.))
+                    .w(px(18.))
+                    .rounded(px(4.))
+                    .child(icon(
+                        if folded {
+                            "chevron-right"
+                        } else {
+                            "chevron-down"
+                        },
+                        12.,
+                        t.muted,
+                    )),
+                )
+            })
+            .child(button)
+            .into_any_element()
+    }
+
+    fn tag_row(&self, i: usize, tag: &str, count: usize, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let name = tag.to_owned();
+        let active = self.query.tags.contains(&name);
+        self.button(("tag", i), name.clone(), cx, move |s, _, _, cx| {
+            s.browse(|q| q.tags = vec![name.clone()], cx)
+        })
+        .aria_selected(active)
+        .tooltip(tip(t, tag.to_owned()))
+        .h(px(ROW))
+        .w_full()
+        .rounded(px(5.))
+        .pl(px(18.))
+        .gap(px(8.))
+        .pr(px(10.))
+        .when(active, |d| d.bg(rgb(t.active)).text_color(rgb(t.accent)))
+        .child(icon("tag", 15., if active { t.accent } else { t.muted }))
+        .child(div().min_w_0().flex_1().truncate().child(tag.to_owned()))
+        .when(self.prefs.show_counts, |d| {
+            d.child(self.nav_count(count, active))
+        })
+        .into_any_element()
+    }
+
+    fn side_rows(
+        &self,
+        rows: Sections,
+        range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let counts = self.counts.as_ref().unwrap();
+        let mut tags = counts
+            .tags
+            .iter()
+            .skip(range.start.saturating_sub(rows.tags + 1));
+        range
+            .map(|i| {
+                if i == 0 {
+                    self.heading(Section::Smart, cx)
+                } else if i < rows.folders {
+                    self.smart_row(i - 1, cx)
+                } else if i == rows.folders {
+                    self.heading(Section::Folders, cx)
+                } else if i < rows.tags {
+                    self.folder_row(i - rows.folders - 1, cx)
+                } else if i == rows.tags {
+                    self.heading(Section::Tags, cx)
+                } else {
+                    let (tag, &count) = tags.next().unwrap();
+                    self.tag_row(i, tag, count, cx)
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn side(&mut self, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let lib = self.catalog.library();
+        let counts = self.counts.as_ref().unwrap();
+        let rows = self
+            .navigation
+            .prepare(&self.catalog, counts, &self.query.folder);
+        let location = self
+            .button("locations", "切换素材库", cx, |s, _, w, cx| {
+                s.show_menu(Menu::Library, point(px(8.), px(TOP + TOOLBAR - 4.)), w, cx)
+            })
+            .tooltip(tip(
+                t,
+                if self.demo.is_some() {
+                    "示例素材库，编辑仅本次有效".to_owned()
+                } else {
+                    lib.root.display().to_string()
+                },
+            ))
+            .h(px(32.))
+            .flex_1()
+            .min_w_0()
+            .px(px(8.))
+            .gap(px(7.))
+            .justify_start()
+            .rounded(px(5.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(icon("library-case", 18., t.accent))
+            .child(div().min_w_0().truncate().child(lib.name.clone()))
+            .child(icon("switch", 14., t.muted));
+        let jump = self
+            .button("switch", "快速切换", cx, |s, e, w, cx| {
+                s.show_menu(Menu::Quick, e.position(), w, cx)
+            })
+            .aria_keyshortcuts("J")
+            .tooltip(tip(t, "快速切换文件夹或标签    J"))
+            .size(px(30.))
+            .child(icon("quick", 16., t.muted));
+        let list = uniform_list(
+            "nav-rows",
+            rows.len,
+            cx.processor(move |s, range: Range<usize>, _, cx| s.side_rows(rows, range, cx)),
+        )
+        .track_scroll(&self.navigation.scroll)
+        .size_full();
+        let tools = div()
+            .h(px(42.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .border_t_1()
+            .border_color(rgb(t.line))
+            .gap(px(3.))
+            .child(
+                self.button("settings", "偏好设置", cx, |s, _, w, cx| {
+                    s.open_settings(w, cx)
+                })
+                .aria_keyshortcuts("Control+,")
+                .tooltip(tip(t, "偏好设置    Ctrl+,"))
+                .h(px(30.))
+                .px(px(9.))
+                .gap(px(8.))
+                .child(icon("settings", 16., t.muted))
+                .child("偏好设置"),
+            )
+            .child(div().flex_1())
+            .child(
+                self.tool(
+                    if self.prefs.dark { "sun" } else { "moon" },
+                    "切换主题",
+                    false,
+                    cx,
+                    |s, w, cx| s.toggle_theme(w, cx),
+                )
+                .tooltip(tip(
+                    t,
+                    if self.prefs.dark {
+                        "切换到浅色"
+                    } else {
+                        "切换到深色"
+                    },
+                )),
+            )
+            .child(
+                self.button("help", "帮助与关于", cx, |s, e, w, cx| {
+                    s.show_menu(Menu::Help, e.position(), w, cx)
+                })
+                .size(px(30.))
+                .aria_keyshortcuts("F1")
+                .tooltip(tip(t, "快捷键与关于    F1"))
+                .child(icon("help", 16., t.muted)),
+            );
+        div()
+            .w(px(SIDEBAR))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .px(px(8.))
+            .bg(rgb(t.bar))
+            .border_r_1()
+            .border_color(rgb(t.line))
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(TOOLBAR))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(location)
+                    .child(jump),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .h(px(SCOPES as f32 * ROW))
+                    .children((0..SCOPES).map(|i| self.scope_row(i, cx))),
+            )
+            .child(div().flex_1().min_h_0().overflow_hidden().child(list))
+            .child(tools)
+    }
+}

@@ -8,6 +8,7 @@ use std::{collections::HashMap, ops::Range};
 pub(super) struct FolderRow {
     pub index: usize,
     pub depth: usize,
+    pub branch: usize,
     parent: Option<usize>,
 }
 
@@ -24,11 +25,16 @@ pub(super) fn folder_rows(folders: &[Folder]) -> Vec<FolderRow> {
         .into_iter()
         .map(|i| (i, None, 0))
         .collect();
+    let mut branch = 0;
     while let Some((index, parent, depth)) = stack.pop() {
+        if parent.is_none() && !rows.is_empty() {
+            branch += 1;
+        }
         rows.push(FolderRow {
             index,
             depth,
             parent,
+            branch,
         });
         if let Some(kids) = children.remove(folders[index].id.as_str()) {
             stack.extend(kids.into_iter().map(|i| (i, Some(index), depth + 1)));

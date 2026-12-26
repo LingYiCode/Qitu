@@ -2,6 +2,22 @@
 // Both native programs tint these line drawings with GPUI at display time.
 const star = 'M12 2l3.1 6.2 6.9 1-5 4.9 1.2 6.9-6.2-3.3L5.8 21 7 14.1 2 9.2l6.9-1z';
 export const paths = {
+  menu: 'M3 5h18M3 12h18M3 19h18',
+  settings:
+    'M10 2h4l.7 2.6 1.8 1 2.6-.7 2 3.5-1.9 1.9v3.4l1.9 1.9-2 3.5-2.6-.7-1.8 1L14 22h-4l-.7-2.6-1.8-1-2.6.7-2-3.5 1.9-1.9v-3.4L2.9 8.4l2-3.5 2.6.7 1.8-1zM15.5 12a3.5 3.5 0 11-7 0 3.5 3.5 0 017 0',
+  import: 'M12 2v12m-5-5 5 5 5-5M3 12v7a2 2 0 002 2h14a2 2 0 002-2v-7',
+  compare:
+    'M12 2v20M8 5H4a2 2 0 00-2 2v10a2 2 0 002 2h4M16 5h4a2 2 0 012 2v10a2 2 0 01-2 2h-4M2 16l4-4 2 2M16 13l2-2 4 4',
+  link: 'M9 15l6-6M7 12l-2 2a4 4 0 005.7 5.7l3.1-3.1M17 12l2-2a4 4 0 00-5.7-5.7l-3.1 3.1',
+  'library-case':
+    'M3 9h18a1 1 0 011 1v9a2 2 0 01-2 2H4a2 2 0 01-2-2v-9a1 1 0 011-1M4 6h16M6 3h12M9 13h6',
+  'folder-open':
+    'M3 19V6a2 2 0 012-2h4l3 3h7a1 1 0 011 1v3M3 19l3-8h16l-3 8a1 1 0 01-1 1H4a1 1 0 01-1-1',
+  'folder-plus':
+    'M2 6a2 2 0 012-2h5l3 3h8a2 2 0 012 2v9a2 2 0 01-2 2H4a2 2 0 01-2-2zM12 11v6M9 14h6',
+  'chevron-right': 'M8 5l7 7-7 7',
+  'chevron-down': 'M5 8l7 7 7-7',
+  funnel: 'M3 5h18l-7 8v6l-4 2v-8z',
   grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   heart: 'M12 21C9 18 2 14 2 8a5 5 0 0110-1 5 5 0 0110 1c0 6-7 10-10 13Z',
   picture: 'M3 4h18v16H3z M3 17l6-6 5 5 3-3 4 4M16 8a1 1 0 11-2 0 1 1 0 012 0',

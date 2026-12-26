@@ -2,7 +2,21 @@
 use super::*;
 use gpui::{Animation, AnimationExt, AnyElement, Div, FontWeight, div, ease_out_quint, rgb, rgba};
 
+mod main;
+
 impl Viewer {
+    pub(super) fn has_filters(&self) -> bool {
+        self.query.rating != 0 || !self.query.ext.is_empty() || !self.query.color.is_empty()
+    }
+
+    pub(super) fn clear_filters(&mut self, cx: &mut Context<Self>) {
+        let mut next = self.query.clone();
+        next.rating = 0;
+        next.ext.clear();
+        next.color.clear();
+        self.change_query(next, cx);
+    }
+
     pub(super) fn folder_menu(
         &mut self,
         folder: FolderRef,
@@ -24,6 +38,8 @@ impl Viewer {
         cx: &mut Context<Self>,
     ) {
         self.peeking = false;
+        self.navigation.main_index =
+            (menu == Menu::Main && anchor == Point::default()).then_some(0);
         self.notice = None;
         self.popup = Some(Popup {
             menu,
@@ -103,7 +119,8 @@ impl Viewer {
         self.button(text.clone(), text.clone(), cx, move |s, _, w, cx| {
             action(s, w, cx)
         })
-        .h(px(33.))
+        .h(px(30.))
+        .rounded(px(5.))
         .w_full()
         .gap(px(8.))
         .px(px(9.))
@@ -129,6 +146,7 @@ impl Viewer {
         let divider = || div().h(px(1.)).w_full().my(px(5.)).bg(rgb(t.line));
         let d = div().p(px(6.));
         match menu {
+            Menu::Main => self.main_menu(cx),
             Menu::Manage(folder) => {
                 let (_, name) = folder.info(self.catalog.library());
                 let mut d = d.child(section(name));
@@ -232,13 +250,15 @@ impl Viewer {
                         s.rebuild(s.catalog.current(), true, cx);
                     }))
                     .child(divider())
-                    .child(
-                        self.item("显示名称和尺寸", "", self.captions, cx, |s, _, _| {
-                            s.captions = !s.captions;
-                            s.layout = Layout::default();
-                            s.reveal = true;
-                        }),
-                    )
+                    .child(self.item(
+                        "显示名称和尺寸",
+                        "",
+                        self.captions,
+                        cx,
+                        |s, _, cx| {
+                            s.toggle_captions(cx);
+                        },
+                    ))
             }
             Menu::Filter => {
                 let types = self
@@ -297,9 +317,11 @@ impl Viewer {
                         cx,
                         |s, w, cx| s.show_menu(Menu::Smart, Point::default(), w, cx),
                     ))
-                    .child(self.item("清除筛选", "close", false, cx, |s, _, cx| {
-                        s.browse(|_| {}, cx)
-                    }))
+                    .when(self.has_filters(), |d| {
+                        d.child(self.item("清除筛选", "close", false, cx, |s, _, cx| {
+                            s.clear_filters(cx)
+                        }))
+                    })
             }
             Menu::Context => {
                 let selected = self.catalog.current().map(|id| self.catalog.asset(id));
@@ -414,6 +436,8 @@ impl Viewer {
         }
         if menu == Menu::Help {
             let keys = [
+                ("F10  /  Ctrl+,", "打开主菜单、设置"),
+                ("Tab  /  I", "切换两侧面板、切换素材详情"),
                 ("Ctrl+O  /  Ctrl+Shift+O", "导入图片或文件夹，也可直接拖入"),
                 ("Ctrl+K  /  斜杠  /  J", "搜索素材或快速切换文件夹、标签"),
                 ("F2  /  T", "修改名称、添加标签"),
@@ -425,7 +449,7 @@ impl Viewer {
                 ("F5  /  Esc", "预览全屏、退出全屏或返回图库"),
                 ("预览 0  /  1", "适应窗口、原图像素（长边上限 4096）"),
                 ("预览 C  /  Enter", "框选图片区域，输入说明后保存标注"),
-                ("Alt+滚轮  /  I", "调整缩略图大小、切换详情"),
+                ("Alt+滚轮  /  +  /  -", "调整缩略图大小"),
                 ("Enter  /  Esc", "保存文本或取消编辑"),
             ];
             return d
@@ -514,7 +538,8 @@ impl Viewer {
                 | Menu::Remove(_)
         );
         let (width, height) = match p.menu {
-            Menu::Sort => (196., 365.),
+            Menu::Main => (488., 342.),
+            Menu::Sort => (196., 346.),
             Menu::Filter => (212., 418.),
             Menu::Library => (220., 190.),
             Menu::Import => (224., 130.),
@@ -522,27 +547,48 @@ impl Viewer {
             Menu::Manage(FolderRef::Folder(_)) => (208., 158.),
             Menu::Manage(FolderRef::Smart(_)) => (208., 85.),
             Menu::Remove(_) => (408., 242.),
-            Menu::Help => (556., 494.),
+            Menu::Help => (556., 556.),
             Menu::Quick | Menu::Assign => (440., 480.),
             _ => (390., 212.),
         };
         let height = f32::min(height, h - 36.);
         let mut panel = div()
-            .id("menu-content")
+            .id(if p.menu == Menu::Main {
+                "main-menu"
+            } else {
+                "menu-content"
+            })
             .occlude()
             .w(px(width))
             .max_h(px(height))
             .overflow_y_scroll()
-            .rounded(px(12.))
-            .bg(rgb(t.bg))
+            .rounded(px(if modal { 10. } else { 7. }))
+            .bg(rgb(if self.prefs.dark { t.soft } else { t.bg }))
             .border_1()
             .border_color(rgb(t.edge))
             .shadow_xl();
         if modal {
             panel = panel.child(self.dialog(p.menu, cx));
         } else {
-            let x = (f32::from(p.anchor.x) - width / 2.).clamp(10., (w - width - 12.).max(10.));
-            let y = (f32::from(p.anchor.y) + 20.).min(h - height - 10.).max(10.);
+            let ax = f32::from(p.anchor.x);
+            let py = f32::from(p.anchor.y);
+            let (x, y) = match p.menu {
+                Menu::Main => (8., TOP - 4.),
+                Menu::Import => (ax - width, py),
+                Menu::Filter => (ax, py),
+                Menu::Sort if py <= TOP + TOOLBAR => (ax - width, py),
+                Menu::Library if py <= TOP + TOOLBAR => (ax, py),
+                _ => (
+                    if ax + width > w - 8. { ax - width } else { ax },
+                    if py + height > h - 8. {
+                        py - height
+                    } else {
+                        py
+                    },
+                ),
+            };
+            let x = x.clamp(8., (w - width - 8.).max(8.));
+            let y = y.clamp(8., (h - height - 8.).max(8.));
             panel = panel
                 .absolute()
                 .left(px(x))
@@ -570,11 +616,11 @@ impl Viewer {
                         cx.notify();
                     })),
             );
-        if self.motion {
+        if self.motion && p.anchor != Point::default() {
             layer
                 .child(panel.with_animation(
                     "popup",
-                    Animation::new(Duration::from_millis(135)).with_easing(ease_out_quint()),
+                    Animation::new(Duration::from_millis(128)).with_easing(ease_out_quint()),
                     |d, p| d.opacity(0.55 + 0.45 * p),
                 ))
                 .into_any_element()

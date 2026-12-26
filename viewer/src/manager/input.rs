@@ -24,6 +24,7 @@ pub enum InputEvent {
 pub struct Input {
     editor: Editor,
     placeholder: SharedString,
+    short_placeholder: Option<SharedString>,
     focus: FocusHandle,
     layout: Option<(Bounds<Pixels>, ShapedLine)>,
     scroll: Pixels,
@@ -44,6 +45,7 @@ impl Input {
         Self {
             editor: Editor::new(text),
             placeholder: placeholder.to_owned().into(),
+            short_placeholder: None,
             focus: cx.focus_handle(),
             layout: None,
             scroll: px(0.),
@@ -55,6 +57,11 @@ impl Input {
 
     pub fn transparent(mut self) -> Self {
         self.transparent = true;
+        self
+    }
+
+    pub fn short_placeholder(mut self, label: Option<&'static str>) -> Self {
+        self.short_placeholder = label.map(SharedString::from);
         self
     }
 
@@ -314,7 +321,12 @@ impl Input {
             cx,
         );
         let empty = self.text().is_empty();
-        let text: SharedString = if empty {
+        let text: SharedString = if empty
+            && bounds.size.width < px(144.)
+            && let Some(short) = &self.short_placeholder
+        {
+            short.clone()
+        } else if empty {
             self.placeholder.clone()
         } else {
             self.text().to_owned().into()

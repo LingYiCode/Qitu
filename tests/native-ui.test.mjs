@@ -17,7 +17,8 @@ test('desktop icons are self-contained SVG paths on the same grid', async () => 
   const required = `grid heart picture close help folder smaller larger refresh previous next fit lock
     library recent archive tag find trash folder-line quick smart sort asc desc down up switch check
     done star rated keyboard sun moon search left-panel right-panel masonry list justified filter
-    bars download undo edit more copy info palette`;
+    bars download undo edit more copy info palette menu settings import compare link library-case
+    folder-open folder-plus chevron-right chevron-down funnel`;
   for (const name of required.split(/\s+/)) assert(icons.has(name), name);
   for (const [name, svg] of icons) {
     assert.match(svg, /^<svg [^>]*width="24" height="24" viewBox="0 0 24 24">/);
@@ -25,6 +26,33 @@ test('desktop icons are self-contained SVG paths on the same grid', async () => 
     assert.match(svg, /stroke-linecap="round" stroke-linejoin="round" fill="none"/);
     assert(svg.includes(`stroke-width="${name === 'rated' ? 2.6 : 1.75}"`));
     assert.doesNotMatch(svg, /<(?!\/?(?:svg|path)\b)|\b(?:href|on\w+|style)=|url\(/i);
+  }
+});
+
+test('workspace labels retain contrast across panel backgrounds and selections', async () => {
+  const css = await readFile('src/ui/theme.css', 'utf8');
+  const colors = new Map(
+    [...css.matchAll(/--([a-z-]+): #([a-f\d]+);/gi)].map(([, k, v]) => [k, v]),
+  );
+  function luminance(hex) {
+    const channels = hex.match(/../g).map((value) => parseInt(value, 16) / 255);
+    const [r, g, b] = channels.map((v) =>
+      v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4,
+    );
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  function contrast(a, b) {
+    const [l, h] = [a, b].map(luminance).sort((x, y) => x - y);
+    return (h + 0.05) / (l + 0.05);
+  }
+  for (const mode of ['dark', 'light']) {
+    const color = (key) => colors.get(`${mode}-${key}`);
+    for (const surface of ['bg', 'bar', 'soft', 'hover', 'active']) {
+      for (const ink of ['ink', 'muted', 'accent']) {
+        assert(contrast(color(ink), color(surface)) >= 4.5, `${mode} ${ink} on ${surface}`);
+      }
+    }
+    assert(contrast('ffffff', color('primary')) >= 4.5, `${mode} white on primary`);
   }
 });
 

@@ -1,0 +1,686 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use super::*;
+
+const SLIDER_BUTTON: f32 = 26.;
+const THUMB_RADIUS: f32 = 6.;
+
+#[derive(Clone, Copy)]
+struct TopLayout {
+    brand: f32,
+    slider: f32,
+    track: f32,
+    filter: f32,
+    search: f32,
+    import: f32,
+    tools: f32,
+}
+
+impl TopLayout {
+    // All positions are in logical window pixels. Drawing and dragging use the
+    // same track, including when a narrow window swaps one panel for another.
+    fn new(width: f32, left: f32, right: f32) -> Self {
+        let brand = if left > 0. { left } else { 126. };
+        let available = width - brand;
+        let compact = available < 652.;
+        let track = if compact {
+            66.
+        } else if available < 900. {
+            108.
+        } else {
+            144.
+        };
+        let filter = if compact { 30. } else { 62. };
+        let import = if compact { 58. } else { 92. };
+        let search = (available * 0.28).clamp(120., 292.);
+        // Filter, search, import and inspector, with three gutters and an end inset.
+        let tools = width - filter - search - import - 30. - 3. * 8. - 12.;
+        let span = track + SLIDER_BUTTON * 2.;
+        let min = brand + 76.;
+        let max = tools - 8. - span;
+        let slider = (left + (width - left - right - span) / 2.).clamp(min, max.max(min));
+        Self {
+            brand,
+            slider,
+            track,
+            filter,
+            search,
+            import,
+            tools,
+        }
+    }
+
+    fn density(self, x: f32) -> f32 {
+        let start = self.slider + SLIDER_BUTTON + THUMB_RADIUS;
+        let progress = ((x - start) / (self.track - 2. * THUMB_RADIUS)).clamp(0., 1.);
+        128. + progress * 200.
+    }
+
+    fn knob(self, value: u32) -> f32 {
+        (value.clamp(128, 328) - 128) as f32 / 200. * (self.track - 2. * THUMB_RADIUS)
+    }
+}
+
+impl Viewer {
+    fn title(&self) -> String {
+        let q = &self.query;
+        let lib = self.catalog.library();
+        if !q.text.is_empty() {
+            return "搜索结果".into();
+        }
+        if q.trash {
+            return "回收站".into();
+        }
+        if q.recent {
+            return "最近添加".into();
+        }
+        if q.favorite {
+            return "我的收藏".into();
+        }
+        if q.unfiled {
+            return "未分类".into();
+        }
+        if q.untagged {
+            return "无标签".into();
+        }
+        if !q.similar.is_empty() {
+            return "相似素材".into();
+        }
+        if !q.tags.is_empty() {
+            return q.tags.join("、");
+        }
+        if !q.folder.is_empty()
+            && let Some(f) = lib.folders.iter().find(|f| f.id == q.folder)
+        {
+            return f.name.clone();
+        }
+        if !q.smart.is_empty()
+            && let Some(f) = lib.smart.iter().find(|f| f.id == q.smart)
+        {
+            return f.name.clone();
+        }
+        "全部素材".into()
+    }
+
+    fn brand(&self, layout: TopLayout, sidebar: bool, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .w(px(layout.brand))
+            .h_full()
+            .px(px(8.))
+            .border_r_1()
+            .border_color(rgb(t.line))
+            .child(
+                self.button("app-menu", "主菜单", cx, |s, e, w, cx| {
+                    s.show_menu(Menu::Main, e.position(), w, cx);
+                })
+                .aria_keyshortcuts("F10")
+                .aria_expanded(self.popup.as_ref().is_some_and(|p| p.menu == Menu::Main))
+                .tooltip(tip(t, "主菜单    F10"))
+                .px(px(7.))
+                .h(px(32.))
+                .gap(px(8.))
+                .child(icon("menu", 17., t.ink))
+                .when(sidebar, |d| d.child(icon("logo", 23., t.accent)))
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("栖图"),
+                ),
+            )
+            .child(div().flex_1())
+            .when(sidebar, |d| {
+                d.child(
+                    self.button("new-folder", "新建文件夹", cx, |s, e, w, cx| {
+                        s.show_menu(Menu::Folder, e.position(), w, cx)
+                    })
+                    .size(px(30.))
+                    .tooltip(tip(t, "新建文件夹"))
+                    .child(icon("larger", 18., t.muted)),
+                )
+            })
+            .child(
+                self.tool("left-panel", "侧栏", false, cx, |s, w, cx| {
+                    s.toggle_sidebar(w, cx)
+                })
+                .aria_expanded(sidebar)
+                .tooltip(tip(
+                    t,
+                    if sidebar {
+                        "隐藏侧栏"
+                    } else {
+                        "显示侧栏"
+                    },
+                )),
+            )
+    }
+
+    fn history_button(&self, forward: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let (symbol, label, shortcut, available) = if forward {
+            ("next", "前进", "Alt+Right", !self.forward.is_empty())
+        } else {
+            ("previous", "后退", "Alt+Left", !self.history.is_empty())
+        };
+        if !available {
+            return div()
+                .size(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(symbol, 16., t.muted))
+                .opacity(0.4)
+                .into_any_element();
+        }
+        self.tool(symbol, label, false, cx, move |s, _, cx| {
+            s.history(forward, cx)
+        })
+        .size(px(28.))
+        .aria_keyshortcuts(shortcut)
+        .tooltip(tip(
+            t,
+            if forward {
+                "前进    Alt + 右方向键"
+            } else {
+                "后退    Alt + 左方向键"
+            },
+        ))
+        .into_any_element()
+    }
+
+    pub(super) fn zoom_at(&mut self, x: Pixels, window: &Window, cx: &mut Context<Self>) {
+        let width = f32::from(window.viewport_size().width);
+        let (left, right) = self.sides(width);
+        let value = TopLayout::new(width, left, right).density(x.into());
+        if value.round() as u32 != self.prefs.zoom {
+            self.set_density(value, None);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn finish_zoom(&mut self, cx: &mut Context<Self>) {
+        if self.slider {
+            self.slider = false;
+            self.persist(cx);
+            cx.notify();
+        }
+    }
+
+    fn density_slider(&self, layout: TopLayout, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let knob = layout.knob(self.prefs.zoom);
+        let step = |delta: f32, cx: &mut Context<Self>| {
+            let (symbol, label, shortcut) = if delta > 0. {
+                ("larger", "放大缩略图", "+")
+            } else {
+                ("smaller", "缩小缩略图", "-")
+            };
+            self.tool(symbol, label, false, cx, move |s, _, cx| {
+                let before = s.prefs.zoom;
+                s.resize(delta);
+                if s.prefs.zoom != before {
+                    s.persist(cx);
+                }
+            })
+            .size(px(SLIDER_BUTTON))
+            .tooltip(tip(t, format!("{label}    {shortcut}")))
+        };
+        let track = div()
+            .id("density")
+            .role(Role::Slider)
+            .aria_label("缩略图大小")
+            .aria_numeric_value(self.prefs.zoom as f64)
+            .aria_min_numeric_value(128.)
+            .aria_max_numeric_value(328.)
+            .aria_numeric_value_step(1.)
+            .tooltip(tip(t, format!("缩略图大小    {} 像素", self.prefs.zoom)))
+            .group("density")
+            .relative()
+            .flex_none()
+            .w(px(layout.track))
+            .h(px(30.))
+            .cursor_pointer()
+            .child(
+                div()
+                    .absolute()
+                    .top(px(14.))
+                    .w_full()
+                    .h(px(3.))
+                    .rounded(px(2.))
+                    .bg(rgb(t.edge))
+                    .child(
+                        div()
+                            .h_full()
+                            .w(px(knob + THUMB_RADIUS))
+                            .rounded(px(2.))
+                            .bg(rgb(t.accent)),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(9.))
+                    .left(px(knob))
+                    .size(px(2. * THUMB_RADIUS))
+                    .rounded_full()
+                    .bg(rgb(if self.slider { t.accent } else { t.ink }))
+                    .group_hover("density", |s| s.bg(rgb(t.accent))),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                    cx.stop_propagation();
+                    if s.work.is_some() || !s.commit_input(cx) {
+                        return;
+                    }
+                    s.focus.focus(w, cx);
+                    s.slider = true;
+                    s.zoom_at(e.position.x, w, cx);
+                    cx.notify();
+                }),
+            );
+        div()
+            .absolute()
+            .left(px(layout.slider))
+            .top(px(9.))
+            .flex()
+            .items_center()
+            .h(px(30.))
+            .child(step(-1., cx))
+            .child(track)
+            .child(step(1., cx))
+    }
+
+    fn search(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let focused = self.field(Field::Search).read(cx).is_focused(window);
+        div()
+            .id("search-box")
+            .flex_none()
+            .w(px(width))
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .pl(px(9.))
+            .pr(px(5.))
+            .rounded(px(6.))
+            .bg(rgb(t.bg))
+            .border_1()
+            .border_color(rgb(if focused { t.accent } else { t.line }))
+            .gap(px(7.))
+            .child(
+                self.button("search-focus", "搜索素材", cx, |s, _, w, cx| {
+                    s.focus_input(Field::Search, w, cx)
+                })
+                .size(px(17.))
+                .aria_keyshortcuts("Control+K")
+                .tooltip(tip(t, "搜索名称、标签、备注    Ctrl+K"))
+                .child(icon(
+                    "search",
+                    16.,
+                    if focused { t.accent } else { t.muted },
+                )),
+            )
+            .child(div().flex_1().min_w_0().child(self.field(Field::Search)))
+            .when(
+                self.query.text.is_empty() && !focused && width >= 244.,
+                |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .pr(px(3.))
+                            .text_size(px(12.))
+                            .text_color(rgb(t.muted))
+                            .child("Ctrl+K"),
+                    )
+                },
+            )
+            .when(!self.query.text.is_empty(), |d| {
+                d.child(
+                    self.tool("close", "清空搜索", false, cx, |s, _, cx| {
+                        s.query.text.clear();
+                        s.rebuild(None, false, cx);
+                    })
+                    .size(px(22.))
+                    .tooltip(tip(t, "清空搜索    Esc")),
+                )
+            })
+    }
+
+    fn import_button(&self, layout: TopLayout, width: f32, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let anchor = point(px(width - 50.), px(TOP - 4.));
+        div()
+            .flex_none()
+            .h(px(32.))
+            .w(px(layout.import))
+            .flex()
+            .rounded(px(6.))
+            .bg(rgb(t.primary))
+            .text_color(rgb(0xffffff))
+            .child(
+                self.button("add", "导入文件", cx, |s, _, _, cx| {
+                    s.choose(Picker::Files, cx)
+                })
+                .aria_keyshortcuts("Control+O")
+                .tooltip(tip(t, "导入文件    Ctrl+O"))
+                .h_full()
+                .w(px(layout.import - 27.))
+                .gap(px(5.))
+                .rounded(px(6.))
+                .hover(|s| s.bg(rgba(0xffffff12)))
+                .active(|s| s.bg(rgba(0x00000025)))
+                .child(icon("import", 16., 0xffffff))
+                .when(layout.import > 60., |d| d.child("导入")),
+            )
+            .child(div().w(px(1.)).bg(rgba(0xffffff42)))
+            .child(
+                self.button("imports", "更多导入选项", cx, move |s, _, w, cx| {
+                    s.show_menu(Menu::Import, anchor, w, cx)
+                })
+                .h_full()
+                .w(px(26.))
+                .tooltip(tip(t, "导入文件夹或 Eagle 资源库"))
+                .hover(|s| s.bg(rgba(0xffffff12)))
+                .active(|s| s.bg(rgba(0x00000025)))
+                .child(icon("down", 13., 0xffffff)),
+            )
+    }
+
+    pub(super) fn top(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let (left, right) = self.sides(width);
+        let layout = TopLayout::new(width, left, right);
+        let active =
+            self.has_filters() || self.popup.as_ref().is_some_and(|p| p.menu == Menu::Filter);
+        let fg = if active { t.accent } else { t.muted };
+        let filter = self
+            .button("filter", "筛选", cx, move |s, _, w, cx| {
+                s.show_menu(Menu::Filter, point(px(layout.tools), px(TOP - 4.)), w, cx)
+            })
+            .h(px(30.))
+            .w(px(layout.filter))
+            .gap(px(5.))
+            .rounded(px(5.))
+            .tooltip(tip(t, "按评分、格式或颜色筛选"))
+            .text_color(rgb(fg))
+            .when(active, |d| d.bg(rgb(t.active)))
+            .child(icon("funnel", 16., fg))
+            .when(layout.filter > 30., |d| d.child("筛选"));
+        div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .h(px(TOP))
+            .flex()
+            .items_center()
+            .bg(rgb(t.bar))
+            .border_b_1()
+            .border_color(rgb(t.line))
+            .child(self.brand(layout, left > 0., cx))
+            .child(
+                div()
+                    .flex()
+                    .pl(px(10.))
+                    .child(self.history_button(false, cx))
+                    .child(self.history_button(true, cx)),
+            )
+            .when(self.view != View::List, |d| {
+                d.child(self.density_slider(layout, cx))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top(px(8.))
+                    .left(px(layout.tools))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(filter)
+                    .child(self.search(layout.search, window, cx))
+                    .child(self.import_button(layout, width, cx))
+                    .child(
+                        self.tool("right-panel", "显示详情", right > 0., cx, |s, _, cx| {
+                            s.toggle_details(cx)
+                        })
+                        .aria_expanded(right > 0.)
+                        .aria_keyshortcuts("I")
+                        .tooltip(tip(
+                            t,
+                            if right > 0. {
+                                "隐藏详情    I"
+                            } else {
+                                "显示详情    I"
+                            },
+                        )),
+                    ),
+            )
+    }
+
+    fn filter_summary(&self) -> String {
+        let q = &self.query;
+        let mut parts = Vec::new();
+        if q.rating > 0 {
+            parts.push(format!("{} 星以上", q.rating));
+        }
+        if !q.ext.is_empty() {
+            parts.push(q.ext.to_ascii_uppercase());
+        }
+        if !q.color.is_empty() {
+            parts.push(q.color.clone());
+        }
+        parts.join(" / ")
+    }
+
+    pub(super) fn toolbar(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let q = &self.query;
+        let filtered = self.has_filters();
+        let title = self.title();
+        let views = [
+            (View::Grid, "网格"),
+            (View::Justified, "自适应"),
+            (View::Masonry, "瀑布流"),
+            (View::List, "列表"),
+        ];
+        let sort = self
+            .button("sort", "排序与显示", cx, |s, _, w, cx| {
+                let width = f32::from(w.viewport_size().width);
+                let right = s.sides(width).1;
+                let anchor = point(px(width - right - INSET - 124.), px(TOP + TOOLBAR - 4.));
+                s.show_menu(Menu::Sort, anchor, w, cx)
+            })
+            .h(px(28.))
+            .px(px(6.))
+            .gap(px(5.))
+            .rounded(px(5.))
+            .text_color(rgb(t.muted))
+            .tooltip(tip(
+                t,
+                format!(
+                    "按{}{}排列",
+                    sort_name(q.sort),
+                    if q.descending { "降序" } else { "升序" }
+                ),
+            ))
+            .child(icon("sort", 15., t.muted))
+            .when(width >= if filtered { 620. } else { 496. }, |d| {
+                d.child(sort_name(q.sort))
+            })
+            .child(icon("down", 11., t.muted));
+        let modes = div()
+            .flex_none()
+            .flex()
+            .gap(px(1.))
+            .items_center()
+            .children(views.map(|(mode, label)| {
+                let active = self.view == mode;
+                self.button(mode.key(), label, cx, move |s, _, _, cx| {
+                    s.set_view(mode, cx)
+                })
+                .aria_selected(active)
+                .tooltip(tip(t, label))
+                .size(px(28.))
+                .rounded(px(5.))
+                .when(active, |d| d.bg(rgb(t.active)))
+                .child(icon(
+                    mode.key(),
+                    16.,
+                    if active { t.accent } else { t.muted },
+                ))
+            }));
+        div()
+            .w_full()
+            .h(px(TOOLBAR))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(INSET))
+            .child(
+                div()
+                    .id("scope-title")
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .tooltip(tip(t, title.clone()))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(12.))
+                    .text_color(rgb(t.muted))
+                    .child(self.catalog.visible.len().to_string()),
+            )
+            .when(filtered, |d| {
+                let summary = self.filter_summary();
+                d.child(
+                    self.button("clear-filters", "清除筛选", cx, |s, _, _, cx| {
+                        s.clear_filters(cx)
+                    })
+                    .h(px(24.))
+                    .px(px(6.))
+                    .gap(px(4.))
+                    .rounded(px(4.))
+                    .bg(rgb(t.active))
+                    .text_color(rgb(t.accent))
+                    .text_size(px(12.))
+                    .tooltip(tip(t, format!("{summary}，点击清除筛选")))
+                    .child(
+                        div()
+                            .max_w(px((width - 432.).clamp(32., 164.)))
+                            .truncate()
+                            .child(if width < 500. {
+                                "筛选".to_string()
+                            } else {
+                                summary
+                            }),
+                    )
+                    .child(icon("close", 12., t.accent)),
+                )
+            })
+            .child(div().flex_1())
+            .child(sort)
+            .child(div().flex_none().w(px(1.)).h(px(16.)).bg(rgb(t.line)))
+            .child(modes)
+    }
+
+    pub(super) fn bottom(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let lib = self.catalog.library();
+        let status = if self.selection.is_empty() {
+            format!("{} 项素材", self.catalog.visible.len())
+        } else {
+            format!(
+                "已选 {} / {} 项",
+                self.selection.len(),
+                self.catalog.visible.len()
+            )
+        };
+        let sample = self.demo.is_some();
+        div()
+            .flex_none()
+            .h(px(BOTTOM))
+            .w_full()
+            .border_t_1()
+            .border_color(rgb(t.line))
+            .bg(rgb(t.bar))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(INSET))
+            .text_size(px(12.))
+            .text_color(rgb(t.muted))
+            .when(sample, |d| {
+                d.child(icon("info", 14., t.muted))
+                    .child(div().min_w_0().truncate().child(if width < 560. {
+                        "示例库，仅本次有效"
+                    } else {
+                        "示例库，编辑仅在本次体验中生效"
+                    }))
+                    .child(
+                        self.button("personal", "返回我的素材库", cx, |s, _, _, cx| {
+                            s.personal(Vec::new(), cx)
+                        })
+                        .h(px(24.))
+                        .px(px(4.))
+                        .gap(px(3.))
+                        .text_color(rgb(t.accent))
+                        .child("返回我的素材库")
+                        .child(icon("next", 12., t.accent)),
+                    )
+            })
+            .when(!sample, |d| {
+                d.child(icon("done", 14., t.green)).child(
+                    self.button("status-library", "管理素材库", cx, |s, e, w, cx| {
+                        s.show_menu(Menu::Library, e.position(), w, cx)
+                    })
+                    .tooltip(tip(t, lib.root.display().to_string()))
+                    .h(px(24.))
+                    .max_w(px(width * 0.45))
+                    .px(px(4.))
+                    .child(div().min_w_0().truncate().child(lib.name.clone())),
+                )
+            })
+            .child(div().flex_1())
+            .when(lib.can_undo(), |d| {
+                d.child(
+                    self.tool("undo", "撤销上一步", false, cx, |s, _, cx| s.undo(cx))
+                        .size(px(24.))
+                        .tooltip(tip(t, "撤销上一步    Ctrl+Z")),
+                )
+            })
+            .child(div().flex_none().child(status))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toolbar_controls_never_overlap_and_slider_matches_pointer() {
+        for width in [720., 840., 860., 900., 1024., 1120., 1360., 1920.] {
+            for (left, right) in [(0., 0.), (SIDEBAR, 0.), (0., DETAILS), (SIDEBAR, DETAILS)] {
+                if width < 900. && left > 0. && right > 0. {
+                    continue;
+                }
+                let g = TopLayout::new(width, left, right);
+                assert!(g.slider >= g.brand + 66.);
+                assert!(g.slider + 2. * SLIDER_BUTTON + g.track + 4. <= g.tools);
+                assert!((width - g.tools - g.filter - g.search - g.import - 66.).abs() < 0.01);
+                for value in 128..=328 {
+                    let x = g.slider + SLIDER_BUTTON + g.knob(value) + THUMB_RADIUS;
+                    assert_eq!(g.density(x).round() as u32, value);
+                }
+                assert_eq!(g.density(0.), 128.);
+                assert_eq!(g.density(width), 328.);
+            }
+        }
+    }
+}
