@@ -2,21 +2,10 @@
 use super::*;
 use gpui::{Animation, AnimationExt, AnyElement, Div, FontWeight, div, ease_out_quint, rgb, rgba};
 
+mod filter;
 mod main;
 
 impl Viewer {
-    pub(super) fn has_filters(&self) -> bool {
-        self.query.rating != 0 || !self.query.ext.is_empty() || !self.query.color.is_empty()
-    }
-
-    pub(super) fn clear_filters(&mut self, cx: &mut Context<Self>) {
-        let mut next = self.query.clone();
-        next.rating = 0;
-        next.ext.clear();
-        next.color.clear();
-        self.change_query(next, cx);
-    }
-
     pub(super) fn folder_menu(
         &mut self,
         folder: FolderRef,
@@ -260,69 +249,7 @@ impl Viewer {
                         },
                     ))
             }
-            Menu::Filter => {
-                let types = self
-                    .formats
-                    .iter()
-                    .cloned()
-                    .map(|ext| {
-                        self.item(
-                            ext.to_ascii_uppercase(),
-                            "",
-                            q.ext == ext,
-                            cx,
-                            move |s, _, cx| {
-                                let mut query = s.query.clone();
-                                query.ext = if query.ext == ext {
-                                    String::new()
-                                } else {
-                                    ext.clone()
-                                };
-                                s.change_query(query, cx);
-                            },
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                let stars = (1..=5u8)
-                    .map(|n| {
-                        self.button(
-                            ("filter-star", n as usize),
-                            format!("至少 {n} 星"),
-                            cx,
-                            move |s, _, _, cx| {
-                                let mut query = s.query.clone();
-                                query.rating = if query.rating == n { 0 } else { n };
-                                s.change_query(query, cx);
-                            },
-                        )
-                        .w(px(34.))
-                        .h(px(30.))
-                        .child(icon(
-                            "star",
-                            18.,
-                            if n <= q.rating { t.gold } else { t.muted },
-                        ))
-                    })
-                    .collect::<Vec<_>>();
-                d.child(section("最低评分"))
-                    .child(div().flex().px(px(6.)).children(stars))
-                    .child(divider())
-                    .child(section("文件格式"))
-                    .children(types)
-                    .child(divider())
-                    .child(self.item(
-                        "保存为智能文件夹…",
-                        "smart",
-                        false,
-                        cx,
-                        |s, w, cx| s.show_menu(Menu::Smart, Point::default(), w, cx),
-                    ))
-                    .when(self.has_filters(), |d| {
-                        d.child(self.item("清除筛选", "close", false, cx, |s, _, cx| {
-                            s.clear_filters(cx)
-                        }))
-                    })
-            }
+            Menu::Filter => self.filter_menu(cx),
             Menu::Context => {
                 let selected = self.catalog.current().map(|id| self.catalog.asset(id));
                 let liked = selected.is_some_and(|a| a.entry.favorite);
@@ -540,7 +467,7 @@ impl Viewer {
         let (width, height) = match p.menu {
             Menu::Main => (488., 342.),
             Menu::Sort => (196., 346.),
-            Menu::Filter => (212., 418.),
+            Menu::Filter => (310., 408.),
             Menu::Library => (220., 190.),
             Menu::Import => (224., 130.),
             Menu::Context => (196., 230.),

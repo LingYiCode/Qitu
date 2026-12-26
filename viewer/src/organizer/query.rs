@@ -46,6 +46,7 @@ pub struct Query {
     pub tolerance: f32,
     pub similar: String,
     pub ext: String,
+    pub shape: String,
     pub sort: Sort,
     pub descending: bool,
 }
@@ -66,12 +67,29 @@ impl Default for Query {
             tolerance: 18.0,
             similar: String::new(),
             ext: String::new(),
+            shape: String::new(),
             sort: Sort::Created,
             descending: true,
         }
     }
 }
 impl Query {
+    pub fn has_media_filters(&self) -> bool {
+        self.rating != 0 || !self.shape.is_empty() || !self.color.is_empty() || !self.ext.is_empty()
+    }
+
+    /// Leave search text, navigation scope and ordering intact. Retain the
+    /// previous query for the back button, as with any other filter change.
+    pub fn without_media_filters(&self) -> Self {
+        Self {
+            rating: 0,
+            shape: String::new(),
+            color: String::new(),
+            ext: String::new(),
+            ..self.clone()
+        }
+    }
+
     pub fn filters(&self) -> Value {
         let scope = if self.trash {
             "trash"
@@ -88,7 +106,7 @@ impl Query {
         } else {
             "all"
         };
-        json!({"scope":scope,"folder":self.folder,"text":self.text,"tags":self.tags,"ext":self.ext,"shape":"",
+        json!({"scope":scope,"folder":self.folder,"text":self.text,"tags":self.tags,"ext":self.ext,"shape":self.shape,
             "rating":self.rating,"minWidth":0,"minHeight":0,"color":self.color,"tolerance":self.tolerance,
             "similar":self.similar,"field":"all","tagMode":"all","omitTags":[],"direct":false,"rules":[],"match":"all"})
     }
@@ -130,6 +148,7 @@ struct Filters {
     text: String,
     tags: Vec<String>,
     ext: String,
+    #[serde(default)]
     shape: String,
     rating: f64,
     min_width: f64,
@@ -196,6 +215,7 @@ impl Filters {
             trash: self.scope == "trash",
             rating: self.rating.ceil() as u8,
             ext: self.ext.clone(),
+            shape: self.shape.clone(),
             color: self.color.clone(),
             tolerance: self.tolerance,
             similar: self.similar.clone(),
@@ -248,6 +268,19 @@ impl<'a> Test<'a> {
         {
             return false;
         }
+        if !q.shape.is_empty() {
+            let (w, h) = (a.entry.width, a.entry.height);
+            // v1 saved filters use "wide" for 2:1 and wider. Keep the
+            // original square fallback for nonempty legacy shape values.
+            if !match q.shape.as_str() {
+                "landscape" => w > h,
+                "portrait" => w < h,
+                "wide" => w / 2 >= h,
+                _ => w == h,
+            } {
+                return false;
+            }
+        }
         if let Some(folders) = &self.folders
             && !a.folders.iter().any(|f| folders.contains(f.as_str()))
         {
@@ -283,15 +316,6 @@ impl<'a> Test<'a> {
                 || (h as f64) < f.min_height
                 || f.omit_tags.iter().any(|t| a.tags.contains(t))
             {
-                return false;
-            }
-            if !match f.shape.as_str() {
-                "" => true,
-                "landscape" => w > h,
-                "portrait" => w < h,
-                "wide" => w / 2 >= h,
-                _ => w == h,
-            } {
                 return false;
             }
             if !self.rules.is_empty() {
@@ -688,5 +712,151 @@ impl Rule {
             };
             found != matches!(op, "empty" | "excludes")
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::organizer::Edit;
+    use image::{Rgba, RgbaImage};
+    use std::{fs, path::PathBuf, sync::atomic::AtomicBool};
+    use uuid::Uuid;
+
+    struct Temp(PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn orientation_filters_combine_with_metadata_and_reopen_in_v1_libraries() {
+        let temp = Temp(std::env::temp_dir().join(format!("qitu-orientation-{}", Uuid::new_v4())));
+        fs::create_dir(&temp.0).unwrap();
+        let mut library = Library::open_or_create(&temp.0).unwrap();
+        let mut paths = Vec::new();
+        for (w, h) in [(10, 10), (10, 18), (19, 10), (20, 10)] {
+            let path = temp.0.join(format!("风景-{w}x{h}.png"));
+            RgbaImage::from_pixel(w, h, Rgba([123, 45, 67, 255]))
+                .save(&path)
+                .unwrap();
+            paths.push(path);
+        }
+        library
+            .import(&paths, &AtomicBool::new(false), |_, _| {})
+            .unwrap();
+        let ids = [0, 1, 2, 3];
+        let folder = library.create_folder("画册", "").unwrap();
+        library
+            .apply(&ids, Edit::AddFolder(folder.clone()))
+            .unwrap();
+        library
+            .apply(&ids, Edit::Tags(vec!["夏天".into()]))
+            .unwrap();
+        library.apply(&ids, Edit::Rating(4)).unwrap();
+        let query = Query {
+            folder,
+            tags: vec!["夏天".into()],
+            rating: 4,
+            text: "风景".into(),
+            color: "#7b2d43".into(),
+            tolerance: 0.05,
+            ext: "png".into(),
+            shape: "wide".into(),
+            sort: Sort::Name,
+            descending: false,
+            ..Default::default()
+        };
+        for (shape, sizes) in [
+            ("portrait", vec![(10, 18)]),
+            ("square", vec![(10, 10)]),
+            ("landscape", vec![(19, 10), (20, 10)]),
+            ("wide", vec![(20, 10)]),
+        ] {
+            let live = Query {
+                shape: shape.into(),
+                ..query.clone()
+            };
+            let rows = library.query(&live);
+            assert_eq!(
+                rows.iter()
+                    .map(|&id| {
+                        let a = &library.assets[id].entry;
+                        (a.width, a.height)
+                    })
+                    .collect::<Vec<_>>(),
+                sizes
+            );
+            assert_eq!(live.filters()["shape"], shape);
+            let smart = library.save_smart(shape, live.filters()).unwrap();
+            let saved = Query {
+                smart,
+                sort: Sort::Name,
+                descending: false,
+                ..Default::default()
+            };
+            assert_eq!(Library::reopen(&library.root).unwrap().query(&saved), rows);
+        }
+        for miss in [
+            Query {
+                rating: 5,
+                ..query.clone()
+            },
+            Query {
+                tags: vec!["冬天".into()],
+                ..query.clone()
+            },
+            Query {
+                text: "春天".into(),
+                ..query.clone()
+            },
+            Query {
+                ext: "jpg".into(),
+                ..query.clone()
+            },
+            Query {
+                color: "#ffffff".into(),
+                ..query.clone()
+            },
+        ] {
+            assert!(library.query(&miss).is_empty());
+        }
+        let clean = query.without_media_filters();
+        assert!(!clean.has_media_filters());
+        assert_eq!(clean.text, query.text);
+        assert_eq!(clean.folder, query.folder);
+        assert_eq!(clean.tags, query.tags);
+        assert_eq!((clean.sort, clean.descending), (Sort::Name, false));
+        assert_eq!(library.query(&clean).len(), 4);
+        assert_eq!(library.query(&query).len(), 1);
+        // Older v1 smart folders had no optional rule fields, and an empty
+        // shape. An omitted shape likewise places no restriction on size.
+        let mut legacy = json!({
+            "scope":"all", "folder":"", "text":"风景", "tags":[], "ext":"", "shape":"",
+            "rating":0, "minWidth":0, "minHeight":0, "color":"", "tolerance":18, "similar":""
+        });
+        assert!(valid_filters(&legacy));
+        let old = library.save_smart("旧版", legacy.clone()).unwrap();
+        legacy.as_object_mut().unwrap().remove("shape");
+        assert!(valid_filters(&legacy));
+        let no_shape = library.save_smart("未设置方向", legacy).unwrap();
+        let library = Library::reopen(&library.root).unwrap();
+        for smart in [old, no_shape] {
+            let q = Query {
+                smart,
+                ..Default::default()
+            };
+            assert_eq!(library.query(&q).len(), 4);
+            assert_eq!(
+                library
+                    .query(&Query {
+                        shape: "wide".into(),
+                        ..q
+                    })
+                    .len(),
+                1
+            );
+        }
     }
 }

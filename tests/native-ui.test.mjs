@@ -18,7 +18,7 @@ test('desktop icons are self-contained SVG paths on the same grid', async () => 
     library recent archive tag find trash folder-line quick smart sort asc desc down up switch check
     done star rated keyboard sun moon search left-panel right-panel masonry list justified filter
     bars download undo edit more copy info palette menu settings import compare link library-case
-    folder-open folder-plus chevron-right chevron-down funnel`;
+    folder-open folder-plus chevron-right chevron-down funnel landscape portrait square wide`;
   for (const name of required.split(/\s+/)) assert(icons.has(name), name);
   for (const [name, svg] of icons) {
     assert.match(svg, /^<svg [^>]*width="24" height="24" viewBox="0 0 24 24">/);

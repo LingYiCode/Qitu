@@ -394,8 +394,8 @@ impl Viewer {
         let t = self.theme;
         let (left, right) = self.sides(width);
         let layout = TopLayout::new(width, left, right);
-        let active =
-            self.has_filters() || self.popup.as_ref().is_some_and(|p| p.menu == Menu::Filter);
+        let active = self.query.has_media_filters()
+            || self.popup.as_ref().is_some_and(|p| p.menu == Menu::Filter);
         let fg = if active { t.accent } else { t.muted };
         let filter = self
             .button("filter", "筛选", cx, move |s, _, w, cx| {
@@ -405,7 +405,7 @@ impl Viewer {
             .w(px(layout.filter))
             .gap(px(5.))
             .rounded(px(5.))
-            .tooltip(tip(t, "按评分、格式或颜色筛选"))
+            .tooltip(tip(t, "按方向、评分、颜色或格式筛选"))
             .text_color(rgb(fg))
             .when(active, |d| d.bg(rgb(t.active)))
             .child(icon("funnel", 16., fg))
@@ -460,25 +460,10 @@ impl Viewer {
             )
     }
 
-    fn filter_summary(&self) -> String {
-        let q = &self.query;
-        let mut parts = Vec::new();
-        if q.rating > 0 {
-            parts.push(format!("{} 星以上", q.rating));
-        }
-        if !q.ext.is_empty() {
-            parts.push(q.ext.to_ascii_uppercase());
-        }
-        if !q.color.is_empty() {
-            parts.push(q.color.clone());
-        }
-        parts.join(" / ")
-    }
-
     pub(super) fn toolbar(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let q = &self.query;
-        let filtered = self.has_filters();
+        let filtered = self.query.has_media_filters();
         let title = self.title();
         let views = [
             (View::Grid, "网格"),
@@ -560,9 +545,16 @@ impl Viewer {
             .when(filtered, |d| {
                 let summary = self.filter_summary();
                 d.child(
-                    self.button("clear-filters", "清除筛选", cx, |s, _, _, cx| {
-                        s.clear_filters(cx)
-                    })
+                    self.button(
+                        "clear-filters",
+                        if self.popup.as_ref().is_some_and(|p| p.menu == Menu::Filter) {
+                            "当前筛选"
+                        } else {
+                            "清除筛选"
+                        },
+                        cx,
+                        |s, _, _, cx| s.clear_filters(cx),
+                    )
                     .h(px(24.))
                     .px(px(6.))
                     .gap(px(4.))
@@ -575,8 +567,8 @@ impl Viewer {
                         div()
                             .max_w(px((width - 432.).clamp(32., 164.)))
                             .truncate()
-                            .child(if width < 500. {
-                                "筛选".to_string()
+                            .child(if width < 500. && summary.chars().count() > 3 {
+                                "筛选".to_owned()
                             } else {
                                 summary
                             }),
