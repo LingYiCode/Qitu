@@ -67,7 +67,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libfontconfig1-dev libfreetype-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libwayland-dev \
-            libvulkan1 mesa-vulkan-drivers fonts-liberation tar gzip unzip
+            libvulkan1 mesa-vulkan-drivers fonts-liberation tar gzip unzip \
+            xvfb xauth dbus-daemon openbox xdotool
 
       - name: 安装 Rust 和 rustfmt
         shell: bash
@@ -90,6 +91,60 @@ jobs:
       - name: 构建 Linux 桌面包
         if: runner.os == 'Linux'
         run: npm run build:linux
+      - name: 启动 Linux 分发包并验证偏好设置窗口
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          tar -xzf dist/Qitu-Linux-x86_64.tar.gz -C "$work" Qitu/Qitu
+          cd "$work"
+          unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME
+          export HOME="$work" XDG_RUNTIME_DIR="$work" TMPDIR="$work" QITU_DATA_DIR="$work/data"
+          icds=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          test -r "${icds[0]}" || { echo '未找到 Mesa 软件 Vulkan 驱动' >&2; exit 1; }
+          export VK_DRIVER_FILES="${icds[0]}" LIBGL_ALWAYS_SOFTWARE=1 RUST_BACKTRACE=1
+          # xdotool may connect and exit before the app has opened its first X connection.
+          timeout -v -k 5s 80s xvfb-run -n 140 -a -e /dev/stderr -s '-noreset' dbus-run-session -- bash -euo pipefail <<'X11'
+            openbox --sm-disable &
+            wm=$!
+            ./Qitu/Qitu --demo &
+            app=$!
+            trap 'kill "$app" "$wm" 2>/dev/null || true' EXIT
+
+            wait_for_windows() {
+              while kill -0 "$app" 2>/dev/null; do
+                mapfile -t ids < <(xdotool search --onlyvisible --all --pid "$app" --class '^Qitu$')
+                if (( ${#ids[@]} == $1 )); then return; fi
+                # The main window can be mapped before the demo finishes loading.
+                if [[ $1 == 2 ]]; then xdotool windowfocus --sync "$main" key ctrl+comma; fi
+                sleep .3
+              done
+              echo '栖图在验收完成前退出' >&2
+              wait "$app"
+              exit 1
+            }
+
+            echo '等待栖图主窗口'
+            wait_for_windows 1
+            main=${ids[0]}
+            echo '使用 Ctrl+, 打开偏好设置'
+            wait_for_windows 2
+            prefs=${ids[0]}
+            if [[ $prefs == "$main" ]]; then prefs=${ids[1]}; fi
+            title=$(xdotool getwindowname "$prefs")
+            [[ $title == *偏好设置* ]] || { echo "意外的窗口标题 $title" >&2; exit 1; }
+            echo '使用 Esc 关闭偏好设置'
+            xdotool windowfocus --sync "$prefs" key Escape
+            wait_for_windows 1
+            [[ ${ids[0]} == "$main" ]] || { echo '栖图主窗口已关闭' >&2; exit 1; }
+            echo '使用 Alt+F4 正常退出栖图'
+            xdotool windowactivate --sync "$main" key alt+F4
+            wait "$app"
+            if compgen -G 'Qitu-demo-*' >/dev/null; then echo '示例库未清理' >&2; exit 1; fi
+          X11
       - name: 使用发布配置测试原生程序
         run: node scripts/test-release.mjs
       - run: git diff --exit-code
