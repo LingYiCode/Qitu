@@ -4,7 +4,11 @@ use gpui::{
     App, Bounds, ContentMask, Div, Pixels, RenderImage, Window, canvas, div, point, prelude::*, px,
 };
 use image::RgbaImage;
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+mod alpha;
 #[path = "tiles.rs"]
 mod tiles;
 use tiles::{BORDER, TILE};
@@ -45,8 +49,10 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn new(raw: RgbaImage, full: bool, cancel: &AtomicBool) -> Option<Arc<Self>> {
+    pub fn new(mut raw: RgbaImage, full: bool, cancel: &AtomicBool) -> Option<Arc<Self>> {
         let (width, height) = raw.dimensions();
+        // The upload copy is still contiguous here, including across tile seams.
+        alpha::extend(&mut raw, || cancel.load(Ordering::Relaxed))?;
         let parts = tiles::split(raw, full, cancel, |x, y, buffer| Piece {
             x,
             y,
