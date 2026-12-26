@@ -556,6 +556,7 @@ impl Viewer {
 
     pub(super) fn show_preview(&mut self, show: bool, cx: &mut Context<Self>) {
         self.peeking = false;
+        self.gif.clear(cx);
         self.preview = show && self.catalog.current().is_some();
         self.annotations = Default::default();
         self.reset_zoom();
@@ -854,6 +855,14 @@ impl Viewer {
                 self.sync_inputs(cx);
             }
             "f5" if once && self.preview => window.toggle_fullscreen(),
+            "p" | "n" if self.preview && !mods.shift && once => {
+                let command = if key == "p" {
+                    gif::Command::Toggle
+                } else {
+                    gif::Command::Step
+                };
+                self.gif_command(command, window, cx);
+            }
             "space" | "enter" if once => {
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();

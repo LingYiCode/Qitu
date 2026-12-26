@@ -30,6 +30,12 @@ enum Mode {
     Read(String),
 }
 
+impl Annotations {
+    pub(super) fn idle(&self) -> bool {
+        matches!(self.mode, Mode::Idle)
+    }
+}
+
 struct Drag {
     start: [f64; 2],
     region: Region,

@@ -135,6 +135,7 @@ impl Viewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.gif.pause();
         self.peeking = false;
         self.navigation.main_index =
             (menu == Menu::Main && anchor == Point::default()).then_some(0);
@@ -522,6 +523,7 @@ impl Viewer {
                         ("双击缩略图  /  空格", "打开大图，方向键切换图片"),
                         ("滚轮  /  双击大图", "围绕指针缩放、放大至两倍或还原"),
                         ("0  /  1", "适应窗口、原图像素（长边上限 4096）"),
+                        ("P  /  N", "播放或暂停 GIF、前进一帧"),
                         ("C  /  Enter", "框选图片区域，输入说明后保存标注"),
                         ("F5  /  Esc", "切换全屏、退出全屏或返回图库"),
                     ],

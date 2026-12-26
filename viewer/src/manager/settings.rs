@@ -150,6 +150,7 @@ impl Viewer {
         if !self.commit_input(window, cx) {
             return;
         }
+        self.gif.pause();
         self.popup = None;
         self.peeking = false;
         self.focus.focus(window, cx);

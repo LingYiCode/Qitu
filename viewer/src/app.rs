@@ -107,6 +107,15 @@ impl Viewer {
         false
     }
 
+    // Animation is only available in the manager's single-image preview.
+    fn gif_frame(&self) -> Option<crate::media::Load> {
+        None
+    }
+
+    fn gif_footer(&mut self, _: bool, _: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        None
+    }
+
     fn preview_annotations(
         &mut self,
         _: Option<Bounds<f32>>,

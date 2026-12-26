@@ -248,6 +248,7 @@ impl Viewer {
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
+        self.sync_gif(window, cx);
         let active = self.work.is_none() && self.catalog.library.is_some();
         let content = if !active {
             self.loading(cx).into_any_element()

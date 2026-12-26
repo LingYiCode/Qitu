@@ -15,6 +15,7 @@ name = "QituView"
 path = "src/main.rs"
 
 [dependencies]
+gif = "0.14.2"
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "ico", "tiff"] }
 jiff = "0.2.46"

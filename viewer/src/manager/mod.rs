@@ -32,6 +32,8 @@ mod demo;
 mod details;
 mod duplicates;
 mod gallery;
+mod gif;
+mod gif_worker;
 mod icons;
 mod input;
 mod menus;
@@ -210,6 +212,7 @@ pub struct Viewer {
     draft: Option<Field>,
     stale_press: bool,
     annotations: annotations::Annotations,
+    gif: gif::Player,
     motion: bool,
     prefs: Preferences,
     settings: settings::Connection,
@@ -298,6 +301,7 @@ impl Viewer {
             draft: None,
             stale_press: false,
             annotations: Default::default(),
+            gif: Default::default(),
             motion: !prefs.reduce_motion && motion_allowed(),
             theme: Theme::new(prefs.dark),
             view: View::parse(&prefs.layout),
@@ -357,8 +361,11 @@ impl Viewer {
             }
         })
         .detach();
-        cx.on_release(|s, _| s.preference_writer.flush(&s.prefs))
-            .detach();
+        cx.on_release(|s, cx| {
+            s.gif.clear(cx);
+            s.preference_writer.flush(&s.prefs);
+        })
+        .detach();
         cx.observe_window_appearance(window, |s, w, cx| {
             if settings::sync_system_theme(&mut s.prefs, w.appearance()) {
                 s.theme = Theme::new(s.prefs.dark);
@@ -385,10 +392,18 @@ impl Viewer {
         window.on_window_should_close(cx, move |_, cx| {
             weak.update(cx, Self::can_close).unwrap_or(true)
         });
+        cx.observe_window_visibility(window, |s, visibility, _, cx| {
+            if !visibility.is_visible() {
+                s.gif.pause();
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe_window_activation(window, |s, w, cx| {
             if w.is_window_active() {
                 s.refresh_motion();
             } else {
+                s.gif.pause();
                 cx.stop_active_drag(w);
                 s.finish_panel_drag(true, cx);
                 s.peeking = false;
@@ -445,7 +460,11 @@ impl Viewer {
     }
 
     fn refresh_motion(&mut self) {
-        self.motion = !self.prefs.reduce_motion && motion_allowed();
+        let motion = !self.prefs.reduce_motion && motion_allowed();
+        if self.motion && !motion {
+            self.gif.pause();
+        }
+        self.motion = motion;
         if !self.motion {
             self.transition = None;
         }

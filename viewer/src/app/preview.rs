@@ -136,7 +136,9 @@ impl Viewer {
         } else {
             pixels.next_multiple_of(320).clamp(1280, 2560)
         };
-        let result = self.images.get(id, item, edge, settling, window, cx);
+        let frame = self.gif_frame();
+        let animated = frame.is_some();
+        let result = frame.unwrap_or_else(|| self.images.get(id, item, edge, settling, window, cx));
         let pending = matches!(result, Load::Pending);
         if pending && ahead != id && matches!(self.images.thumbnail(id), Some(Load::Ready(..))) {
             // During a key repeat, prepare just the next thumbnail in the current direction.
@@ -154,6 +156,7 @@ impl Viewer {
         } else {
             result
         };
+        let ready = !pending && !thumbnail_only && matches!(result, Load::Ready(..));
         let mut photo_bounds = None;
         let content = match result {
             Load::Ready(image, w, h) => {
@@ -195,7 +198,7 @@ impl Viewer {
                 };
                 photo_bounds = Some(bounds);
                 let photo = image.draw(bounds);
-                if self.motion && !self.rapid && !pending {
+                if self.motion && !self.rapid && !pending && !animated {
                     photo
                         .with_animation(
                             ("picture", id),
@@ -334,6 +337,17 @@ impl Viewer {
             )
             .child(content)
             .children(annotations);
+        let right = self.gif_footer(ready, cx).unwrap_or_else(|| {
+            div()
+                .truncate()
+                .text_right()
+                .child(if width >= 880. {
+                    super::PREVIEW_HINT
+                } else {
+                    "Esc 返回"
+                })
+                .into_any_element()
+        });
         let footer = div()
             .flex_none()
             .h(px(34.))
@@ -343,7 +357,7 @@ impl Viewer {
             .items_center()
             .text_size(px(13.))
             .text_color(rgb(0xbfc5db))
-            .child(div().flex_1().child(dimensions))
+            .child(div().flex_1().min_w_0().truncate().child(dimensions))
             .child(tool(
                 "previous",
                 "上一张",
@@ -392,11 +406,7 @@ impl Viewer {
                 navigate(|s, _| s.select(s.catalog.selected + 1)),
                 cx,
             ))
-            .child(div().flex_1().text_right().child(if width >= 880. {
-                super::PREVIEW_HINT
-            } else {
-                "Esc 返回"
-            }));
+            .child(div().flex_1().min_w_0().child(right));
         div()
             .size_full()
             .bg(rgb(0x161822))

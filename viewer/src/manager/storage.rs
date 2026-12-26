@@ -184,6 +184,7 @@ impl Viewer {
         if self.work.is_some() || self.save_input(cx) != controls::Commit::Ready {
             return;
         }
+        self.gif.clear(cx);
         self.popup = None;
         self.notice = None;
         self.problem = None;
@@ -268,6 +269,7 @@ impl Viewer {
         if self.work.is_some() {
             return;
         }
+        self.gif.pause();
         self.popup = None;
         let session = self.catalog.session;
         // A native folder picker need not block input to the main window.
@@ -373,6 +375,7 @@ impl Viewer {
         if self.work.is_some() {
             return;
         }
+        self.gif.clear(cx);
         let Some(mut lib) = self.catalog.library.take() else {
             return;
         };

@@ -3482,6 +3482,7 @@ dependencies = [
  "async-channel",
  "embed-resource",
  "futures-lite",
+ "gif",
  "gpui",
  "gpui_platform_linux",
  "gpui_platform_windows",

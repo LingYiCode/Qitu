@@ -307,11 +307,11 @@ fn analyze_batch(
 fn stage(
     root: &Path,
     source: &Path,
-    id: &str,
+    (id, index): (&str, usize),
     data: Vec<u8>,
     files: &mut Vec<Pending>,
-    index: usize,
     thumbs: &SyncSender<Thumbnail>,
+    cancel: &AtomicBool,
 ) -> Result<Option<Asset>, String> {
     let ext = match image::guess_format(&data) {
         Err(_) if svg(source) => "svg",
@@ -351,11 +351,15 @@ fn stage(
         })?;
         Some(pending)
     };
-    let token = Arc::new(AtomicBool::new(false));
-    let picture = if ext == "svg" {
-        super::svg::render(&data, 512, &token)
+    let picture = if ext == "gif" {
+        decode::gif_cover::decode(std::io::Cursor::new(data), 512, cancel)
     } else {
-        decode::load_bytes(data, 512, &token)
+        let token = Arc::new(AtomicBool::new(false));
+        if ext == "svg" {
+            super::svg::render(&data, 512, &token)
+        } else {
+            decode::load_bytes(data, 512, &token)
+        }
     };
     let Ok(mut picture) = picture else {
         return Ok(None);
@@ -483,15 +487,22 @@ impl Library {
                             if ids.len() >= MAX_ITEMS {
                                 return Err("素材库已达到 20 万项上限。".into());
                             }
-                            stage(&self.root, path, &id, data, &mut files, ids.len(), thumbs)?.map(
-                                |a| {
-                                    let index = ids.len();
-                                    ids.insert(id, index);
-                                    stats.added += 1;
-                                    stats.first.get_or_insert(index);
-                                    (index, a, true)
-                                },
-                            )
+                            let index = ids.len();
+                            stage(
+                                &self.root,
+                                path,
+                                (&id, index),
+                                data,
+                                &mut files,
+                                thumbs,
+                                cancel,
+                            )?
+                            .map(|a| {
+                                ids.insert(id, index);
+                                stats.added += 1;
+                                stats.first.get_or_insert(index);
+                                (index, a, true)
+                            })
                         };
                         if let Some((index, mut row, new)) = item {
                             let changed = attach(
@@ -508,6 +519,9 @@ impl Library {
                                 row.modified = now();
                                 changes.insert(index, row);
                             }
+                        } else if cancel.load(Ordering::Relaxed) {
+                            stats.cancelled = true;
+                            break;
                         } else {
                             stats.skipped += 1;
                         }

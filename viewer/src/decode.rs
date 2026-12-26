@@ -19,6 +19,10 @@ use zune_jpeg::{
     zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
 };
 
+pub(crate) mod gif_cover;
+mod gif_stream;
+pub use gif_stream::GifStream;
+
 pub const THUMB_EDGE: u32 = 256;
 pub const PREVIEW_EDGE: u32 = 4096;
 const FILE_LIMIT: u64 = 64 * 1024 * 1024;
@@ -36,6 +40,8 @@ pub struct Picture {
 pub enum Failure {
     Missing,
     TooLarge,
+    /// Another valid GIF frame exists beyond this pass's playback budget.
+    GifPassLimit,
     Corrupt,
     Cancelled,
 }
@@ -44,6 +50,7 @@ impl Failure {
         match self {
             Self::Missing => "文件不存在或无法读取",
             Self::TooLarge => "图片超过解码限制",
+            Self::GifPassLimit => "GIF 播放已达上限",
             Self::Corrupt => "无法解码，文件可能已损坏",
             Self::Cancelled => "已取消读取",
         }
@@ -173,8 +180,7 @@ fn jpeg(input: Vec<u8>, edge: u32, cancel: &Arc<AtomicBool>) -> Result<Picture, 
     finish(image, (w, h), orientation, edge, native, cancel)
 }
 
-fn decode(path: &Path, edge: u32, cancel: &Arc<AtomicBool>) -> Result<Picture, Failure> {
-    checked(cancel)?;
+fn open_file(path: &Path) -> Result<(File, fs::Metadata), Failure> {
     let metadata = fs::symlink_metadata(path).map_err(|_| Failure::Missing)?;
     if !metadata.is_file() || redirected(&metadata) {
         return Err(Failure::Missing);
@@ -183,6 +189,12 @@ fn decode(path: &Path, edge: u32, cancel: &Arc<AtomicBool>) -> Result<Picture, F
         return Err(Failure::TooLarge);
     }
     let file = File::open(path).map_err(|_| Failure::Missing)?;
+    Ok((file, metadata))
+}
+
+fn decode(path: &Path, edge: u32, cancel: &Arc<AtomicBool>) -> Result<Picture, Failure> {
+    checked(cancel)?;
+    let (file, metadata) = open_file(path)?;
     if path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
@@ -238,10 +250,12 @@ fn raster(
     edge: u32,
     cancel: &AtomicBool,
 ) -> Result<Picture, Failure> {
+    if format == ImageFormat::Gif {
+        return gif_cover::decode(input, edge, cancel);
+    }
     if !matches!(
         format,
         ImageFormat::Png
-            | ImageFormat::Gif
             | ImageFormat::WebP
             | ImageFormat::Bmp
             | ImageFormat::Ico
@@ -316,6 +330,12 @@ fn reduce_bgra(
 
 // Base the aspect ratio on the original dimensions. Reduced IDCT rounds
 // both axes up and can otherwise add a pixel to a portrait or panorama.
+fn reduced_size(w: u32, h: u32, edge: u32) -> Option<(u32, u32)> {
+    let long = w.max(h);
+    let fit = |n: u32| ((n * edge + long / 2) / long).max(1);
+    (long > edge).then(|| (fit(w), fit(h)))
+}
+
 fn finish(
     mut image: DynamicImage,
     (w, h): (u32, u32),
@@ -325,22 +345,19 @@ fn finish(
     cancel: &AtomicBool,
 ) -> Result<Picture, Failure> {
     checked(cancel)?;
-    let long = w.max(h);
-    if long > edge {
-        let fit = |n: u32| ((n * edge + long / 2) / long).max(1);
-        let (tw, th) = (fit(w), fit(h));
-        if image.width() != tw || image.height() != th {
-            image = match image {
-                DynamicImage::ImageRgba8(src)
-                    if native
-                        && (tw..=tw * 2).contains(&src.width())
-                        && (th..=th * 2).contains(&src.height()) =>
-                {
-                    DynamicImage::ImageRgba8(reduce_bgra(src, tw, th, cancel)?)
-                }
-                other => other.thumbnail_exact(tw, th),
-            };
-        }
+    if let Some((tw, th)) = reduced_size(w, h, edge)
+        && (image.width() != tw || image.height() != th)
+    {
+        image = match image {
+            DynamicImage::ImageRgba8(src)
+                if native
+                    && (tw..=tw * 2).contains(&src.width())
+                    && (th..=th * 2).contains(&src.height()) =>
+            {
+                DynamicImage::ImageRgba8(reduce_bgra(src, tw, th, cancel)?)
+            }
+            other => other.thumbnail_exact(tw, th),
+        };
     }
     checked(cancel)?;
     image.apply_orientation(orientation);
@@ -417,9 +434,9 @@ mod tests {
         time::Instant,
     };
 
-    struct Input(PathBuf);
+    pub(super) struct Input(pub(super) PathBuf);
     impl Input {
-        fn new(data: &[u8]) -> Self {
+        pub(super) fn new(data: &[u8]) -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let path = std::env::temp_dir().join(format!(
                 "qitu-decode-{}-{}",
@@ -429,7 +446,7 @@ mod tests {
             File::create_new(&path).unwrap().write_all(data).unwrap();
             Self(path)
         }
-        fn load(&self, edge: u32) -> Result<Picture, Failure> {
+        pub(super) fn load(&self, edge: u32) -> Result<Picture, Failure> {
             load(&self.0, None, edge, &Arc::new(AtomicBool::new(false)))
         }
     }
