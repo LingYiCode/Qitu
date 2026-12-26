@@ -8,9 +8,15 @@ use super::{
 use icu_normalizer::ComposingNormalizer;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, HashMap, HashSet},
+};
 
 const DAY: u64 = 86_400_000;
+
+#[cfg(test)]
+mod regression;
 
 pub(super) fn normalize(text: &str) -> String {
     ComposingNormalizer::new_nfkc()
@@ -419,15 +425,17 @@ impl Library {
         counts
     }
 
+    fn name_order(&self, a: usize, b: usize, rank: Ordering, descending: bool) -> Ordering {
+        (if descending { rank.reverse() } else { rank })
+            .then_with(|| self.assets[b].created.cmp(&self.assets[a].created))
+            .then_with(|| a.cmp(&b))
+    }
+
     fn sort_names(&self, ids: &mut [usize], descending: bool) {
         if ids.len() < 2 {
             return;
         }
-        let order = |a: usize, b: usize, rank: std::cmp::Ordering| {
-            (if descending { rank.reverse() } else { rank })
-                .then_with(|| self.assets[b].created.cmp(&self.assets[a].created))
-                .then_with(|| a.cmp(&b))
-        };
+        let order = |a, b, rank| self.name_order(a, b, rank, descending);
         let fallback = |list: &mut [usize]| {
             list.sort_unstable_by(|&a, &b| {
                 order(a, b, compare_names(self.text.name(a), self.text.name(b)))
@@ -463,6 +471,52 @@ impl Library {
         }
     }
 
+    fn nearest(
+        &self,
+        ids: impl Iterator<Item = usize>,
+        seed: &Asset,
+        tie: impl Fn(usize, usize) -> Ordering,
+    ) -> Vec<usize> {
+        const KEEP: usize = 100;
+        const BATCH: usize = KEEP * 4;
+        let hash = |a: &Asset| u64::from_str_radix(&a.fingerprint, 16).unwrap_or(0);
+        let color = |a: &Asset| a.colors.first().and_then(|v| rgb(v));
+        let seed_hash = hash(seed);
+        let seed_color = color(seed);
+        type Row = (u32, usize);
+        let compare = |a: &Row, b: &Row| a.0.cmp(&b.0).then_with(|| tie(a.1, b.1));
+        let mut best = Vec::with_capacity(BATCH);
+        let mut cutoff = None;
+        for i in ids {
+            let a = &self.assets[i];
+            let bits = (seed_hash ^ hash(a)).count_ones() as f32;
+            // Color distance can only increase this score. A tie at the
+            // threshold can still win on the active sort and catalog order.
+            if cutoff.is_some_and(|(score, _)| bits.to_bits() > score) {
+                continue;
+            }
+            let d = seed_color
+                .and_then(|s| color(a).map(|p| distance(s, p).sqrt()))
+                .unwrap_or(20.0);
+            let row = ((bits + d * 0.4).to_bits(), i);
+            if cutoff
+                .as_ref()
+                .is_some_and(|last| !compare(&row, last).is_lt())
+                || a.id == seed.id
+            {
+                continue;
+            }
+            best.push(row);
+            if best.len() == BATCH {
+                let (_, last, _) = best.select_nth_unstable_by(KEEP - 1, compare);
+                cutoff = Some(*last);
+                best.truncate(KEEP);
+            }
+        }
+        best.sort_unstable_by(compare);
+        best.into_iter().take(KEEP).map(|(_, i)| i).collect()
+    }
+
     pub fn query(&self, q: &Query) -> Vec<usize> {
         let since = now().saturating_sub(7 * DAY);
         let current = Test::new(q, &self.folders, None, since);
@@ -481,26 +535,20 @@ impl Library {
             .as_ref()
             .map(|(q, f)| Test::new(q, &self.folders, Some(f), since));
         let trash = q.trash || extra.as_ref().is_some_and(|test| test.q.trash);
-        let mut ids: Vec<_> = self
-            .assets
-            .iter()
-            .enumerate()
-            .filter_map(|(i, a)| {
-                ((a.removed != 0) == trash
-                    && current.matches(a, &self.text, i)
-                    && extra.as_ref().is_none_or(|f| f.matches(a, &self.text, i)))
-                .then_some(i)
-            })
-            .collect();
+        let matches = self.assets.iter().enumerate().filter_map(|(i, a)| {
+            ((a.removed != 0) == trash
+                && current.matches(a, &self.text, i)
+                && extra.as_ref().is_none_or(|f| f.matches(a, &self.text, i)))
+            .then_some(i)
+        });
         let similar = if !q.similar.is_empty() {
             q.similar.as_str()
         } else {
             extra.as_ref().map_or("", |test| test.q.similar.as_str())
         };
-        if q.sort == Sort::Name {
-            self.sort_names(&mut ids, q.descending);
-        } else {
-            let key = |a: &Asset| match q.sort {
+        let key = |i: usize| {
+            let a = &self.assets[i];
+            let v = match q.sort {
                 Sort::Created if trash => a.removed,
                 Sort::Created => a.created,
                 Sort::Modified => a.modified,
@@ -509,28 +557,25 @@ impl Library {
                 Sort::Area => u64::from(a.entry.width) * u64::from(a.entry.height),
                 Sort::Name => unreachable!(),
             };
-            ids.sort_by_key(|&i| {
-                let a = &self.assets[i];
-                let v = key(a);
-                (if q.descending { !v } else { v }, !a.created)
-            });
-        }
-        // Equal similarity scores keep the active sort order.
+            (if q.descending { !v } else { v }, !a.created)
+        };
         if !similar.is_empty()
             && let Some(seed) = self.assets.iter().find(|a| a.id == similar)
         {
-            let hash = |a: &Asset| u64::from_str_radix(&a.fingerprint, 16).unwrap_or(0);
-            let color = |a: &Asset| a.colors.first().and_then(|v| rgb(v));
-            let (seed_hash, seed_color) = (hash(seed), color(seed));
-            ids.retain(|&i| self.assets[i].id != similar);
-            ids.sort_by_cached_key(|&i| {
-                let a = &self.assets[i];
-                let d = seed_color
-                    .zip(color(a))
-                    .map_or(20.0, |(a, b)| distance(a, b).sqrt());
-                (((seed_hash ^ hash(a)).count_ones() as f32) + d * 0.4).to_bits()
+            return self.nearest(matches, seed, |a, b| {
+                if q.sort == Sort::Name {
+                    let rank = compare_names(self.text.name(a), self.text.name(b));
+                    self.name_order(a, b, rank, q.descending)
+                } else {
+                    key(a).cmp(&key(b)).then_with(|| a.cmp(&b))
+                }
             });
-            ids.truncate(100);
+        }
+        let mut ids: Vec<_> = matches.collect();
+        if q.sort == Sort::Name {
+            self.sort_names(&mut ids, q.descending);
+        } else {
+            ids.sort_by_key(|&i| key(i));
         }
         ids
     }
