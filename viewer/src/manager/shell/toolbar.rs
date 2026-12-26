@@ -11,20 +11,34 @@ const FIELD_WIDTH: f32 = 80.;
 struct GalleryTools {
     field_width: f32,
     summary_width: f32,
+    parent_width: f32,
 }
 
 impl GalleryTools {
     fn new(width: f32, filtered: bool) -> Self {
-        let field_width = if width >= if filtered { 560. } else { 496. } {
+        let full_width = if filtered { 560. } else { 496. };
+        let field_width = if width >= full_width {
             FIELD_WIDTH
         } else if filtered && width < 444. {
             TOOL_SIZE
         } else {
             54.
         };
+        let summary_width = (width - 478.).clamp(28., 156.);
+        let filter = if filtered {
+            summary_width + 28. + TOOL_GAP
+        } else {
+            0.
+        };
+        let order = TOOL_SIZE + 1. + field_width;
+        let scope = width - 2. * INSET - VIEWS_WIDTH - 2. * TOOL_GAP - order - filter;
+        // Keep four Chinese characters and a six-digit count beside the
+        // crumb. Below two readable characters, use a folder icon instead.
+        let parent_width = (scope - 60. - 48. - 2. * TOOL_GAP - 24.).clamp(0., 156.);
         Self {
             field_width,
-            summary_width: (width - 478.).clamp(28., 156.),
+            summary_width,
+            parent_width,
         }
     }
 }
@@ -89,7 +103,7 @@ impl TopLayout {
 }
 
 impl Viewer {
-    fn title(&self) -> String {
+    fn title(&self, folder: Option<usize>) -> String {
         let q = &self.query;
         let lib = self.catalog.library();
         if !q.text.is_empty() {
@@ -116,10 +130,8 @@ impl Viewer {
         if !q.tags.is_empty() {
             return q.tags.join("、");
         }
-        if !q.folder.is_empty()
-            && let Some(f) = lib.folders.iter().find(|f| f.id == q.folder)
-        {
-            return f.name.clone();
+        if let Some(index) = folder {
+            return lib.folders[index].name.clone();
         }
         if !q.smart.is_empty()
             && let Some(f) = lib.smart.iter().find(|f| f.id == q.smart)
@@ -127,6 +139,76 @@ impl Viewer {
             return f.name.clone();
         }
         "全部素材".into()
+    }
+
+    fn scope_heading(&mut self, tools: &GalleryTools, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let lib = self.catalog.library();
+        let location = self
+            .navigation
+            .locate_folder(&lib.folders, &self.query.folder);
+        let title = self.title(location.map(|(index, _)| index));
+        let parent = location.and_then(|(index, parent)| {
+            if self.query.text.is_empty() && self.query.tags.is_empty() {
+                parent
+            } else {
+                Some(index)
+            }
+        });
+        let hint = match parent {
+            Some(i) => format!("{} / {title}", lib.folders[i].name),
+            None => title.clone(),
+        };
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(TOOL_GAP))
+            .when_some(parent, |d, i| {
+                let name = &lib.folders[i].name;
+                let label = format!("返回文件夹「{name}」");
+                let show_name = tools.parent_width >= 44.;
+                d.child(
+                    self.button("parent-folder", label.clone(), cx, move |s, _, _, cx| {
+                        let id = s.catalog.library().folders[i].id.clone();
+                        s.browse(|q| q.folder = id, cx)
+                    })
+                    .workspace_tip(self, label)
+                    .h(px(TOOL_SIZE))
+                    .px(px(4.))
+                    .gap(px(4.))
+                    .rounded(px(5.))
+                    .text_color(rgb(t.muted))
+                    .when(show_name, |d| {
+                        d.child(
+                            div()
+                                .max_w(px(tools.parent_width))
+                                .truncate()
+                                .child(name.clone()),
+                        )
+                        .child(icon("chevron-right", 12., t.muted))
+                    })
+                    .when(!show_name, |d| d.child(icon("folder-open", 16., t.muted))),
+                )
+            })
+            .child(
+                div()
+                    .id("scope-title")
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .workspace_tip(self, hint)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(12.))
+                    .text_color(rgb(t.muted))
+                    .child(self.catalog.visible.len().to_string()),
+            )
     }
 
     fn brand(&self, layout: TopLayout, sidebar: bool, cx: &mut Context<Self>) -> Div {
@@ -163,16 +245,6 @@ impl Viewer {
                 ),
             )
             .child(div().flex_1())
-            .when(sidebar, |d| {
-                d.child(
-                    self.button("new-folder", "新建文件夹", cx, |s, e, w, cx| {
-                        s.show_menu(Menu::Folder, e.position(), w, cx)
-                    })
-                    .size(px(30.))
-                    .workspace_tip(self, "新建文件夹")
-                    .child(icon("larger", 18., t.muted)),
-                )
-            })
             .child(
                 self.tool("left-panel", "侧栏", false, cx, |s, w, cx| {
                     s.toggle_sidebar(w, cx)
@@ -569,11 +641,10 @@ impl Viewer {
             .child(sort)
     }
 
-    pub(super) fn toolbar(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn toolbar(&mut self, width: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let filtered = self.query.has_media_filters();
         let tools = GalleryTools::new(width, filtered);
-        let title = self.title();
         let views = [
             (View::Grid, "网格"),
             (View::Justified, "自适应"),
@@ -612,31 +683,7 @@ impl Viewer {
             .items_center()
             .gap(px(TOOL_GAP))
             .px(px(INSET))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(TOOL_GAP))
-                    .child(
-                        div()
-                            .id("scope-title")
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .workspace_tip(self, title.clone())
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(12.))
-                            .text_color(rgb(t.muted))
-                            .child(self.catalog.visible.len().to_string()),
-                    ),
-            )
+            .child(self.scope_heading(&tools, cx))
             .when(filtered, |d| {
                 let summary = self.filter_summary();
                 d.child(
@@ -758,6 +805,12 @@ mod tests {
                 };
                 let order = TOOL_SIZE + 1. + tools.field_width;
                 let left = width - 2. * INSET - VIEWS_WIDTH - order - filter - 2. * TOOL_GAP;
+                let crumb = if tools.parent_width >= 44. {
+                    tools.parent_width
+                } else {
+                    0.
+                };
+                assert!(left - crumb - 24. - TOOL_GAP >= 30. + TOOL_GAP + 48.);
                 assert!(
                     left >= 60. + TOOL_GAP + 48.,
                     "width={width}, filtered={filtered}"

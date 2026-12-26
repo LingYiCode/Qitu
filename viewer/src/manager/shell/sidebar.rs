@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use gpui::{ScrollStrategy, UniformListScrollHandle, uniform_list};
+use qitu_view::organizer::Folder;
 use std::ops::Range;
 
 const ROW: f32 = 30.;
@@ -23,6 +24,8 @@ pub(in crate::app) struct Navigation {
     visible: Option<Vec<usize>>,
     tree_len: usize,
     active_folder: String,
+    folder_index: Option<usize>,
+    parent_index: Option<usize>,
     scroll: UniformListScrollHandle,
     pub(in crate::app) main_index: Option<usize>,
 }
@@ -35,6 +38,27 @@ struct Sections {
 }
 
 impl Navigation {
+    // Resolve once per navigation even when the sidebar is hidden. Verify
+    // IDs before reusing indices after a deletion, undo, or library switch.
+    pub(super) fn locate_folder(
+        &mut self,
+        folders: &[Folder],
+        id: &str,
+    ) -> Option<(usize, Option<usize>)> {
+        let resolve = |cached: Option<usize>, target: &str| {
+            if target.is_empty() {
+                return None;
+            }
+            cached
+                .filter(|&i| folders.get(i).is_some_and(|f| f.id == target))
+                .or_else(|| folders.iter().position(|f| f.id == target))
+        };
+        self.folder_index = resolve(self.folder_index, id);
+        let index = self.folder_index?;
+        self.parent_index = resolve(self.parent_index, &folders[index].parent);
+        Some((index, self.parent_index))
+    }
+
     fn reindex(&mut self, catalog: &Catalog) {
         self.tree_len = catalog.folders.len();
         self.visible = (!self.closed.is_empty()).then(|| {
@@ -188,35 +212,22 @@ impl Viewer {
     fn heading(&self, section: Section, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let lib = self.catalog.library();
-        let (name, count, add, action, symbol) = match section {
+        let (name, count, add, action) = match section {
             Section::Smart => (
                 "智能文件夹",
                 lib.smart.len(),
                 "保存为智能文件夹",
                 Menu::Smart,
-                "larger",
             ),
-            Section::Folders => (
-                "文件夹",
-                lib.folders.len(),
-                "新建文件夹",
-                Menu::Folder,
-                "larger",
-            ),
+            Section::Folders => ("文件夹", lib.folders.len(), "新建文件夹", Menu::Folder),
             Section::Tags => (
                 "标签",
                 self.counts.as_ref().unwrap().tags.len(),
-                "查找标签和文件夹",
+                "",
                 Menu::Quick,
-                "quick",
             ),
         };
         let folded = self.navigation.folded[section as usize];
-        let label = if self.prefs.show_counts {
-            format!("{name}  {count}")
-        } else {
-            name.to_owned()
-        };
         let title = self
             .button(
                 ("section", section as usize),
@@ -234,8 +245,8 @@ impl Viewer {
             .flex_1()
             .h(px(26.))
             .rounded(px(4.))
-            .pl(px(4.))
-            .gap(px(4.))
+            .px(px(4.))
+            .gap(px(6.))
             .text_size(px(12.))
             .text_color(rgb(t.muted))
             .child(icon(
@@ -247,7 +258,17 @@ impl Viewer {
                 12.,
                 t.muted,
             ))
-            .child(div().flex_1().truncate().child(label));
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(name),
+            )
+            .when(self.prefs.show_counts, |d| {
+                d.child(self.nav_count(count, false))
+            });
         div()
             .flex()
             .items_center()
@@ -255,18 +276,21 @@ impl Viewer {
             .h(px(ROW))
             .pt(px(4.))
             .child(title)
-            .child(
-                self.button(
-                    ("section-add", section as usize),
-                    add,
-                    cx,
-                    move |s, e, w, cx| s.show_menu(action, e.position(), w, cx),
+            .when(section != Section::Tags, |d| {
+                d.child(
+                    self.button(
+                        ("section-add", section as usize),
+                        add,
+                        cx,
+                        move |s, e, w, cx| s.show_menu(action, e.position(), w, cx),
+                    )
+                    .size(px(26.))
+                    .rounded(px(4.))
+                    .workspace_tip(self, add)
+                    .child(icon("larger", 15., t.muted)),
                 )
-                .size(px(26.))
-                .rounded(px(4.))
-                .workspace_tip(self, add)
-                .child(icon(symbol, 15., t.muted)),
-            )
+            })
+            .when(section == Section::Tags, |d| d.pr(px(26.)))
             .into_any_element()
     }
 
@@ -515,9 +539,27 @@ impl Viewer {
                 s.show_menu(Menu::Quick, e.position(), w, cx)
             })
             .aria_keyshortcuts("J")
+            .aria_expanded(self.menu_open(Menu::Quick))
             .workspace_tip(self, "快速切换文件夹或标签    J")
-            .size(px(30.))
-            .child(icon("quick", 16., t.muted));
+            .h(px(30.))
+            .px(px(7.))
+            .gap(px(5.))
+            .rounded(px(5.))
+            .child(icon("quick", 16., t.muted))
+            .when(width >= 208., |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(17.))
+                        .rounded(px(4.))
+                        .bg(rgb(t.soft))
+                        .text_size(px(12.))
+                        .text_color(rgb(t.muted))
+                        .child("J"),
+                )
+            });
         let list = uniform_list(
             "nav-rows",
             rows.len,
@@ -599,7 +641,51 @@ impl Viewer {
                     .h(px(SCOPES as f32 * ROW))
                     .children((0..SCOPES).map(|i| self.scope_row(i, cx))),
             )
-            .child(div().flex_1().min_h_0().overflow_hidden().child(list))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .mt(px(4.))
+                    .border_t_1()
+                    .border_color(rgb(t.line))
+                    .overflow_hidden()
+                    .child(list),
+            )
             .child(tools)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(id: &str, parent: &str) -> Folder {
+        Folder {
+            id: id.into(),
+            parent: parent.into(),
+            name: "设计".into(),
+        }
+    }
+
+    #[test]
+    fn duplicate_labels_follow_the_selected_folder_id_after_reordering() {
+        let mut nav = Navigation::default();
+        let mut folders = [folder("a", ""), folder("b", "a"), folder("c", "a")];
+        assert_eq!(nav.locate_folder(&folders, "b"), Some((1, Some(0))));
+        folders.rotate_left(1);
+        assert_eq!(nav.locate_folder(&folders, "b"), Some((0, Some(2))));
+        assert_eq!(nav.locate_folder(&folders[..2], "b"), Some((0, None)));
+        assert_eq!(nav.locate_folder(&[], "b"), None);
+    }
+
+    #[test]
+    fn changing_parent_or_returning_to_root_drops_the_stale_crumb() {
+        let mut nav = Navigation::default();
+        let mut folders = [folder("a", ""), folder("b", "a"), folder("c", "")];
+        assert_eq!(nav.locate_folder(&folders, "b"), Some((1, Some(0))));
+        folders[1].parent = "c".into();
+        assert_eq!(nav.locate_folder(&folders, "b"), Some((1, Some(2))));
+        assert_eq!(nav.locate_folder(&folders, "c"), Some((2, None)));
+        assert_eq!(nav.locate_folder(&folders, ""), None);
     }
 }
