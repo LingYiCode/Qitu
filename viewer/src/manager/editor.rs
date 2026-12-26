@@ -112,7 +112,7 @@ impl Editor {
     }
 
     pub fn replace_suffix(&mut self, start: usize, value: &str) -> bool {
-        if self.marked.is_some() || !self.line.value.is_char_boundary(start) {
+        if !self.at_end() || !self.line.value.is_char_boundary(start) {
             return false;
         }
         let range = self.line.to_utf16(start..self.line.value.len());
@@ -203,6 +203,25 @@ mod tests {
         assert_eq!(editor.line.value, "🌄, 旅途；风");
         assert!(editor.history(true));
         assert_eq!(editor.line.value, "🌄, 旅途；风景摄影，");
+    }
+
+    #[test]
+    fn completion_cannot_overwrite_the_last_tag_while_editing_elsewhere() {
+        let draft = "旅行，风";
+        let start = "旅行，".len();
+        let mut editor = Editor::new(draft);
+        for (anchor, caret) in [(0, 0), (0, "旅行".len()), (start, draft.len())] {
+            editor.line.select(anchor, caret);
+            assert!(!editor.replace_suffix(start, "风景摄影，"));
+            assert_eq!(editor.line.value, draft);
+            assert_eq!((editor.line.anchor, editor.line.caret), (anchor, caret));
+            assert!(!editor.history(false));
+        }
+        editor.line.move_to(draft.len(), false);
+        assert!(editor.replace_suffix(start, "风景摄影，"));
+        assert_eq!(editor.line.value, "旅行，风景摄影，");
+        assert!(editor.history(false));
+        assert_eq!(editor.line.value, draft);
     }
 
     #[test]

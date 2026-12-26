@@ -149,17 +149,17 @@ impl Counts {
     pub(super) fn replace_tags(&mut self, old: &[String], new: &[String]) -> Option<()> {
         self.untagged =
             self.untagged.checked_sub(usize::from(old.is_empty()))? + usize::from(new.is_empty());
-        // Appends usually keep all existing tags. Counts use the exact saved
-        // spelling (including legacy duplicates), not the normalized edit key.
-        let common = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-        for tag in &old[common..] {
+        // A repeated spelling only leaves the sidebar on its last removal.
+        let old: HashSet<_> = old.iter().collect();
+        let new: HashSet<_> = new.iter().collect();
+        for &tag in old.difference(&new) {
             let count = self.tags.get_mut(tag)?;
             *count = count.checked_sub(1)?;
             if *count == 0 {
                 self.tags.remove(tag);
             }
         }
-        for tag in &new[common..] {
+        for &tag in new.difference(&old) {
             if let Some(count) = self.tags.get_mut(tag) {
                 *count += 1;
             } else {
@@ -551,7 +551,10 @@ impl Library {
     ) -> Result<bool, String> {
         let rating_or_favorite = matches!(edit, Edit::Favorite(_) | Edit::Rating(_));
         let tags = ids.len() <= 128
-            && matches!(edit, Edit::Tags(_) | Edit::AddTags(_) | Edit::RemoveTags(_));
+            && matches!(
+                edit,
+                Edit::Tags(_) | Edit::AddTags(_) | Edit::RemoveTags(_) | Edit::RemoveTagAt { .. }
+            );
         let changed = self.apply(ids, edit)?;
         if let Some(counts) = counts {
             if rating_or_favorite {
@@ -610,7 +613,7 @@ impl Library {
             .map(|f| (f.id.as_str(), f.parent.as_str()))
             .collect();
         let mut seen = HashSet::new();
-        let mut tags: HashMap<&str, usize> = HashMap::new();
+        let mut tags: HashMap<&str, (usize, usize)> = HashMap::new();
         let mut folders: HashMap<&str, usize> = HashMap::new();
         let since = now().saturating_sub(7 * DAY);
         for a in &self.assets {
@@ -624,7 +627,13 @@ impl Library {
             counts.untagged += usize::from(a.tags.is_empty());
             counts.unfiled += usize::from(a.folders.is_empty());
             for tag in &a.tags {
-                *tags.entry(tag).or_default() += 1;
+                // The one-based live row number lets us count each spelling
+                // once per asset without allocating a set for every row.
+                let (count, last) = tags.entry(tag).or_default();
+                if *last != counts.all {
+                    *last = counts.all;
+                    *count += 1;
+                }
             }
             seen.clear();
             for folder in &a.folders {
@@ -635,7 +644,10 @@ impl Library {
                 }
             }
         }
-        counts.tags = tags.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+        counts.tags = tags
+            .into_iter()
+            .map(|(k, (count, _))| (k.to_owned(), count))
+            .collect();
         counts.folders = folders
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))

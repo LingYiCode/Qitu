@@ -198,10 +198,9 @@ fn attach(
             row.source.clone_from(&info.source);
             row.rating = info.rating;
         }
-        let previous = row.tags.len();
-        row.tags.extend(info.tags.iter().cloned());
-        row.tags = super::edit::clean(&row.tags);
-        changed |= row.tags.len() != previous;
+        let additions = super::edit::new_tags(&row.tags, &info.tags);
+        changed |= !additions.is_empty();
+        row.tags.extend(additions);
     } else {
         let path = source
             .base

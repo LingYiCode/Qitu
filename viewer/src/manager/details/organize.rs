@@ -5,8 +5,13 @@ use std::ops::Range;
 
 // A second click may land on the next tag after reflow. Committing another
 // editor can also change the selected asset before the button action runs.
-fn can_remove_tag(id: usize, current: Option<usize>, selected: usize, clicks: usize) -> bool {
-    clicks <= 1 && selected == 1 && current == Some(id)
+fn can_remove_tag(
+    id: usize,
+    current: Option<usize>,
+    selected: &BTreeSet<usize>,
+    clicks: usize,
+) -> bool {
+    clicks <= 1 && current == Some(id) && selected.len() == 1 && selected.contains(&id)
 }
 
 impl Viewer {
@@ -14,6 +19,7 @@ impl Viewer {
         let t = self.theme;
         let tag = SharedString::from(self.catalog.asset(id).tags[i].clone());
         let remove = tag.clone();
+        let session = self.catalog.session;
         // Only the trailing button is actionable. Long labels yield to its fixed hit area.
         div()
             .flex()
@@ -42,19 +48,27 @@ impl Viewer {
                     format!("移除标签 {tag}"),
                     cx,
                     move |s, e, _, cx| {
-                        if can_remove_tag(
-                            id,
-                            s.catalog.current(),
-                            s.selection.len(),
-                            e.click_count(),
-                        ) {
-                            s.edit(Edit::RemoveTags(vec![remove.to_string()]), cx);
+                        if s.catalog.session == session
+                            && can_remove_tag(
+                                id,
+                                s.catalog.current(),
+                                &s.selection,
+                                e.click_count(),
+                            )
+                        {
+                            s.edit(
+                                Edit::RemoveTagAt {
+                                    index: i,
+                                    expected: remove.to_string(),
+                                },
+                                cx,
+                            );
                         }
                     },
                 )
                 .size(px(24.))
                 .rounded(px(4.))
-                .workspace_tip(self, format!("移除标签「{tag}」"))
+                .workspace_tip(self, format!("仅移除此项「{tag}」"))
                 .hover(move |d| d.bg(rgb(t.hover)))
                 .active(move |d| d.bg(rgb(t.edge)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -130,6 +144,7 @@ impl Viewer {
         }
         if self.draft == Some(Field::Tags) && !field.text().is_empty() {
             if field.is_focused(window)
+                && field.at_end()
                 && self
                     .recommended_tags(cx)
                     .iter()
@@ -198,8 +213,9 @@ impl Viewer {
         }
         let field = input.read(cx);
         let draft = self.draft == Some(Field::Tags) && !field.text().is_empty();
+        let paused = draft && !field.at_end();
         let keyboard =
-            draft && focused && field.at_end() && !suggestions::fragment(field.text()).is_empty();
+            draft && focused && !paused && !suggestions::fragment(field.text()).is_empty();
         let session = self.catalog.session;
         let action = if draft {
             "补全标签"
@@ -216,49 +232,59 @@ impl Viewer {
             .iter()
             .enumerate()
             .map(|(i, name)| {
-                let tag = name.clone();
-                let shortcut = i == 0 && keyboard;
-                div()
+                let chip = div()
                     .id(("suggest", i))
-                    .role(Role::Button)
-                    .aria_label(format!("{action} {name}"))
-                    .when(shortcut, |d| d.aria_keyshortcuts("ArrowRight"))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .cursor_pointer()
                     .capture_any_mouse_down(cx.listener(Self::begin_press))
-                    .on_click(cx.listener(move |s, event: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        if s.catalog.session == session && s.catalog.current() == Some(id) {
-                            s.suggestion_click(&tag, event, window, cx);
-                        }
-                    }))
                     .min_w_0()
                     .max_w(px(width - 2.))
                     .overflow_hidden()
-                    .workspace_tip(self, format!("{action}「{name}」"))
                     .gap(px(4.))
                     .px(px(6.))
                     .h(px(24.))
                     .rounded(px(4.))
-                    .bg(rgb(t.soft))
-                    .hover(move |d| d.bg(rgb(t.hover)))
-                    .active(move |d| d.bg(rgb(t.active)))
                     .text_color(rgb(t.muted))
                     .text_size(px(12.))
-                    .child(icon("larger", 11., t.muted))
+                    .child(icon(if paused { "tag" } else { "larger" }, 11., t.muted))
                     .child(
                         div()
                             .min_w_0()
                             .max_w(px(width - 30.))
                             .truncate()
                             .child(name.clone()),
-                    )
+                    );
+                // Keep chip positions stable and prevent a click from committing
+                // the draft while its caret is away from the last token.
+                if paused {
+                    let tip = format!("按 End 移到末尾后可补全「{name}」");
+                    return chip
+                        .role(Role::Label)
+                        .aria_label(tip.clone())
+                        .workspace_tip(self, tip);
+                }
+                let tag = name.clone();
+                chip.role(Role::Button)
+                    .aria_label(format!("{action} {name}"))
+                    .when(i == 0 && keyboard, |d| d.aria_keyshortcuts("ArrowRight"))
+                    .workspace_tip(self, format!("{action}「{name}」"))
+                    .cursor_pointer()
+                    .bg(rgb(t.soft))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .active(move |d| d.bg(rgb(t.active)))
+                    .on_click(cx.listener(move |s, event: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        if s.catalog.session == session && s.catalog.current() == Some(id) {
+                            s.suggestion_click(&tag, event, window, cx);
+                        }
+                    }))
             })
             .collect::<Vec<_>>();
-        if keyboard && !suggestions.is_empty() {
-            let hint = if width < 210. && (!single || count > SHOWN) {
+        if (paused || keyboard) && !suggestions.is_empty() {
+            let hint = if paused {
+                "End 到末尾"
+            } else if width < 210. && (!single || count > SHOWN) {
                 "→ 补全"
             } else {
                 "→ 补全首项"
@@ -487,15 +513,17 @@ impl Viewer {
 
 #[cfg(test)]
 mod tests {
-    use super::can_remove_tag;
+    use super::{BTreeSet, can_remove_tag};
 
     #[test]
     fn double_click_and_selection_changes_cannot_remove_a_second_tag() {
-        assert!(can_remove_tag(3, Some(3), 1, 1));
-        assert!(!can_remove_tag(3, Some(3), 1, 2));
-        assert!(!can_remove_tag(3, Some(3), 1, 3));
-        assert!(!can_remove_tag(3, Some(4), 1, 1));
-        assert!(!can_remove_tag(3, Some(3), 2, 1));
-        assert!(!can_remove_tag(3, None, 0, 1));
+        let selected = BTreeSet::from([3]);
+        assert!(can_remove_tag(3, Some(3), &selected, 1));
+        assert!(!can_remove_tag(3, Some(3), &selected, 2));
+        assert!(!can_remove_tag(3, Some(3), &selected, 3));
+        assert!(!can_remove_tag(3, Some(4), &selected, 1));
+        assert!(!can_remove_tag(3, Some(3), &BTreeSet::from([4]), 1));
+        assert!(!can_remove_tag(3, Some(3), &BTreeSet::from([3, 4]), 1));
+        assert!(!can_remove_tag(3, None, &BTreeSet::new(), 1));
     }
 }

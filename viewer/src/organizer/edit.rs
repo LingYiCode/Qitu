@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::{Asset, Change, Counts, Folder, Library, SmartFolder, now, query};
+use super::{
+    Asset, Change, Counts, Folder, Library, SmartFolder, index::normalized_tag, now, query,
+};
 use serde_json::Value;
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -14,6 +16,7 @@ pub enum Edit {
     Tags(Vec<String>),
     AddTags(Vec<String>),
     RemoveTags(Vec<String>),
+    RemoveTagAt { index: usize, expected: String },
     AddFolder(String),
     RemoveFolder(String),
     Trash(bool),
@@ -28,11 +31,17 @@ fn name(text: &str) -> Result<String, String> {
     }
     Ok(value.to_owned())
 }
-pub(super) fn clean(tags: &[String]) -> Vec<String> {
-    let mut seen = HashSet::new();
+
+// Existing v1 labels can differ in spelling or repeat. Only deduplicate
+// incoming labels, leaving every existing string and its position intact.
+pub(super) fn new_tags(existing: &[String], tags: &[String]) -> Vec<String> {
+    if tags.is_empty() {
+        return Vec::new();
+    }
+    let mut seen: HashSet<_> = existing.iter().map(|s| normalized_tag(s)).collect();
     tags.iter()
         .map(|v| v.trim())
-        .filter(|v| !v.is_empty() && seen.insert(query::normalize(v)))
+        .filter(|&v| !v.is_empty() && seen.insert(normalized_tag(v)))
         .map(str::to_owned)
         .collect()
 }
@@ -53,7 +62,7 @@ fn remove_tags(old: &Asset, keys: &[String], timestamp: u64) -> Option<Asset> {
         return None;
     }
     let selected = |tag: &String| {
-        let needle = super::index::normalized_tag(tag);
+        let needle = normalized_tag(tag);
         keys.binary_search_by(|key| key.as_str().cmp(&needle))
             .is_ok()
     };
@@ -146,6 +155,21 @@ impl Library {
         if let Edit::RemoveTags(keys) = edit {
             return Ok(remove_tags(old, keys, timestamp));
         }
+        if let Edit::AddTags(tags) = edit {
+            let additions = new_tags(&old.tags, tags);
+            if additions.is_empty() {
+                return Ok(None);
+            }
+            let mut row = old.clone();
+            row.tags.extend(additions);
+            row.modified = timestamp;
+            return Ok(Some(row));
+        }
+        if let Edit::RemoveTagAt { index, expected } = edit
+            && old.tags.get(*index) != Some(expected)
+        {
+            return Ok(None);
+        }
         let mut row = old.clone();
         match edit {
             Edit::AddMark(_) | Edit::DeleteMark(_) if old.removed != 0 => {
@@ -186,12 +210,8 @@ impl Library {
             Edit::Note(v) if *v != old.note => row.note.clone_from(v),
             Edit::Source(v) if *v != old.source => row.source.clone_from(v),
             Edit::Tags(v) if *v != old.tags => row.tags.clone_from(v),
-            Edit::AddTags(v) => {
-                row.tags.extend(v.iter().cloned());
-                row.tags = clean(&row.tags);
-                if row.tags == old.tags {
-                    return Ok(None);
-                }
+            Edit::RemoveTagAt { index, .. } => {
+                row.tags.remove(*index);
             }
             Edit::AddFolder(v) if !old.folders.contains(v) => row.folders.push(v.clone()),
             Edit::RemoveFolder(v) if old.folders.contains(v) => row.folders.retain(|f| f != v),
@@ -205,10 +225,13 @@ impl Library {
             Edit::AddMark(_) | Edit::DeleteMark(_) if ids.len() != 1 => {
                 return Err("请只选择一张图片进行标注。".into());
             }
+            Edit::RemoveTagAt { .. } if ids.len() != 1 => {
+                return Err("请只选择一项素材移除单个标签。".into());
+            }
             Edit::Rating(v) if v > 5 => return Err("评分应为 0 至 5。".into()),
             Edit::Rename(v) => Edit::Rename(name(&v)?),
-            Edit::Tags(v) => Edit::Tags(clean(&v)),
-            Edit::AddTags(v) => Edit::AddTags(clean(&v)),
+            Edit::Tags(v) => Edit::Tags(new_tags(&[], &v)),
+            Edit::AddTags(v) => Edit::AddTags(new_tags(&[], &v)),
             Edit::RemoveTags(v) => Edit::RemoveTags(removal_keys(v)),
             Edit::AddFolder(ref v) | Edit::RemoveFolder(ref v)
                 if !self.folders.iter().any(|f| &f.id == v) =>

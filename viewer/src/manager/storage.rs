@@ -568,7 +568,11 @@ impl Viewer {
         };
         let changes_tags = matches!(
             edit,
-            Edit::AddTags(_) | Edit::Tags(_) | Edit::RemoveTags(_) | Edit::Trash(_)
+            Edit::AddTags(_)
+                | Edit::Tags(_)
+                | Edit::RemoveTags(_)
+                | Edit::RemoveTagAt { .. }
+                | Edit::Trash(_)
         );
         match lib.apply_and_refresh(&ids, edit, &self.query, &mut self.counts) {
             Ok(same_rows) => {

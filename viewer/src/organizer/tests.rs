@@ -285,23 +285,105 @@ fn remove_tags_respects_legacy_spellings_sparse_targets_and_one_undo() {
     );
 }
 
+// Populate a real v1 record with spellings the current editor never creates.
+fn reopen_with_tags(lib: Library, tags: &[&str]) -> Library {
+    let path = lib.root.join("index/delta-0000000001.json");
+    let mut data: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    data["change"]["put"][0]["tags"] = json!(tags);
+    fs::write(path, serde_json::to_vec(&data).unwrap()).unwrap();
+    Library::reopen(&lib.root).unwrap()
+}
+
 #[test]
-fn repeated_legacy_tags_match_full_recount_after_normalization() {
+fn adding_tags_only_appends_new_spellings_to_legacy_rows() {
     let temp = Temp::new();
-    let mut lib = temp.one();
-    lib.assets[0].tags = ["Ａ", "Ａ", "a", " 旅行 "].map(String::from).into();
+    let old = ["Ａ", "Ａ", "a", " 旅行 ", "  "];
+    let mut lib = reopen_with_tags(temp.one(), &old);
+    let original = serde_json::to_value(&lib.assets).unwrap();
     let mut counts = Some(lib.counts());
-    assert!(
-        lib.apply_and_refresh(
-            &[0],
-            Edit::AddTags(vec!["旅行".into()]),
-            &Query::default(),
-            &mut counts
-        )
-        .unwrap()
+    let q = Query::default();
+    for tags in [vec![], vec!["　".into()], vec![" A ".into(), "旅行".into()]] {
+        assert!(
+            lib.apply_and_refresh(&[0], Edit::AddTags(tags), &q, &mut counts)
+                .unwrap()
+        );
+        assert_eq!(lib.revision, 1);
+        assert_eq!(lib.undo_len(), 0);
+        assert_eq!(serde_json::to_value(&lib.assets).unwrap(), original);
+        assert_eq!(counts, Some(lib.counts()));
+    }
+    let add = Edit::AddTags(
+        ["a", " Café ", "ＣＡＦＥ\u{301}", "新"]
+            .map(String::from)
+            .into(),
     );
-    assert_eq!(lib.assets[0].tags, ["Ａ", "旅行"]);
+    assert!(
+        lib.apply_and_refresh(&[0, 0], add.clone(), &q, &mut counts)
+            .unwrap()
+    );
+    assert_eq!(lib.apply(&[0], add).unwrap(), 0);
+    assert_eq!(lib.revision, 2);
     assert_eq!(counts, Some(lib.counts()));
+    assert_eq!(
+        temp.library().assets[0].tags,
+        ["Ａ", "Ａ", "a", " 旅行 ", "  ", "Café", "新"]
+    );
+    assert_eq!(lib.undo().unwrap(), 1);
+    assert_eq!(
+        serde_json::to_value(&temp.library().assets).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn removing_one_tag_checks_position_and_counts_distinct_assets_per_spelling() {
+    let temp = Temp::new();
+    let old = ["Alpha", "alpha", "Alpha", "ＡＬＰＨＡ"];
+    let mut lib = reopen_with_tags(temp.one(), &old);
+    let exact = Query {
+        tags: vec!["Alpha".into()],
+        ..Default::default()
+    };
+    let check = |lib: &Library, counts: &Option<Counts>| {
+        let fresh = lib.counts();
+        assert_eq!(
+            fresh.tags.get("Alpha").copied().unwrap_or_default(),
+            lib.query(&exact).len()
+        );
+        assert_eq!(fresh.tags["alpha"], 1);
+        assert_eq!(fresh.tags["ＡＬＰＨＡ"], 1);
+        assert_eq!(*counts, Some(fresh));
+    };
+    let mut counts = Some(lib.counts());
+    check(&lib, &counts);
+    let remove = |index| Edit::RemoveTagAt {
+        index,
+        expected: "Alpha".into(),
+    };
+    assert!(lib.apply(&[0, 0], remove(0)).is_err());
+    assert_eq!(lib.apply(&[0], remove(usize::MAX)).unwrap(), 0);
+    assert_eq!(lib.apply(&[0], remove(1)).unwrap(), 0);
+    assert_eq!(lib.revision, 1);
+    assert!(
+        lib.apply_and_refresh(&[0], remove(0), &Query::default(), &mut counts)
+            .unwrap()
+    );
+    assert_eq!(lib.apply(&[0], remove(0)).unwrap(), 0);
+    assert_eq!(
+        temp.library().assets[0].tags,
+        ["alpha", "Alpha", "ＡＬＰＨＡ"]
+    );
+    check(&lib, &counts);
+    assert!(
+        !lib.apply_and_refresh(&[0], remove(1), &exact, &mut counts)
+            .unwrap()
+    );
+    assert!(lib.query(&exact).is_empty());
+    check(&temp.library(), &counts);
+    assert_eq!(lib.undo().unwrap(), 1);
+    assert_eq!(lib.query(&exact), [0]);
+    assert_eq!(lib.undo().unwrap(), 1);
+    assert_eq!(temp.library().assets[0].tags, old);
 }
 
 #[test]
@@ -997,6 +1079,44 @@ fn settings_bound_layout_and_reject_unsafe_roots_before_replacing() {
         assert!(Preferences::read(&temp.0).is_err());
         fs::write(&path, &original).unwrap();
     }
+}
+
+#[test]
+fn eagle_duplicate_appends_new_tags_without_rewriting_old_spellings() {
+    let temp = Temp::new();
+    let root = temp.0.join("旧库.library");
+    let info = root.join("images/a.info/metadata.json");
+    temp.image("旧库.library/images/a.info/山谷.png", [1, 2, 3]);
+    fs::write(root.join("metadata.json"), r#"{"folders":[]}"#).unwrap();
+    let write = |tags: &[&str]| {
+        fs::write(
+            &info,
+            json!({"name":"山谷","ext":"png","tags":tags}).to_string(),
+        )
+        .unwrap();
+    };
+    let import = |lib: &mut Library, path: &Path| {
+        lib.import(&[path.to_owned()], &AtomicBool::new(false), |_, _| {})
+            .unwrap()
+    };
+    write(&[]);
+    let mut lib = temp.library();
+    assert_eq!(import(&mut lib, &root).added, 1);
+    let mut lib = reopen_with_tags(lib, &["Alpha", "alpha", " 旧 "]);
+    // Folding the old pair would hide the addition in a length comparison.
+    write(&["ＡＬＰＨＡ", " 新 ", "新"]);
+    assert_eq!(import(&mut lib, &root).duplicates, 1);
+    let expected = ["Alpha", "alpha", " 旧 ", "新"];
+    assert_eq!(temp.library().assets[0].tags, expected);
+    let revision = lib.revision;
+    assert_eq!(import(&mut lib, &root).duplicates, 1);
+    assert_eq!(lib.revision, revision);
+    let other = temp.0.join("另一个库.library");
+    fs::rename(&root, &other).unwrap();
+    assert_eq!(import(&mut lib, &other).duplicates, 1);
+    let reopened = temp.library();
+    assert_eq!(reopened.assets[0].folders.len(), 2);
+    assert_eq!(reopened.assets[0].tags, expected);
 }
 
 #[test]
