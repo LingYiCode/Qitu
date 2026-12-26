@@ -46,6 +46,13 @@ impl Catalog {
         self.current().is_some_and(|id| selection.contains(&id))
     }
 
+    // Smart folders can inherit the trash scope. Library::query never mixes
+    // live and removed rows, so the selected cursor represents the whole batch.
+    pub(super) fn selected_asset(&self, selection: &BTreeSet<usize>) -> Option<&Asset> {
+        let id = self.current().filter(|id| selection.contains(id))?;
+        self.library.as_ref()?.assets.get(id)
+    }
+
     pub(super) fn can_reuse_selection(&self, selection: &BTreeSet<usize>) -> bool {
         selection.is_empty() || self.cursor_selected(selection)
     }
@@ -804,7 +811,11 @@ impl Viewer {
             "f" if once && self.catalog.cursor_selected(&self.selection) => {
                 self.favorite(index, cx)
             }
-            "delete" if once => self.edit(Edit::Trash(!self.query.trash), cx),
+            "delete" if once => {
+                if let Some(item) = self.catalog.selected_asset(&self.selection) {
+                    self.edit(Edit::Trash(item.removed == 0), cx);
+                }
+            }
             "0" if self.preview => self.reset_zoom(),
             "1" if self.preview => {
                 self.reset_zoom();
@@ -869,6 +880,53 @@ mod tests {
         assert_eq!(current.folder, "folder");
         assert_eq!(current.text, "白鹭");
         assert_eq!((current.sort, current.descending), (Sort::Name, false));
+    }
+
+    #[test]
+    fn direct_and_saved_trash_actions_follow_the_selected_rows() {
+        let (mut library, _temporary) = demo::open(&AtomicBool::new(false)).unwrap();
+        library.apply(&[0, 1], Edit::Tags(Vec::new())).unwrap();
+        library.apply(&[0, 1], Edit::Trash(true)).unwrap();
+        let trash = Query {
+            trash: true,
+            has_tags: Some(false),
+            ..Query::default()
+        };
+        let filters = library.filters_for_save(&trash).unwrap();
+        let smart = library.save_smart("回收站未标记素材", filters).unwrap();
+        let mut catalog = Catalog {
+            library: Some(Library::reopen(&library.root).unwrap()),
+            ..Default::default()
+        };
+        for query in [
+            trash,
+            Query {
+                smart,
+                ..Query::default()
+            },
+        ] {
+            let ids = catalog.library().query(&query);
+            assert_eq!(ids.len(), 2);
+            let mut selection = ids.iter().copied().collect();
+            catalog.replace_rows(ids.clone(), &mut selection, Some(ids[0]), true);
+            assert!(catalog.selected_asset(&BTreeSet::new()).is_none());
+            assert!(catalog.selected_asset(&BTreeSet::from([ids[1]])).is_none());
+            let restore = catalog.selected_asset(&selection).unwrap().removed != 0;
+            assert!(restore);
+            catalog
+                .library
+                .as_mut()
+                .unwrap()
+                .apply(&ids, Edit::Trash(!restore))
+                .unwrap();
+            assert!(catalog.library().query(&query).is_empty());
+
+            let live = catalog.library().query(&Query::default());
+            catalog.replace_rows(live, &mut selection, Some(ids[0]), true);
+            assert_eq!(selection.len(), 2);
+            assert_eq!(catalog.selected_asset(&selection).unwrap().removed, 0);
+            catalog.library.as_mut().unwrap().undo().unwrap();
+        }
     }
 
     #[test]

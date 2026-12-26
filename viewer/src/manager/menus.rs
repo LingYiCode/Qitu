@@ -277,9 +277,11 @@ impl Viewer {
             }
             Menu::Filter => self.filter_menu(cx),
             Menu::Context => {
-                let selected = self.catalog.current().map(|id| self.catalog.asset(id));
-                let liked = selected.is_some_and(|a| a.entry.favorite);
-                let trash = self.query.trash;
+                let Some(item) = self.catalog.selected_asset(&self.selection) else {
+                    return d;
+                };
+                let liked = item.entry.favorite;
+                let trash = item.removed != 0;
                 d.child(self.item("预览图片", "picture", false, cx, |s, _, cx| {
                     s.show_preview(true, cx)
                 }))

@@ -144,7 +144,11 @@ impl Viewer {
             Command::new("加入文件夹…", "folder-plus", "", |s, w, cx| {
                 s.show_menu(Menu::Assign, Point::default(), w, cx)
             })
-            .when(selected && !self.query.trash),
+            .when(
+                self.catalog
+                    .selected_asset(&self.selection)
+                    .is_some_and(|item| item.removed == 0),
+            ),
             Command::new("相似图查重", "find", "", |s, _, cx| {
                 s.scan_duplicates(duplicates::Level::Balanced, cx)
             })
