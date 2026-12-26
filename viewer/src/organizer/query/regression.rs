@@ -4,6 +4,7 @@ use crate::organizer::{SmartFolder, index::TextIndex};
 use std::time::{Duration, Instant};
 
 mod counts;
+mod paths;
 
 fn catalog(count: usize) -> Library {
     let template: Asset = serde_json::from_value(json!({

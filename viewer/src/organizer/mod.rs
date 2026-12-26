@@ -26,7 +26,7 @@ pub use color::Color;
 pub use edit::{Edit, FolderTargets};
 pub use import::ImportReport;
 pub use prefs::Preferences;
-pub use query::{Counts, Query, Sort};
+pub use query::{Counts, Query, Sort, TagPath};
 pub use visual::rgb as lab;
 
 // Trim the spare capacity of common short lists while the allocator

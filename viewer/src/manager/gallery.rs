@@ -151,6 +151,20 @@ impl Viewer {
                 "清除筛选后保留当前范围和搜索词。",
                 "清除当前筛选",
             )
+        } else if !q.tag_path.is_empty() && !q.text.is_empty() {
+            (
+                "find",
+                "没有匹配的素材",
+                "清空搜索后继续查看此标签及其下级。",
+                "清空搜索",
+            )
+        } else if !q.tag_path.is_empty() {
+            (
+                "tag-tree",
+                "此标签及下级暂无素材",
+                "选择其他标签，或返回全部素材。",
+                "查看全部素材",
+            )
         } else if !q.text.is_empty()
             || !q.tags.is_empty()
             || !q.similar.is_empty()
@@ -242,6 +256,10 @@ impl Viewer {
                     "导入文件" => s.choose(Picker::Files, cx),
                     "查看回收站" => s.browse(|q| q.trash = true, cx),
                     "清除当前筛选" => s.clear_filters(cx),
+                    "清空搜索" => {
+                        s.query.text.clear();
+                        s.rebuild(None, false, cx);
+                    }
                     _ => s.browse(|_| {}, cx),
                 })
                 .mt(px(8.))

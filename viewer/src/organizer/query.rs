@@ -16,6 +16,9 @@ use std::{
 const DAY: u64 = 86_400_000;
 
 mod folder_counts;
+mod tag_paths;
+pub use tag_paths::TagPath;
+
 #[cfg(test)]
 mod regression;
 #[cfg(test)]
@@ -44,6 +47,8 @@ pub struct Query {
     pub text: String,
     /// Sidebar navigation survives clearing the filters below.
     pub tags: Vec<String>,
+    /// Optional navigation by exact tag or any valid descendant. Never saved in v1.
+    pub tag_path: String,
     pub required_tags: Vec<String>,
     pub excluded_tags: Vec<String>,
     pub folder: String,
@@ -70,6 +75,7 @@ impl Default for Query {
         Self {
             text: String::new(),
             tags: vec![],
+            tag_path: String::new(),
             required_tags: vec![],
             excluded_tags: vec![],
             folder: String::new(),
@@ -117,7 +123,13 @@ impl Query {
         }
     }
 
+    /// A dynamic tag path has no v1 representation. Return an invalid filter
+    /// in that case so callers cannot accidentally save a broader view.
+    /// Use Library::filters_for_save for a user-facing explanation.
     pub fn filters(&self) -> Value {
+        if !self.tag_path.is_empty() {
+            return Value::Null;
+        }
         let scope = if self.trash {
             "trash"
         } else if self.favorite {
@@ -431,6 +443,14 @@ impl<'a> Test<'a> {
                 return false;
             }
         }
+        if !q.tag_path.is_empty()
+            && !a
+                .tags
+                .iter()
+                .any(|tag| tag_paths::matches(&q.tag_path, tag))
+        {
+            return false;
+        }
         if !q.tags.is_empty() {
             let found = if self.more.is_some_and(|f| f.tag_mode == "any") {
                 q.tags.iter().any(|t| a.tags.contains(t))
@@ -523,7 +543,7 @@ impl Library {
         if q.untagged {
             return Some(false);
         }
-        if !q.tags.is_empty() || !q.required_tags.is_empty() {
+        if !q.tag_path.is_empty() || !q.tags.is_empty() || !q.required_tags.is_empty() {
             return Some(true);
         }
         if q.smart.is_empty() {
@@ -556,6 +576,9 @@ impl Library {
     /// A saved v1 smart folder has a single scope and one flat rule list.
     /// Preserve the original JSON (including unknown fields) when refining it.
     pub fn filters_for_save(&self, q: &Query) -> Result<Value, &'static str> {
+        if !q.tag_path.is_empty() {
+            return Err("智能文件夹暂不支持包含下级的标签路径，请改用精确标签后再保存。");
+        }
         let scopes = [
             q.recent,
             q.favorite,
@@ -668,6 +691,7 @@ impl Library {
                     .count();
                 return Ok(query.text.is_empty()
                     && query.tags.is_empty()
+                    && query.tag_path.is_empty()
                     && query.required_tags.is_empty()
                     && query.excluded_tags.is_empty()
                     && !query.untagged

@@ -4,6 +4,7 @@
 use gpui::{ScrollHandle, SharedString};
 use icu_normalizer::ComposingNormalizer;
 use std::{
+    cell::OnceCell,
     cmp::Reverse,
     collections::{BTreeMap, HashSet},
 };
@@ -117,6 +118,7 @@ fn top(
 
 #[derive(Default)]
 pub(super) struct Suggestions {
+    paths: OnceCell<bool>,
     popular: Option<Vec<SharedString>>,
     owned: Option<HashSet<String>>,
     matches: Option<Vec<SharedString>>,
@@ -125,6 +127,12 @@ pub(super) struct Suggestions {
 }
 
 impl Suggestions {
+    // Same lifetime as the popular tags: reset on tag edits, trash, undo
+    // and library replacement, but not while hovering or changing a selection.
+    pub(super) fn has_paths(&self, counts: &super::Counts) -> bool {
+        *self.paths.get_or_init(|| counts.has_tag_paths())
+    }
+
     pub(super) fn selection_changed(&mut self) {
         self.owned = None;
         self.invalidate();

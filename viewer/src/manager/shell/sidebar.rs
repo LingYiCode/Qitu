@@ -171,6 +171,7 @@ impl Viewer {
             && q.folder.is_empty()
             && q.smart.is_empty()
             && q.tags.is_empty()
+            && q.tag_path.is_empty()
             && q.similar.is_empty();
         let (symbol, label, count, selected) = [
             ("library", "全部素材", c.all, all),
@@ -299,7 +300,37 @@ impl Viewer {
                     .child(icon("larger", 15., t.muted)),
                 )
             })
-            .when(section == Section::Tags, |d| d.pr(px(26.)))
+            .when(section == Section::Tags, |d| {
+                if !self
+                    .tag_suggestions
+                    .has_paths(self.counts.as_ref().unwrap())
+                {
+                    return d.pr(px(26.));
+                }
+                let active = !self.query.tag_path.is_empty();
+                let hint = if active {
+                    format!(
+                        "{}（含下级） · 按层级浏览标签    Ctrl+Shift+J",
+                        self.query.tag_path
+                    )
+                } else {
+                    "按层级浏览标签    Ctrl+Shift+J".into()
+                };
+                d.child(
+                    self.tool(
+                        "tag-tree",
+                        "按层级浏览标签",
+                        active,
+                        cx,
+                        Self::open_tag_paths,
+                    )
+                    .size(px(26.))
+                    .rounded(px(4.))
+                    .aria_selected(active)
+                    .aria_keyshortcuts("Ctrl+Shift+J")
+                    .workspace_tip(self, hint),
+                )
+            })
             .into_any_element()
     }
 

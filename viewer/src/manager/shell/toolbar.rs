@@ -106,6 +106,14 @@ impl Viewer {
     fn title(&self, folder: Option<usize>) -> String {
         let q = &self.query;
         let lib = self.catalog.library();
+        if !q.tag_path.is_empty() {
+            let path = &q.tag_path;
+            return if q.text.is_empty() {
+                format!("{path}（含下级）")
+            } else {
+                format!("{path}（含下级） · 搜索结果")
+            };
+        }
         if !q.text.is_empty() {
             return "搜索结果".into();
         }
@@ -149,7 +157,10 @@ impl Viewer {
             .locate_folder(&lib.folders, &self.query.folder);
         let title = self.title(location.map(|(index, _)| index));
         let parent = location.and_then(|(index, parent)| {
-            if self.query.text.is_empty() && self.query.tags.is_empty() {
+            if self.query.text.is_empty()
+                && self.query.tags.is_empty()
+                && self.query.tag_path.is_empty()
+            {
                 parent
             } else {
                 Some(index)
@@ -191,6 +202,9 @@ impl Viewer {
                     })
                     .when(!show_name, |d| d.child(icon("folder-open", 16., t.muted))),
                 )
+            })
+            .when(!self.query.tag_path.is_empty(), |d| {
+                d.child(icon("tag-tree", 16., t.accent))
             })
             .child(
                 div()

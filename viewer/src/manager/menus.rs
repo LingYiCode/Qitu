@@ -11,13 +11,15 @@ mod move_folder;
 mod note;
 mod tag_batch;
 mod tag_list;
+mod tag_paths;
 mod tag_scope;
 
 pub(super) use move_folder::FolderMove;
 pub(super) use tag_batch::TagBatch;
+pub(super) use tag_paths::TagPaths;
 pub(super) use tag_scope::TagScope;
 
-const HELP_HEIGHT: f32 = 802.;
+const HELP_HEIGHT: f32 = 824.;
 const SHORTCUT_ROW: f32 = 22.;
 const SOURCE_URL: &str = concat!(
     "https://github.com/LingYiCode/Qitu/releases/download/v",
@@ -48,6 +50,7 @@ impl Popup {
             note_buttons: None,
             tag_batch: None,
             tag_scope: None,
+            tag_paths: None,
             folder_move: None,
         }
     }
@@ -138,6 +141,14 @@ impl Viewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if menu == Menu::Smart
+            && !self.query.tag_path.is_empty()
+            && let Err(reason) = self.catalog.library().filters_for_save(&self.query)
+        {
+            self.popup = None;
+            self.focus.focus(window, cx);
+            return self.message(reason, cx);
+        }
         self.gif.pause();
         self.peeking = false;
         self.navigation.main_index =
@@ -537,6 +548,7 @@ impl Viewer {
                     "筛选与整理",
                     &[
                         ("Ctrl+Shift+M", "将当前普通文件夹移至其他位置"),
+                        ("Ctrl+Shift+J", "按层级浏览标签，← / → 切换层级"),
                         ("Ctrl+Shift+F", "在当前范围按标签、标签状态等条件筛选"),
                         ("Ctrl+Shift+T", "多选后批量移除标签，搜索时 Enter 只切换勾选"),
                         ("Alt+←  /  Alt+→", "后退或前进，保存筛选后可返回原目录"),
@@ -674,6 +686,7 @@ impl Viewer {
                 | Menu::RemoveTags
                 | Menu::MoveFolder
                 | Menu::TagScope
+                | Menu::TagPaths
                 | Menu::Folder
                 | Menu::AddFolder
                 | Menu::Smart
@@ -698,7 +711,7 @@ impl Viewer {
             Menu::Remove(_) => (408., 242.),
             Menu::Help => (556., HELP_HEIGHT),
             Menu::Note => ((w - 40.).clamp(260., 630.), 480.),
-            Menu::RemoveTags | Menu::TagScope | Menu::MoveFolder => (488., 492.),
+            Menu::RemoveTags | Menu::TagScope | Menu::TagPaths | Menu::MoveFolder => (488., 492.),
             Menu::Quick | Menu::Assign => (440., 480.),
             _ => (390., 212.),
         };
@@ -728,6 +741,8 @@ impl Viewer {
             panel = panel.child(picker.panel(height, self, cx));
         } else if let Some(batch) = &p.tag_batch {
             panel = panel.child(batch.panel(height, window, self, cx));
+        } else if let Some(paths) = &p.tag_paths {
+            panel = panel.child(paths.panel(height, self, cx));
         } else if let Some(scope) = &p.tag_scope {
             panel = panel.child(scope.panel(height, self, cx));
         } else if modal {

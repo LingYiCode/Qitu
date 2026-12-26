@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Shared list geometry and keyboard focus loop for the two tag dialogs.
+//! Shared list geometry and keyboard focus loop for tag and folder dialogs.
 use super::*;
 use gpui::{UniformList, UniformListScrollHandle, canvas, fill};
 

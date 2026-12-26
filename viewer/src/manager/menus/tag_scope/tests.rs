@@ -74,12 +74,17 @@ fn reopens_trash_or_local_untagged_without_broadening_navigation_scope() {
             folder: "album".into(),
             ..Default::default()
         },
+        Query {
+            tag_path: "旅行/山川".into(),
+            ..Default::default()
+        },
     ] {
         assert!(model::candidate_query(&q).is_none());
         q.has_tags = Some(false);
         let base = model::candidate_query(&q).unwrap();
         assert_eq!(base.trash, q.trash);
         assert_eq!(base.folder, q.folder);
+        assert_eq!(base.tag_path, q.tag_path);
         assert_eq!(base.has_tags, None);
         let mut d = draft(&["山"], &q);
         assert!(d.updated(&q).is_none());
@@ -88,6 +93,8 @@ fn reopens_trash_or_local_untagged_without_broadening_navigation_scope() {
         assert_eq!(next.has_tags, None);
         assert_eq!(next.trash, q.trash);
         assert_eq!(next.folder, q.folder);
+        assert_eq!(next.tag_path, q.tag_path);
+        assert_eq!(next.without_media_filters().tag_path, q.tag_path);
         assert_eq!(q.has_tags, Some(false));
     }
 }
@@ -139,11 +146,12 @@ fn blank_legacy_labels_are_only_listed_when_they_need_to_be_cleared() {
 
 #[test]
 fn scoped_or_filtered_picker_never_uses_the_global_tag_union() {
-    let restrict: [fn(&mut Query); 14] = [
+    let restrict: [fn(&mut Query); 15] = [
         |q| q.folder = "album".into(),
         |q| q.smart = "smart".into(),
         |q| q.text = "图".into(),
         |q| q.tags.push("导航".into()),
+        |q| q.tag_path = "旅行/山川".into(),
         |q| q.trash = true,
         |q| q.favorite = true,
         |q| q.recent = true,

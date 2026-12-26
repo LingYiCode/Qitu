@@ -642,9 +642,15 @@ impl Viewer {
         }
         let reference = key == "r" && !mods.shift;
         let move_folder = key == "m" && mods.shift && !self.preview;
+        let tag_paths = key == "j" && mods.shift && !self.preview;
         let background =
             key == "b" && !mods.modified() && (self.preview || self.comparison.is_some());
-        if background || (reference || move_folder) && mods.control && !mods.alt && !mods.platform {
+        if background
+            || (reference || move_folder || tag_paths)
+                && mods.control
+                && !mods.alt
+                && !mods.platform
+        {
             // These shortcuts must never commit an editor, close a menu or
             // act on the next item revealed by a pending edit.
             if once
@@ -663,6 +669,8 @@ impl Viewer {
                     self.cycle_background(cx);
                 } else if reference {
                     self.open_reference(window, cx);
+                } else if tag_paths {
+                    self.open_tag_paths(window, cx);
                 } else if let Some(index) = self.catalog.movable_folder(&self.query) {
                     self.open_folder_move(index, window, cx);
                 } else {
@@ -685,6 +693,10 @@ impl Viewer {
             return;
         }
         if self.preview && self.popup.is_none() && self.annotation_key(event, window, cx) {
+            return;
+        }
+        if self.menu_open(Menu::TagPaths) {
+            self.tag_paths_key(event, window, cx);
             return;
         }
         if self.menu_open(Menu::MoveFolder) {
@@ -1021,6 +1033,28 @@ mod tests {
         assert_eq!(current.folder, "folder");
         assert_eq!(current.text, "白鹭");
         assert_eq!((current.sort, current.descending), (Sort::Name, false));
+    }
+
+    #[test]
+    fn branch_history_keeps_scope_separate_from_local_tag_criteria() {
+        let mut q = Query {
+            tag_path: "旅行/山川".into(),
+            text: "雪".into(),
+            excluded_tags: vec!["人物".into()],
+            sort: Sort::Name,
+            ..Default::default()
+        };
+        let (mut back, mut forward) = (Vec::new(), Vec::new());
+        let clear = q.without_media_filters();
+        visit(&mut q, clear, &mut back);
+        assert_eq!(q.tag_path, "旅行/山川");
+        assert!(q.excluded_tags.is_empty());
+        visit(&mut q, back.pop().unwrap(), &mut forward);
+        assert_eq!(q.excluded_tags, ["人物"]);
+        visit(&mut q, forward.pop().unwrap(), &mut back);
+        assert_eq!(q.tag_path, "旅行/山川");
+        assert_eq!(q.text, "雪");
+        assert_eq!(q.sort, Sort::Name);
     }
 
     #[test]

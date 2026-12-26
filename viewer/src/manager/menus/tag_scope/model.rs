@@ -54,6 +54,7 @@ pub(super) struct Draft {
 pub(super) fn all_tags(q: &Query) -> bool {
     q.text.is_empty()
         && q.tags.is_empty()
+        && q.tag_path.is_empty()
         && q.folder.is_empty()
         && q.smart.is_empty()
         && !q.favorite

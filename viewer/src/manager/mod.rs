@@ -184,6 +184,7 @@ enum Menu {
     Sort,
     Filter,
     TagScope,
+    TagPaths,
     RemoveTags,
     Note,
     Assign,
@@ -208,6 +209,7 @@ struct Popup {
     note_buttons: Option<[FocusHandle; 2]>,
     tag_batch: Option<Box<menus::TagBatch>>,
     tag_scope: Option<Box<menus::TagScope>>,
+    tag_paths: Option<Box<menus::TagPaths>>,
     folder_move: Option<Box<menus::FolderMove>>,
 }
 
