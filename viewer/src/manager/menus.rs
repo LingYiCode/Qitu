@@ -361,6 +361,29 @@ impl Viewer {
                 d.child(self.item("预览图片", "picture", false, cx, |s, _, cx| {
                     s.show_preview(true, cx)
                 }))
+                .when(
+                    self.catalog.reference_index(&self.selection).is_some(),
+                    |d| {
+                        d.child(
+                            self.button("reference", "打开参考窗", cx, |s, _, w, cx| {
+                                s.open_reference(w, cx)
+                            })
+                            .h(px(30.))
+                            .rounded(px(5.))
+                            .w_full()
+                            .gap(px(8.))
+                            .px(px(9.))
+                            .child(icon("pin", 15., t.muted))
+                            .child(div().flex_1().child("打开参考窗"))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(t.muted))
+                                    .child("Ctrl+R"),
+                            ),
+                        )
+                    },
+                )
                 .child(self.item(
                     if liked { UNLIKE } else { LIKE },
                     "heart",
@@ -521,6 +544,7 @@ impl Viewer {
                     "单图预览",
                     &[
                         ("双击缩略图  /  空格", "打开大图，方向键切换图片"),
+                        ("Ctrl+R", "为单张素材打开参考窗，最多同时 3 张"),
                         ("滚轮  /  双击大图", "围绕指针缩放、放大至两倍或还原"),
                         ("0  /  1", "适应窗口、原图像素（长边上限 4096）"),
                         ("P  /  N", "播放或暂停 GIF、前进一帧"),
@@ -652,6 +676,9 @@ impl Viewer {
             Menu::Filter => (310., 408.),
             Menu::Library => (220., 190.),
             Menu::Import => (224., 130.),
+            Menu::Context if self.catalog.reference_index(&self.selection).is_some() => {
+                (196., 264.)
+            }
             Menu::Context => (196., 230.),
             Menu::Manage(FolderRef::Folder(_)) => (208., 158.),
             Menu::Manage(FolderRef::Smart(_)) => (208., 85.),

@@ -14,12 +14,12 @@ use qitu_view::organizer::MediaSource;
 use std::time::Duration;
 
 // A horizontal trackpad gesture must not leave 1:1 mode via resize(0).
-fn wheel_steps(delta: ScrollDelta) -> Option<f32> {
+pub(super) fn wheel_steps(delta: ScrollDelta) -> Option<f32> {
     let y = f32::from(delta.pixel_delta(px(24.)).y);
     (y.is_finite() && y != 0.).then(|| (y / 72.).clamp(-2., 2.))
 }
 
-fn anchored_pan(
+pub(super) fn anchored_pan(
     viewport: Bounds<f32>,
     photo: Option<Bounds<f32>>,
     cursor: Point<Pixels>,
@@ -37,7 +37,12 @@ fn anchored_pan(
     anchor + (pan - anchor) * ratio
 }
 
-fn clamp_pan(pan: Point<f32>, photo: Size<f32>, viewport: Size<f32>, zoom: f32) -> Point<f32> {
+pub(super) fn clamp_pan(
+    pan: Point<f32>,
+    photo: Size<f32>,
+    viewport: Size<f32>,
+    zoom: f32,
+) -> Point<f32> {
     if zoom <= 1. {
         return Point::default();
     }

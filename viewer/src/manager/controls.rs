@@ -202,6 +202,9 @@ impl Viewer {
         self.stale_press = true;
         self.selection_summary.set(None);
         self.tag_suggestions.selection_changed();
+        if let Some(lib) = &self.catalog.library {
+            self.references.retain_live(&lib.assets, cx);
+        }
         self.set_field(Field::Search, &self.query.text, cx);
         let selected = self
             .catalog
@@ -635,6 +638,25 @@ impl Viewer {
             return;
         }
         if self.catalog.library.is_none() {
+            return;
+        }
+        if key == "r" && mods.control && !mods.shift && !mods.alt && !mods.platform {
+            // Never commit an editor or close a menu on the way to a reference.
+            if once
+                && self.focus.is_focused(window)
+                && self.pending_pickers == 0
+                && !window.has_active_prompt()
+                && self.popup.is_none()
+                && self.comparison.is_none()
+                && self.duplicates.is_none()
+                && !self.peeking
+                && self.annotations.idle()
+                && self.draft.is_none()
+                && !self.fields.iter().any(|input| input.read(cx).composing())
+            {
+                self.open_reference(window, cx);
+                cx.stop_propagation();
+            }
             return;
         }
         if self.comparison.is_some() {

@@ -40,6 +40,7 @@ mod menus;
 #[path = "../app/preview.rs"]
 mod preview;
 mod quick;
+mod reference;
 mod review;
 mod settings;
 mod shell;
@@ -213,6 +214,7 @@ pub struct Viewer {
     stale_press: bool,
     annotations: annotations::Annotations,
     gif: gif::Player,
+    references: reference::References,
     motion: bool,
     prefs: Preferences,
     settings: settings::Connection,
@@ -225,6 +227,7 @@ pub struct Viewer {
     formats: Vec<String>,
     demo: Option<demo::DemoDir>,
     work: Option<Work>,
+    pending_pickers: usize,
     problem: Option<String>,
     notice: Option<String>,
     notice_key: usize,
@@ -302,6 +305,7 @@ impl Viewer {
             stale_press: false,
             annotations: Default::default(),
             gif: Default::default(),
+            references: Default::default(),
             motion: !prefs.reduce_motion && motion_allowed(),
             theme: Theme::new(prefs.dark),
             view: View::parse(&prefs.layout),
@@ -319,6 +323,7 @@ impl Viewer {
             formats: Vec::new(),
             demo: None,
             work: None,
+            pending_pickers: 0,
             problem: None,
             notice: None,
             notice_key: 0,
@@ -353,7 +358,7 @@ impl Viewer {
             pan: point(0., 0.),
             drag: None,
         };
-        // Preferences is an independent window. Only closing the workspace ends the app.
+        // Closing a settings or reference window must not quit the workspace.
         let main = Window::window_handle(window).window_id();
         cx.on_window_closed(move |cx, closed| {
             if closed == main {
@@ -362,6 +367,7 @@ impl Viewer {
         })
         .detach();
         cx.on_release(|s, cx| {
+            s.references.close_all(cx);
             s.gif.clear(cx);
             s.preference_writer.flush(&s.prefs);
         })
@@ -435,10 +441,14 @@ impl Viewer {
         if self.protect_annotation(None, cx) {
             return false;
         }
-        matches!(
+        let ready = matches!(
             self.save_input(cx),
             controls::Commit::Ready | controls::Commit::SelectionChanged
-        ) && self.work.is_none()
+        ) && self.work.is_none();
+        if ready {
+            self.references.close_all(cx);
+        }
+        ready
     }
 
     fn message(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {

@@ -225,6 +225,7 @@ impl Viewer {
                 }
                 match result {
                     Ok((lib, demo, counts, formats, rows)) => {
+                        s.references.close_all(cx);
                         s.images.clear(false, cx);
                         s.show_preview(false, cx);
                         s.query = Query::default();
@@ -280,6 +281,7 @@ impl Viewer {
         } else {
             Vec::new()
         };
+        self.pending_pickers += 1;
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: kind == Picker::Files,
             directories: kind != Picker::Files,
@@ -299,6 +301,7 @@ impl Viewer {
         cx.spawn(async move |weak, cx| {
             let selected = paths.await;
             let _ = weak.update(cx, |s, cx| {
+                s.pending_pickers -= 1;
                 if s.work.is_some()
                     || s.draft.is_some()
                     || !kind.targets_match(&s.catalog, &s.selection, session, current, &ids)
