@@ -6,6 +6,7 @@ use gpui::{Div, FontWeight, div, rgb, rgba};
 
 mod organize;
 mod properties;
+mod scroll;
 
 const WIDTH: f32 = DETAILS - 2. * INSET - 1.;
 
@@ -62,12 +63,12 @@ impl Viewer {
             let (Some(id), Some(lib)) = (self.catalog.current(), &self.catalog.library) else {
                 return;
             };
-            3 + usize::from(!lib.assets[id].colors.is_empty())
+            1 + usize::from(!lib.assets[id].colors.is_empty())
         } else {
             2
         };
         self.info_scroll.scroll_to_item(match field {
-            Field::Title => 1,
+            Field::Title => 0,
             Field::Tags => tags,
             Field::Note => tags + 2,
             Field::Source => tags + 3,
@@ -84,6 +85,38 @@ impl Viewer {
             .gap(px(4.))
             .text_size(px(12.))
             .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(text))
+    }
+
+    fn single_preview(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        // On a short screen leave room for the full palette and the inline tag editor.
+        let compact = self.canvas.size.height < 460.;
+        let (width, height) = if compact {
+            (68., 68.)
+        } else {
+            (WIDTH, (self.canvas.size.height * 0.22).min(148.))
+        };
+        let photo = self.thumbnail(id, width, height, false, window, cx);
+        let preview = self
+            .button("details-preview", "预览图片", cx, |s, _, _, cx| {
+                s.show_preview(true, cx)
+            })
+            .w(px(width))
+            .h(px(height))
+            .rounded(px(4.))
+            .tooltip(tip(self.theme, "预览图片    空格"))
+            .active(|d| d.opacity(0.82))
+            .child(photo);
+        div()
+            .w_full()
+            .when(compact, |d| d.flex().items_center().gap(px(8.)))
+            .child(preview)
+            .child(
+                div()
+                    .min_w_0()
+                    .when(compact, |d| d.flex_1())
+                    .child(self.title_editor(cx))
+                    .child(self.rating_controls(compact, cx)),
+            )
     }
 
     fn selection_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -158,7 +191,7 @@ impl Viewer {
             )
     }
 
-    fn rating_controls(&self, cx: &mut Context<Self>) -> Div {
+    fn rating_controls(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let stats = self.selection_stats();
         let liked = stats.liked == self.selection.len();
@@ -176,12 +209,12 @@ impl Viewer {
                     s.edit(Edit::Rating(if clear { 0 } else { n }), cx);
                 },
             )
-            .size(px(26.))
+            .size(px(if compact { 22. } else { 26. }))
             .aria_selected(rated)
             .tooltip(tip(t, if clear { "清除评分".into() } else { text }))
             .child(icon(
                 if rated { "rated" } else { "star" },
-                18.,
+                if compact { 16. } else { 18. },
                 if rated { t.gold } else { t.muted },
             ))
         });
@@ -334,27 +367,14 @@ impl Viewer {
             .overflow_y_scroll()
             .track_scroll(&self.info_scroll);
         if single {
-            let height = (self.canvas.size.height * 0.22).clamp(88., 148.);
-            let photo = self.thumbnail(id, WIDTH, height, false, window, cx);
-            body = body
-                .child(
-                    self.button("details-preview", "预览图片", cx, |s, _, _, cx| {
-                        s.show_preview(true, cx)
-                    })
-                    .w_full()
-                    .h(px(height))
-                    .rounded(px(4.))
-                    .tooltip(tip(t, "预览图片    空格"))
-                    .active(|d| d.opacity(0.82))
-                    .child(photo),
-                )
-                .child(self.title_editor(cx));
+            body = body.child(self.single_preview(id, window, cx));
         } else {
-            body = body.child(self.selection_preview(window, cx));
+            body = body
+                .child(self.selection_preview(window, cx))
+                .child(self.rating_controls(false, cx));
         }
         let item = self.catalog.asset(id);
         body = body
-            .child(self.rating_controls(cx))
             .when(single && !item.colors.is_empty(), |d| {
                 d.child(self.palette(id, cx))
             })
@@ -386,7 +406,7 @@ impl Viewer {
                 )
             });
         panel
-            .child(body)
+            .child(self.scrollable_info(body, cx))
             .child(self.inspector_actions(item.removed > 0, cx))
     }
 }

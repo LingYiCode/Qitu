@@ -13,14 +13,23 @@ impl Viewer {
             cx,
             move |s, _, _, cx| s.edit(Edit::RemoveTags(vec![remove.clone()]), cx),
         )
+        .min_w_0()
         .max_w(px(WIDTH - 16.))
+        .overflow_hidden()
+        .tooltip(tip(t, format!("移除标签「{tag}」")))
         .h(px(24.))
         .rounded(px(4.))
         .gap(px(4.))
         .px(px(6.))
         .text_color(rgb(t.accent))
         .bg(rgb(t.active))
-        .child(div().min_w_0().truncate().child(tag.to_owned()))
+        .child(
+            div()
+                .min_w_0()
+                .max_w(px(WIDTH - 44.))
+                .truncate()
+                .child(tag.to_owned()),
+        )
         .child(icon("close", 11., t.accent))
     }
 
@@ -70,14 +79,23 @@ impl Viewer {
                     cx,
                     move |s, _, _, cx| s.edit(Edit::AddTags(vec![tag.clone()]), cx),
                 )
+                .min_w_0()
                 .max_w(px(WIDTH - 12.))
+                .overflow_hidden()
+                .tooltip(tip(t, format!("添加标签「{name}」")))
                 .gap(px(2.))
                 .px(px(2.))
                 .h(px(22.))
                 .text_color(rgb(t.muted))
                 .text_size(px(12.))
                 .child(icon("larger", 10., t.muted))
-                .child(div().min_w_0().truncate().child(name.clone()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(px(WIDTH - 32.))
+                        .truncate()
+                        .child(name.clone()),
+                )
             })
             .collect::<Vec<_>>();
         div()
