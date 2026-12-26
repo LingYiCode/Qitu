@@ -11,6 +11,20 @@ impl Viewer {
         action: impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let theme = self.theme;
+        self.button_base(id, label, cx, action)
+            .hover(move |s| s.bg(rgb(theme.hover)))
+            .active(move |s| s.bg(rgb(theme.active)))
+    }
+
+    // GPUI permits a single hover and active style per element. Controls
+    // with custom colors share the interaction path but set their own styles.
+    pub(super) fn button_base(
+        &self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
         let loading = self.work.is_some();
         div()
             .id(id)
@@ -22,8 +36,6 @@ impl Viewer {
             .justify_center()
             .cursor_pointer()
             .rounded(px(7.))
-            .hover(move |s| s.bg(rgb(theme.hover)))
-            .active(move |s| s.bg(rgb(theme.active)))
             .on_click(cx.listener(move |s, e, window, cx| {
                 cx.stop_propagation();
                 if loading != s.work.is_some() || !loading && !s.commit_input(cx) {

@@ -73,7 +73,7 @@ impl Viewer {
         let selected = self.selection.contains(&id);
         let list = self.view == View::List;
         let t = self.theme;
-        self.button(("selected", id), "切换选中", cx, move |s, _, _, cx| {
+        self.button_base(("selected", id), "切换选中", cx, move |s, _, _, cx| {
             if s.catalog.visible.get(index) == Some(&id) {
                 s.pick(index, false, true, cx);
                 s.reveal = false;
@@ -116,7 +116,7 @@ impl Viewer {
             (false, true) => 0xff8298,
             (false, false) => 0xffffff,
         };
-        self.button(("heart", id), label, cx, move |s, _, _, cx| {
+        self.button_base(("heart", id), label, cx, move |s, _, _, cx| {
             if s.catalog.visible.get(index) == Some(&id) {
                 s.favorite(index, cx);
                 // A quick favorite on a scrolled page must not jump to an old selection.
@@ -126,6 +126,10 @@ impl Viewer {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .size(px(if list { 28. } else { 22. }))
         .rounded(px(5.))
+        .when(list, |d| {
+            d.hover(|s| s.bg(rgb(t.hover)))
+                .active(|s| s.bg(rgb(t.active)))
+        })
         .when(!list, |d| {
             d.absolute()
                 .right(px(6.))

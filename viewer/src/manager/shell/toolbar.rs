@@ -362,7 +362,7 @@ impl Viewer {
             .bg(rgb(t.primary))
             .text_color(rgb(0xffffff))
             .child(
-                self.button("add", "导入文件", cx, |s, _, _, cx| {
+                self.button_base("add", "导入文件", cx, |s, _, _, cx| {
                     s.choose(Picker::Files, cx)
                 })
                 .aria_keyshortcuts("Control+O")
@@ -378,7 +378,7 @@ impl Viewer {
             )
             .child(div().w(px(1.)).bg(rgba(0xffffff42)))
             .child(
-                self.button("imports", "更多导入选项", cx, move |s, _, w, cx| {
+                self.button_base("imports", "更多导入选项", cx, move |s, _, w, cx| {
                     s.show_menu(Menu::Import, anchor, w, cx)
                 })
                 .h_full()

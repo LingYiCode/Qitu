@@ -267,7 +267,7 @@ impl Viewer {
                     )
                     .child(div().flex_1())
                     .child(
-                        self.button("filter-done", "完成", cx, |_, _, _, _| {})
+                        self.button_base("filter-done", "完成", cx, |_, _, _, _| {})
                             .h(px(28.))
                             .px(px(14.))
                             .rounded(px(5.))

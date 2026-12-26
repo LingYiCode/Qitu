@@ -97,13 +97,14 @@ impl Viewer {
         };
         let photo = self.thumbnail(id, width, height, false, window, cx);
         let preview = self
-            .button("details-preview", "预览图片", cx, |s, _, _, cx| {
+            .button_base("details-preview", "预览图片", cx, |s, _, _, cx| {
                 s.show_preview(true, cx)
             })
             .w(px(width))
             .h(px(height))
             .rounded(px(4.))
             .tooltip(tip(self.theme, "预览图片    空格"))
+            .hover(|d| d.bg(rgb(self.theme.hover)))
             .active(|d| d.opacity(0.82))
             .child(photo);
         div()

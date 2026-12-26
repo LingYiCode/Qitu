@@ -123,6 +123,12 @@ fn row() -> Div {
 }
 
 fn button(t: Theme, id: &'static str, label: &'static str) -> Stateful<Div> {
+    button_base(t, id, label)
+        .hover(move |s| s.bg(rgb(t.hover)))
+        .active(move |s| s.bg(rgb(t.active)))
+}
+
+fn button_base(t: Theme, id: &'static str, label: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .accessibility_id(id)
@@ -137,8 +143,6 @@ fn button(t: Theme, id: &'static str, label: &'static str) -> Stateful<Div> {
         .rounded(px(6.))
         .border_1()
         .border_color(rgba(0))
-        .hover(move |s| s.bg(rgb(t.hover)))
-        .active(move |s| s.bg(rgb(t.active)))
         .focus_visible(move |s| s.border_color(rgb(t.accent)))
 }
 
@@ -752,7 +756,7 @@ impl Settings {
                 )
             })
             .child(
-                button(t, "preferences-done", "完成")
+                button_base(t, "preferences-done", "完成")
                     .aria_keyshortcuts("Escape")
                     .h(px(32.))
                     .px(px(20.))
