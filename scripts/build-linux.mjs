@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
@@ -126,6 +126,32 @@ export async function linuxArchive({ exe, readme, license, notices, source }) {
   }
 }
 
+export async function writeLinuxBuild(output, files) {
+  const portable = await linuxArchive(files);
+  const artifacts = {
+    [archiveName]: portable,
+    [noticesName]: files.notices,
+    LICENSE: files.license,
+    'Qitu-source.zip': files.source,
+    Qitu: files.exe,
+  };
+  await mkdir(output, { recursive: true });
+  // Replace the executable by rename, so a running development copy can stay open.
+  const stage = await mkdtemp(join(output, '.qitu-linux-'));
+  try {
+    for (const [name, contents] of Object.entries(artifacts)) {
+      await writeFile(join(stage, name), contents);
+    }
+    await chmod(join(stage, 'Qitu'), 0o755);
+    for (const name of Object.keys(artifacts)) {
+      await rename(join(stage, name), join(output, name));
+    }
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
+  return portable.length;
+}
+
 async function buildLinux() {
   const options = linuxOptions(process.argv.slice(2));
   const { notices, targetDirectory } = await compileViewer(options);
@@ -133,15 +159,8 @@ async function buildLinux() {
   const readme = await readFile('viewer/desktop.md');
   const license = await readFile('LICENSE');
   const source = await sourceArchive();
-  const portable = await linuxArchive({ exe, readme, license, notices, source });
-  await mkdir('dist', { recursive: true });
-  await Promise.all([
-    writeFile('dist/' + archiveName, portable),
-    writeFile('dist/' + noticesName, notices),
-    writeFile('dist/LICENSE', license),
-    writeFile('dist/Qitu-source.zip', source),
-  ]);
-  console.log(archiveName + ' · ' + target + ' · ' + Math.round(portable.length / 1024) + ' KiB');
+  const bytes = await writeLinuxBuild('dist', { exe, readme, license, notices, source });
+  console.log(archiveName + ' · ' + target + ' · ' + Math.round(bytes / 1024) + ' KiB');
 }
 
 if (import.meta.main) await buildLinux();

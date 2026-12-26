@@ -58,17 +58,19 @@ cargo build --release --locked --manifest-path viewer/Cargo.toml --bin Qitu
 
 以下命令在仓库根目录运行，需要 Node.js 24 或更新版本。仓库保留早期的 `AGENTS.md`，当前开发命令见下表。
 
-| 命令                             | 用途                                                         |
-| -------------------------------- | ------------------------------------------------------------ |
-| `npm ci`                         | 安装锁定的构建和测试依赖                                     |
-| `npm run ui`                     | 重新生成图标、主题和示例资源                                 |
-| `npm run check` / `npm run lint` | 检查 TypeScript、生成物和格式                                |
-| `npm test` / `npm run test:rust` | 分别运行 Node.js 测试及两个 Rust 项目的测试                  |
-| `npm run verify`                 | 依次执行上述检查和测试                                       |
-| `npm run build`                  | 生成 Windows 主程序和便携包，与 `npm run build:desktop` 等效 |
-| `npm start`                      | 在 Windows 启动已构建的 `dist\Qitu.exe`                      |
-| `npm run build:linux`            | 在 Linux 生成 `dist/Qitu-Linux-x86_64.tar.gz`                |
-| `npm run build:viewer`           | 单独生成 Windows 只读速览程序及其便携包                      |
+| 命令                             | 用途                                                                         |
+| -------------------------------- | ---------------------------------------------------------------------------- |
+| `npm ci`                         | 安装锁定的构建和测试依赖                                                     |
+| `npm run ui`                     | 重新生成图标、主题和示例资源                                                 |
+| `npm run check` / `npm run lint` | 检查 TypeScript、生成物和格式                                                |
+| `npm test` / `npm run test:rust` | 分别运行 Node.js 测试及两个 Rust 项目的测试                                  |
+| `npm run verify`                 | 依次执行上述检查和测试                                                       |
+| `npm run build`                  | 生成 Windows 主程序和便携包，与 `npm run build:desktop` 等效                 |
+| `npm run build:linux`            | 在 Linux 生成可执行文件 `dist/Qitu` 和分发包 `dist/Qitu-Linux-x86_64.tar.gz` |
+| `npm start`                      | 根据系统启动已构建的 Windows `dist\Qitu.exe` 或 Linux `dist/Qitu`            |
+| `npm run build:viewer`           | 单独生成 Windows 只读速览程序及其便携包                                      |
+
+先运行对应平台的构建命令，再用 `npm start` 打开主程序。可通过 `npm start -- --demo` 直接打开示例库。Linux 启动脚本会保留终端中的诊断信息，并返回程序的退出码。Windows 版独立打开图形窗口。
 
 两个平台的主程序压缩包都包含对应源码和许可文件。准备好 Rust 工具链及缓存后可使用 `npm run build:linux -- --offline` 或 `npm run build -- --offline`。Windows 打包默认使用 MSVC。已配好[交叉工具链和着色器](viewer/README.md#从源码构建)时可用 `npm run build -- --target x86_64-pc-windows-gnu --offline`。
 

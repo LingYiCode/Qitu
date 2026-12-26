@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { checkLinuxExecutable, linuxArchive, linuxOptions } from '../scripts/build-linux.mjs';
+import {
+  checkLinuxExecutable,
+  linuxArchive,
+  linuxOptions,
+  writeLinuxBuild,
+} from '../scripts/build-linux.mjs';
 import { sourceArchive } from '../scripts/build-viewer.mjs';
 
 test('Linux builds the native manager and collects notices with the same locked target', async () => {
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
   assert.equal(pkg.scripts['build:linux'], 'node scripts/build-linux.mjs');
+  assert.equal(pkg.scripts.start, 'node scripts/start.mjs');
   const { binary, target, metadata, build } = linuxOptions(['--offline']);
   assert.equal(binary, 'Qitu');
   assert.equal(target, 'x86_64-unknown-linux-gnu');
@@ -87,13 +93,21 @@ test(
       notices: Buffer.from('Qitu · Linux'),
       source: await sourceArchive(),
     };
-    const tar = await linuxArchive(files);
+    const out = join(dir, 'dist');
+    await mkdir(out);
+    await writeFile(join(out, 'Qitu.exe'), 'Windows');
+    await writeFile(join(out, 'Qitu'), 'old', { mode: 0o600 });
+    await writeLinuxBuild(out, files);
+    const tar = await readFile(join(out, 'Qitu-Linux-x86_64.tar.gz'));
     assert.deepEqual(tar, await linuxArchive(files));
     execFileSync('tar', ['--extract', '--gzip', '--same-permissions', '--directory', dir], {
       input: tar,
     });
-    assert.deepEqual(await readdir(dir), ['Qitu']);
+    assert.deepEqual((await readdir(dir)).sort(), ['Qitu', 'dist']);
     const root = join(dir, 'Qitu');
+    assert.deepEqual(await readFile(join(out, 'Qitu')), await readFile(join(root, 'Qitu')));
+    assert.equal((await stat(join(out, 'Qitu'))).mode & 0o777, 0o755);
+    assert.equal(await readFile(join(out, 'Qitu.exe'), 'utf8'), 'Windows');
     const expected = {
       LICENSE: files.license,
       Qitu: files.exe,
@@ -115,6 +129,47 @@ test(
     assert.match(desktop, /^Terminal=false$/m);
     const icon = await readFile(join(root, 'Qitu.svg'), 'utf8');
     assert(icon.includes((await readFile('viewer/src/logo.svg', 'utf8')).trim()));
-    await assert.rejects(linuxArchive({ ...files, exe: Buffer.from('MZ') }), /ELF/);
+    await assert.rejects(writeLinuxBuild(out, { ...files, exe: Buffer.from('MZ') }), /ELF/);
+    assert.deepEqual(await readFile(join(out, 'Qitu')), files.exe);
+  },
+);
+
+test(
+  'Linux start forwards arguments and preserves diagnostics and exit status',
+  {
+    skip: process.platform !== 'linux',
+  },
+  async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'qitu start '));
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    const start = (...args) =>
+      spawnSync(process.execPath, [resolve('scripts/start.mjs'), ...args], {
+        cwd,
+        encoding: 'utf8',
+        timeout: 5000,
+      });
+    const missing = start();
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /npm run build:linux/);
+    const app = join(cwd, 'dist', 'Qitu');
+    await mkdir(join(cwd, 'dist'));
+    await writeFile(
+      app,
+      `#!/bin/sh
+printf '%s\\n' "$@"
+if [ "$1" = "--error" ]; then
+  echo "模拟桌面启动失败" >&2
+  exit 23
+fi
+`,
+    );
+    await chmod(app, 0o755);
+    const args = ['--library', '图片 样例/一 & 二.library', '--demo', '*'];
+    const opened = start(...args);
+    assert.equal(opened.status, 0);
+    assert.deepEqual(opened.stdout.trimEnd().split('\n'), args);
+    const failed = start('--error');
+    assert.equal(failed.status, 23);
+    assert.match(failed.stderr, /模拟桌面启动失败/);
   },
 );
