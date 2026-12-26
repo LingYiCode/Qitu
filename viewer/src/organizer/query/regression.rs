@@ -3,6 +3,8 @@ use super::*;
 use crate::organizer::{SmartFolder, index::TextIndex};
 use std::time::{Duration, Instant};
 
+mod counts;
+
 fn catalog(count: usize) -> Library {
     let template: Asset = serde_json::from_value(json!({
         "id":"", "name":"", "ext":"jpg", "size":1, "width":1, "height":1,

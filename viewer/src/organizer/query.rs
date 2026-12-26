@@ -15,6 +15,7 @@ use std::{
 
 const DAY: u64 = 86_400_000;
 
+mod folder_counts;
 #[cfg(test)]
 mod regression;
 #[cfg(test)]
@@ -705,14 +706,8 @@ impl Library {
 
     pub fn counts(&self) -> Counts {
         let mut counts = Counts::default();
-        let parents: HashMap<_, _> = self
-            .folders
-            .iter()
-            .map(|f| (f.id.as_str(), f.parent.as_str()))
-            .collect();
-        let mut seen = HashSet::new();
+        let mut folders = folder_counts::FolderCounts::new(&self.folders);
         let mut tags: HashMap<&str, (usize, usize)> = HashMap::new();
-        let mut folders: HashMap<&str, usize> = HashMap::new();
         let since = now().saturating_sub(7 * DAY);
         for a in &self.assets {
             if a.removed != 0 {
@@ -733,23 +728,13 @@ impl Library {
                     *count += 1;
                 }
             }
-            seen.clear();
-            for folder in &a.folders {
-                let mut id = folder.as_str();
-                while !id.is_empty() && (a.folders.len() == 1 || seen.insert(id)) {
-                    *folders.entry(id).or_default() += 1;
-                    id = parents.get(id).copied().unwrap_or_default();
-                }
-            }
+            folders.add(&a.folders, counts.all);
         }
         counts.tags = tags
             .into_iter()
             .map(|(k, (count, _))| (k.to_owned(), count))
             .collect();
-        counts.folders = folders
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect();
+        counts.folders = folders.finish();
         counts
     }
 
