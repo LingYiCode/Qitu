@@ -4,6 +4,7 @@
 use super::*;
 use gpui::{Focusable, Image, WindowHandle};
 
+pub(super) mod interaction;
 mod preview;
 mod view;
 
@@ -67,6 +68,7 @@ struct Settings {
     prefs: Preferences,
     pending: bool,
     motion: bool,
+    switches: interaction::Switches,
     narrow: bool,
     error: Option<String>,
     blocked: Option<&'static str>,
@@ -235,6 +237,7 @@ impl Settings {
             prefs: Preferences::default(),
             pending: false,
             motion: false,
+            switches: Default::default(),
             narrow: false,
             error: None,
             blocked: None,
@@ -284,6 +287,9 @@ impl Settings {
         }
         self.prefs.clone_from(&main.prefs);
         self.motion = main.motion;
+        if !self.motion {
+            self.switches = Default::default();
+        }
         self.narrow = main.settings.narrow;
         self.pending = main.preference_writer.pending();
         self.error.clone_from(&main.preference_writer.error);
@@ -296,6 +302,9 @@ impl Settings {
     fn apply(&mut self, change: Change, event: &ClickEvent, cx: &mut Context<Self>) {
         let keyboard = matches!(event, ClickEvent::Keyboard(_));
         self.blocked = None;
+        if keyboard || matches!(change, Change::Reset | Change::Motion) {
+            self.switches = Default::default();
+        }
         let main = self.main;
         let weak = cx.weak_entity();
         // Finish dispatch in this window before entering the main view. Its
@@ -306,6 +315,7 @@ impl Settings {
                 .unwrap_or(Err("主窗口已关闭。"));
             if let Err(message) = result {
                 let _ = weak.update(cx, |s, cx| {
+                    s.switches = Default::default();
                     s.blocked = Some(message);
                     cx.notify();
                 });

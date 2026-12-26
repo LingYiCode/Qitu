@@ -79,6 +79,19 @@ fn appearance(window: &Window, dark: bool) {
     }
 }
 
+// Use GPUI's measured content so the thumb stays accurate after a search,
+// window resize or text wrap, without a second layout pass.
+pub(super) fn scroll_thumb(scroll: &ScrollHandle) -> Option<(f32, f32, f32)> {
+    let h = f32::from(scroll.bounds().size.height);
+    let limit = f32::from(scroll.max_offset().y);
+    if limit <= 0. || h <= 28. {
+        return None;
+    }
+    let length = (h * h / (h + limit)).max(24.);
+    let scale = (h - length).max(1.) / limit;
+    Some((-f32::from(scroll.offset().y) * scale, length, scale))
+}
+
 fn motion_allowed() -> bool {
     let mut value = 0;
     // SPI_GETCLIENTAREAANIMATION returns a Win32 BOOL.

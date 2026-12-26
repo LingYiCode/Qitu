@@ -142,22 +142,9 @@ fn button(t: Theme, id: &'static str, label: &'static str) -> Stateful<Div> {
         .focus_visible(move |s| s.border_color(rgb(t.accent)))
 }
 
-// Use GPUI's measured content so the thumb stays accurate after a search,
-// window resize or text wrap, without a second layout pass.
-fn thumb(scroll: &ScrollHandle) -> Option<(f32, f32, f32)> {
-    let h = f32::from(scroll.bounds().size.height);
-    let limit = f32::from(scroll.max_offset().y);
-    if limit <= 0. || h <= 28. {
-        return None;
-    }
-    let length = (h * h / (h + limit)).max(24.);
-    let scale = (h - length).max(1.) / limit;
-    Some((-f32::from(scroll.offset().y) * scale, length, scale))
-}
-
 impl Settings {
     fn drag_scroll(&mut self, y: Pixels, cx: &mut Context<Self>) {
-        if let (Some(grab), Some((_, _, scale))) = (self.drag, thumb(&self.scroll)) {
+        if let (Some(grab), Some((_, _, scale))) = (self.drag, scroll_thumb(&self.scroll)) {
             let next = (f32::from(y - self.scroll.bounds().top()) - grab) / scale;
             let value = px(next).clamp(px(0.), self.scroll.max_offset().y);
             self.scroll.set_offset(point(px(0.), -value));
@@ -178,7 +165,7 @@ impl Settings {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseDownEvent, _, cx| {
-                    if let Some((top, length, _)) = thumb(&s.scroll) {
+                    if let Some((top, length, _)) = scroll_thumb(&s.scroll) {
                         let offset = f32::from(e.position.y - s.scroll.bounds().top()) - top;
                         s.drag = Some(if (0. ..=length).contains(&offset) {
                             offset
@@ -194,7 +181,7 @@ impl Settings {
                 canvas(
                     |_, _, _| (),
                     move |bounds, (), window, _| {
-                        if let Some((top, length, _)) = thumb(&scroll) {
+                        if let Some((top, length, _)) = scroll_thumb(&scroll) {
                             let origin = point(bounds.left() + px(3.), bounds.top() + px(top));
                             let bar = Bounds {
                                 origin,
@@ -233,19 +220,35 @@ impl Settings {
         cx: &mut Context<Self>,
     ) -> Div {
         let t = Theme::new(self.prefs.dark);
+        let at = self.switches.position(id, on, Instant::now());
         let track = div()
-            .flex()
-            .items_center()
             .flex_none()
             .w(px(32.))
             .h(px(18.))
-            .px(px(2.))
             .rounded(px(9.))
             .bg(rgb(if on { t.primary } else { t.edge }))
-            .when(on, |d| d.justify_end())
-            .child(div().size(px(14.)).rounded(px(7.)).bg(rgb(0xffffff)));
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        let origin = bounds.origin + point(px(2. + 14. * at), px(2.));
+                        let knob = Bounds::new(origin, size(px(14.), px(14.)));
+                        window.paint_quad(fill(knob, rgb(0xffffff)).corner_radii(px(7.)));
+                    },
+                )
+                .size_full(),
+            );
         div().w_full().child(
-            self.command(id, title, change, cx)
+            button(t, id, title)
+                .on_click(cx.listener(move |s, event: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    let animate = !matches!(event, ClickEvent::Keyboard(_))
+                        && !matches!(change, Change::Motion)
+                        && s.motion
+                        && motion_allowed();
+                    s.switches.toggle(id, on, animate, Instant::now());
+                    s.apply(change, event, cx);
+                }))
                 .role(Role::Switch)
                 .aria_description(description)
                 .aria_toggled(on.into())
@@ -763,6 +766,9 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::new(self.prefs.dark);
+        if self.switches.running(Instant::now()) {
+            window.request_animation_frame();
+        }
         let width = f32::from(window.viewport_size().width);
         let side = if width >= 680. { 184. } else { 148. };
         let padding = if width >= 680. { 20. } else { 12. };

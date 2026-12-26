@@ -460,7 +460,9 @@ impl Viewer {
         if self.preview && self.popup.is_none() && self.annotation_key(event, window, cx) {
             return;
         }
-        if key == "," && mods.control && !mods.shift && !mods.alt && !mods.platform {
+        use super::settings::interaction::{Shortcut, shortcut};
+        let action = shortcut(key, mods.control, mods.shift || mods.alt || mods.platform);
+        if action == Some(Shortcut::Preferences) {
             if once {
                 self.open_settings(window, cx);
             }
@@ -468,6 +470,10 @@ impl Viewer {
             return;
         }
         if self.popup.is_some() {
+            if key == "f10" && (!once || action != Some(Shortcut::MainMenu)) {
+                cx.stop_propagation();
+                return;
+            }
             if self.main_key(key, window, cx) || self.quick_key(key, cx) {
                 cx.stop_propagation();
             } else if key == "escape" {
@@ -478,13 +484,7 @@ impl Viewer {
             }
             return;
         }
-        if key == "f10"
-            && !self.preview
-            && !mods.control
-            && !mods.shift
-            && !mods.alt
-            && !mods.platform
-        {
+        if !self.preview && action == Some(Shortcut::MainMenu) {
             if once && self.commit_input(cx) {
                 self.show_menu(Menu::Main, Point::default(), window, cx);
             }
