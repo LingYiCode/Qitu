@@ -563,19 +563,18 @@ impl Viewer {
     }
 
     pub(super) fn hover_at(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
-        let x = f32::from(p.x) - self.canvas.origin.x;
-        let y = f32::from(p.y) - self.canvas.origin.y;
-        let hit = (y >= 0. && y < self.canvas.size.height)
-            .then(|| self.layout.hit(x, y + self.scroll))
+        let cursor = logical(p);
+        let local = cursor - self.canvas.origin;
+        let hit = (local.y >= 0. && local.y < self.canvas.size.height)
+            .then(|| self.layout.hit(local.x, local.y + self.scroll))
             .flatten();
-        if self.hover != hit {
-            self.hover = hit;
+        if self.hover.track(hit, cursor.x) {
             cx.notify();
         }
     }
 
-    pub(super) fn peek_panel(&self, window: &Window) -> Option<Div> {
-        let index = self.hover?;
+    pub(super) fn peek_panel(&mut self, window: &Window) -> Option<Div> {
+        let index = self.hover.index?;
         let id = *self.catalog.visible.get(index)?;
         let tile = self.layout.tiles.get(index)?;
         let Load::Ready(frame, ..) = self.images.thumbnail(id)? else {
@@ -583,27 +582,27 @@ impl Viewer {
         };
         let item = self.catalog.entry(id);
         let t = self.theme;
-        let vw = f32::from(window.viewport_size().width);
-        let vh = crate::platform::content_height(window);
-        let scale = ((vw * 0.42).min(510.) / item.width.max(1) as f32)
-            .min((vh * 0.68) / item.height.max(1) as f32);
-        let w = (item.width as f32 * scale).max(1.);
-        let h = (item.height as f32 * scale).max(1.);
-        let x = self.canvas.origin.x + tile.x;
-        let y = self.canvas.origin.y + tile.y - self.scroll - crate::platform::title_height(window);
-        let left = if x + tile.w + w + 48. < vw {
-            x + tile.w + 16.
-        } else {
-            x - w - 32.
-        };
+        let viewport = size(
+            window.viewport_size().width.into(),
+            crate::platform::content_height(window),
+        );
+        let origin = self.canvas.origin
+            + point(
+                tile.x,
+                tile.y - self.scroll - crate::platform::title_height(window),
+            );
+        let (position, image) = self.hover.place(
+            viewport,
+            Bounds::new(origin, size(tile.w, tile.h)),
+            size(item.width as f32, item.height as f32),
+            self.view,
+        );
         Some(
             div()
                 .absolute()
-                .left(px(left.clamp(12., (vw - w - 28.).max(12.))))
-                .top(px(
-                    (y + (tile.h - h) / 2.).clamp(12., (vh - h - 62.).max(12.))
-                ))
-                .w(px(w + 18.))
+                .left(px(position.x))
+                .top(px(position.y))
+                .w(px(image.width + PEEK_TRIM))
                 .p(px(8.))
                 .rounded(px(12.))
                 .bg(rgb(t.bg))
@@ -612,8 +611,8 @@ impl Viewer {
                 .shadow_xl()
                 .child(
                     img(frame.thumbnail())
-                        .w(px(w))
-                        .h(px(h))
+                        .w(px(image.width))
+                        .h(px(image.height))
                         .rounded(px(8.))
                         .object_fit(ObjectFit::Contain),
                 )
@@ -628,10 +627,165 @@ impl Viewer {
     }
 }
 
+const PEEK_TRIM: f32 = 18.; // Two 8 px insets and the border.
+const PEEK_EDGE: f32 = 12.;
+const PEEK_GAP: f32 = 16.;
+const PEEK_BAND: f32 = 8.;
+
+struct Dock {
+    mid: f32,
+    left: bool,
+}
+
+impl Dock {
+    fn track(&mut self, x: f32) -> bool {
+        let next = if self.left {
+            x >= self.mid - PEEK_BAND
+        } else {
+            x > self.mid + PEEK_BAND
+        };
+        std::mem::replace(&mut self.left, next) != next
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Peek {
+    index: Option<usize>,
+    cursor_x: f32,
+    dock: Option<Dock>,
+}
+
+impl Peek {
+    fn track(&mut self, index: Option<usize>, x: f32) -> bool {
+        self.cursor_x = x;
+        let changed = std::mem::replace(&mut self.index, index) != index;
+        // Moving across a wide list row only repaints when switching sides.
+        let switched = index.is_some() && self.dock.as_mut().is_some_and(|d| d.track(x));
+        changed || switched
+    }
+
+    fn place(
+        &mut self,
+        viewport: Size<f32>,
+        tile: Bounds<f32>,
+        source: Size<f32>,
+        view: View,
+    ) -> (Point<f32>, Size<f32>) {
+        let mid = viewport.width / 2.;
+        let limit = (mid - PEEK_BAND - PEEK_GAP - PEEK_TRIM - PEEK_EDGE).max(1.);
+        let width = (viewport.width * 0.42).min(510.).min(limit);
+        let scale =
+            (width / source.width.max(1.)).min(viewport.height * 0.68 / source.height.max(1.));
+        let image = source.map(|n| (n * scale).max(1.));
+        let panel = image.width + PEEK_TRIM;
+        let after = tile.right() + PEEK_GAP;
+        let before = tile.left() - PEEK_GAP - panel;
+        let right = viewport.width - panel - PEEK_EDGE;
+        let previous = self.dock.take();
+        let x = if view != View::List && after <= right {
+            after
+        } else if view != View::List && before >= PEEK_EDGE {
+            before
+        } else {
+            // Full rows and oversized cards have no clear side. Keep the
+            // previous dock through gaps and small movements near the middle.
+            let mut dock = previous.unwrap_or(Dock {
+                mid,
+                left: self.cursor_x > mid,
+            });
+            dock.mid = mid;
+            dock.track(self.cursor_x);
+            let edge = if dock.left { PEEK_EDGE } else { right };
+            self.dock = Some(dock);
+            edge
+        };
+        let y = (tile.center().y - image.height / 2.).clamp(
+            PEEK_EDGE,
+            (viewport.height - image.height - 62.).max(PEEK_EDGE),
+        );
+        (point(x, y), image)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use gpui::ScrollDelta;
+
+    #[test]
+    fn list_peek_moves_away_from_the_pointer_without_chasing_every_pixel() {
+        let mut peek = Peek::default();
+        let viewport = size(720., 480.);
+        let row = Bounds::new(point(16., 96.), size(434., 56.));
+        let show = |peek: &mut Peek| peek.place(viewport, row, size(960., 720.), View::List);
+        assert!(peek.track(Some(0), 85.));
+        let (right, photo) = show(&mut peek);
+        assert!(photo.width > 300. && right.x > 380.);
+        for x in 86..=368 {
+            assert!(!peek.track(Some(0), x as f32));
+        }
+        assert!(peek.track(Some(0), 369.));
+        // Several events may arrive before the next frame or thumbnail.
+        assert!(!peek.track(Some(0), 370.));
+        let (left, _) = show(&mut peek);
+        assert_eq!(left.x, PEEK_EDGE);
+        for x in [426., 361., 354., 367., 352.] {
+            assert!(!peek.track(Some(0), x));
+        }
+        // Passing across the row gutter must hide the preview without losing its side.
+        assert!(peek.track(None, 355.));
+        assert!(!peek.track(None, 356.));
+        assert!(peek.track(Some(1), 358.));
+        assert_eq!(show(&mut peek).0, left);
+        assert!(peek.track(Some(1), 351.));
+        assert_eq!(show(&mut peek).0, right);
+    }
+
+    #[test]
+    fn peek_keeps_list_fields_clear_and_captions_inside_short_windows() {
+        let mut peek = Peek::default();
+        for viewport in [size(720., 446.), size(720., 480.), size(1360., 890.)] {
+            let mid = viewport.width / 2.;
+            for (index, x) in [84., mid - 1., mid + 5., viewport.width - 24., mid, 110.]
+                .into_iter()
+                .enumerate()
+            {
+                assert!(peek.track(Some(index), x));
+                for y in [64., viewport.height - 50.] {
+                    let row = Bounds::new(point(16., y), size(viewport.width - 32., 56.));
+                    for source in [size(960., 720.), size(720., 920.), size(4096., 200.)] {
+                        let (p, image) = peek.place(viewport, row, source, View::List);
+                        let right = p.x + image.width + PEEK_TRIM;
+                        assert!(p.x >= PEEK_EDGE && right <= viewport.width - PEEK_EDGE + 0.001);
+                        assert!(p.x >= x + PEEK_GAP || right <= x - PEEK_GAP);
+                        assert!(p.y >= PEEK_EDGE && p.y + image.height + 44. < viewport.height);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn peek_stays_beside_normal_cards_and_docks_only_when_neither_side_fits() {
+        let mut peek = Peek::default();
+        let viewport = size(1360., 890.);
+        let source = size(960., 720.);
+        for view in [View::Grid, View::Justified, View::Masonry] {
+            let first = Bounds::new(point(236., 96.), size(204., 200.));
+            let last = Bounds::new(point(886., 96.), first.size);
+            peek.track(Some(0), 284.);
+            let (p, _) = peek.place(viewport, first, source, view);
+            assert_eq!(p.x, first.right() + PEEK_GAP);
+            peek.track(Some(3), 900.);
+            let (p, image) = peek.place(viewport, last, source, view);
+            assert!(p.x + image.width + PEEK_TRIM <= last.left() - PEEK_GAP);
+            assert!(peek.dock.is_none());
+            let wide = Bounds::new(point(16., 96.), size(434., 344.));
+            peek.track(Some(0), 406.);
+            let (p, image) = peek.place(size(720., 480.), wide, source, view);
+            assert!(p.x + image.width + PEEK_TRIM < 406.);
+        }
+    }
 
     #[test]
     fn swapping_keeps_decode_slots_and_the_relative_scale_for_both_shapes() {
