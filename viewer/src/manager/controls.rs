@@ -108,6 +108,12 @@ impl Catalog {
     }
 }
 
+// A comparison opened from duplicate review keeps the report underneath
+// for Esc. Only the frontmost view decides whether B is available.
+fn review_allows_shortcut(background: bool, comparing: bool, report: bool) -> bool {
+    if comparing { background } else { !report }
+}
+
 fn visit(current: &mut Query, next: Query, history: &mut Vec<Query>) {
     if history.len() >= 40 {
         history.remove(0);
@@ -658,8 +664,11 @@ impl Viewer {
                 && self.pending_pickers == 0
                 && !window.has_active_prompt()
                 && self.popup.is_none()
-                && (background || self.comparison.is_none())
-                && self.duplicates.is_none()
+                && review_allows_shortcut(
+                    background,
+                    self.comparison.is_some(),
+                    self.duplicates.is_some(),
+                )
                 && !self.peeking
                 && self.annotations.idle()
                 && self.draft.is_none()
@@ -992,6 +1001,18 @@ impl Viewer {
 mod tests {
     use super::*;
     use storage::EditResult;
+
+    #[test]
+    fn only_background_is_available_in_comparisons_from_either_entry() {
+        for report in [false, true] {
+            assert!(review_allows_shortcut(true, true, report));
+            assert!(!review_allows_shortcut(false, true, report));
+        }
+        for background in [false, true] {
+            assert!(!review_allows_shortcut(background, false, true));
+            assert!(review_allows_shortcut(background, false, false));
+        }
+    }
 
     #[test]
     fn a_note_belongs_to_one_asset_in_one_library_even_after_selection_or_scope_changes() {
