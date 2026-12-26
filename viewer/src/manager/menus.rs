@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use gpui::{Animation, AnimationExt, AnyElement, Div, FontWeight, div, ease_out_quint, rgb, rgba};
+use gpui::{
+    Animation, AnimationExt, AnyElement, ClipboardItem, Div, FontWeight, div, ease_out_quint, rgb,
+    rgba,
+};
 
 mod filter;
 mod main;
+
+const SOURCE_URL: &str = concat!(
+    "https://github.com/LingYiCode/Qitu/releases/download/v",
+    env!("CARGO_PKG_VERSION"),
+    "/Qitu-source.zip"
+);
 
 impl Viewer {
     pub(super) fn folder_menu(
@@ -392,6 +401,24 @@ impl Viewer {
                 ("Alt+滚轮  /  +  /  -", "调整缩略图大小"),
                 ("Enter  /  Esc", "保存文本或取消编辑"),
             ];
+            let copy_source = self
+                .button(
+                    "copy-source-url",
+                    "复制源码链接",
+                    cx,
+                    |s, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(SOURCE_URL.into()));
+                        s.message("已复制当前版本的源码下载链接", cx);
+                    },
+                )
+                .tooltip(shell::tip(t, "复制当前版本在 GitHub 上的源码下载链接"))
+                .h(px(30.))
+                .px(px(10.))
+                .gap(px(6.))
+                .bg(rgb(t.active))
+                .text_color(rgb(t.accent))
+                .child(icon("copy", 14., t.accent))
+                .child("复制源码链接");
             return d
                 .children(keys.map(|(left, right)| {
                     div()
@@ -404,19 +431,28 @@ impl Viewer {
                     div()
                         .mt(px(9.))
                         .p(px(9.))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
                         .rounded(px(8.))
                         .text_size(px(12.))
                         .text_color(rgb(t.muted))
                         .bg(rgb(t.soft))
-                        .child(div().child(format!(
-                            "栖图 {} · Rust / GPUI · AGPL-3.0-only",
-                            env!("CARGO_PKG_VERSION")
-                        )))
                         .child(
                             div()
-                                .mt(px(4.))
-                                .child("源码与许可见便携包内 Qitu-source.zip 和 LICENSE。"),
-                        ),
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().child(format!(
+                                    "栖图 {} · Rust / GPUI · AGPL-3.0-only",
+                                    env!("CARGO_PKG_VERSION")
+                                )))
+                                .child(
+                                    div()
+                                        .mt(px(4.))
+                                        .child("源码与许可见便携包内 Qitu-source.zip 和 LICENSE。"),
+                                ),
+                        )
+                        .child(copy_source),
                 );
         }
         let d = d.child(self.line_editor(Field::Prompt));
