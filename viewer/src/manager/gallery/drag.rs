@@ -94,7 +94,7 @@ impl Render for DragPreview {
                     .border_color(rgb(t.edge))
                     .bg(rgb(t.soft))
                     .shadow_md()
-                    .font_family("Microsoft YaHei UI")
+                    .font_family(crate::platform::UI_FONT)
                     .text_size(px(13.))
                     .text_color(rgb(t.ink))
                     .when_some(self.image.clone(), |d, frame| {

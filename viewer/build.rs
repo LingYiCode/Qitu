@@ -4,8 +4,11 @@ mod art;
 #[path = "src/organizer/visual.rs"]
 mod visual;
 fn main() {
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
+    if matches!(target_os.as_str(), "windows" | "linux") {
         art::build();
+    }
+    if target_os == "windows" {
         println!("cargo:rerun-if-changed=src/QituView.rc");
         println!("cargo:rerun-if-changed=src/QituView.ico");
         // Both Windows binaries share the same application icon.

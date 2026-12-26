@@ -425,16 +425,19 @@ impl Settings {
         ) {
             blocks.push(card(t, vec![self.themes(width, cx)]));
         }
-        if self.matches(Page::Appearance, "减少动态效果 跟随系统 动画 过渡 windows") {
+        if self.matches(
+            Page::Appearance,
+            "减少动态效果 跟随系统 动画 过渡 windows linux",
+        ) {
             rows.push(self.switch(
                 "reduce-motion",
                 "减少动态效果",
                 if p.reduce_motion {
                     "已关闭界面过渡动画"
                 } else if self.motion {
-                    "跟随 Windows 设置，动画已开启"
+                    "跟随系统设置，动画已开启"
                 } else {
-                    "Windows 已关闭动画"
+                    "系统已关闭动画"
                 },
                 p.reduce_motion,
                 Change::Motion,
@@ -809,7 +812,7 @@ impl Render for Settings {
             .flex()
             .tab_group()
             .overflow_hidden()
-            .font_family("Microsoft YaHei UI")
+            .font_family(crate::platform::UI_FONT)
             .text_size(px(13.))
             .text_color(rgb(t.ink))
             .bg(rgb(t.bg))

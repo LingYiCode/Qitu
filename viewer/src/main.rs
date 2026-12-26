@@ -1,24 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod app;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod assets;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod frame;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod media;
+#[cfg(any(windows, target_os = "linux"))]
+mod platform;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn main() {
     if let Err(error) = app::run() {
         app::show_error(&error.to_string());
+        std::process::exit(1);
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn main() {
-    eprintln!("栖图速览仅支持 Windows x64。");
+    eprintln!("栖图速览支持 Windows 和 Linux。");
     std::process::exit(1);
 }

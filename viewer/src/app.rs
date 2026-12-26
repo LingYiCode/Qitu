@@ -2,16 +2,16 @@
 use crate::{
     assets::Assets,
     media::{Images, Job, Limit},
+    platform::motion_allowed,
 };
 use gpui::{
-    App, Application, Bounds, Context, FocusHandle, KeyDownEvent, KeyUpEvent, PathPromptOptions,
-    QuitMode, ScrollStrategy, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds,
-    WindowOptions, point, prelude::*, px, size,
+    App, Bounds, Context, FocusHandle, KeyDownEvent, KeyUpEvent, PathPromptOptions, QuitMode,
+    ScrollStrategy, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
+    point, prelude::*, px, size,
 };
 use qitu_view::model::{self, Catalog};
 use std::{
     path::PathBuf,
-    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -26,44 +26,38 @@ const LIKE: &str = "加入本次收藏";
 const UNLIKE: &str = "取消本次收藏";
 const PREVIEW_HINT: &str = "滚轮缩放    ·    F 本次收藏    ·    Esc 返回";
 
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn SystemParametersInfoW(action: u32, param: u32, value: *mut i32, flags: u32) -> i32;
-    fn MessageBoxW(hwnd: isize, text: *const u16, title: *const u16, flags: u32) -> i32;
-}
-
-fn motion_allowed() -> bool {
-    let mut value = 0;
-    // SPI_GETCLIENTAREAANIMATION writes a Win32 BOOL. Disable effects on query failure.
-    unsafe { SystemParametersInfoW(0x1042, 0, &mut value, 0) != 0 && value != 0 }
-}
-
 pub fn show_error(error: &str) {
-    let message = format!("无法启动栖图速览，请检查显卡驱动和 Direct3D 11 支持。\n{error}\0")
-        .encode_utf16()
-        .collect::<Vec<_>>();
-    let title = "栖图速览\0".encode_utf16().collect::<Vec<_>>();
-    // Both strings are NUL-terminated and owned until the native dialog closes.
-    unsafe {
-        MessageBoxW(0, message.as_ptr(), title.as_ptr(), 0x10);
-    }
+    crate::platform::show_error("栖图速览", error);
 }
 
 pub fn run() -> anyhow::Result<()> {
     let initial = std::env::args_os().nth(1).map(PathBuf::from);
-    let platform = Rc::new(gpui_platform_windows::WindowsPlatform::new(false)?);
-    Application::with_platform(platform)
+    crate::platform::application()?
         .with_assets(Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
-            let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+            let extent = size(px(1440.), px(900.));
+            #[cfg(target_os = "linux")]
+            let extent = cx.primary_display().map_or(extent, |display| {
+                let work = display.visible_bounds().size;
+                size(
+                    extent.width.min(work.width * 0.94),
+                    extent.height.min(work.height * 0.94),
+                )
+            });
+            let bounds = Bounds::centered(None, extent, cx);
             let options = WindowOptions {
+                #[cfg(target_os = "linux")]
+                app_id: Some("QituView".into()),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
                     title: Some("栖图速览".into()),
                     ..Default::default()
                 }),
-                window_min_size: Some(size(px(720.), px(480.))),
+                window_min_size: Some(size(
+                    px(720.).min(extent.width),
+                    px(480.).min(extent.height),
+                )),
                 ..Default::default()
             };
             let open = cx.open_window(options, move |window, cx| {
@@ -120,6 +114,7 @@ impl Viewer {
     }
 
     fn new(initial: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::platform::appearance(window, false);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut viewer = Self {
@@ -148,6 +143,8 @@ impl Viewer {
             pan: point(0., 0.),
             drag: None,
         };
+        #[cfg(target_os = "linux")]
+        crate::platform::observe_motion(cx, |s| s.motion = motion_allowed());
         if let Some(input) = initial {
             viewer.open(input, false, cx);
         }

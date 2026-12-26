@@ -110,6 +110,8 @@ impl Viewer {
         }
         let options = WindowOptions {
             display_id,
+            #[cfg(target_os = "linux")]
+            app_id: Some("Qitu".into()),
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 display_id, extent, cx,
             ))),

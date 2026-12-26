@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Native Qitu workspace. The read-only companion uses the same preview and bounded decoder.
+use crate::platform::{appearance, motion_allowed};
 use crate::{
     layout::{Layout, View},
     media::{Images, Load},
 };
 use gpui::{
-    App, Application, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, KeyUpEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, QuitMode, ScrollEvent,
-    ScrollHandle, TitlebarOptions, Window, WindowBounds, WindowOptions, point, prelude::*, px,
-    size,
+    App, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, QuitMode, ScrollEvent, ScrollHandle,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, point, prelude::*, px, size,
 };
 use icons::{Icons, Theme, icon};
 use input::{Input, InputEvent};
@@ -16,11 +16,9 @@ use qitu_view::{
     decode::THUMB_EDGE,
     organizer::{Asset, Counts, Edit, Item, Library, Preferences, Query, Sort},
 };
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     collections::BTreeSet,
     path::PathBuf,
-    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -57,28 +55,6 @@ const TOOLBAR: f32 = 44.;
 const INSET: f32 = 16.;
 const BOTH_PANELS: f32 = 900.;
 
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn SystemParametersInfoW(action: u32, param: u32, value: *mut i32, flags: u32) -> i32;
-    fn MessageBoxW(hwnd: isize, text: *const u16, title: *const u16, flags: u32) -> i32;
-}
-
-#[link(name = "dwmapi")]
-unsafe extern "system" {
-    fn DwmSetWindowAttribute(hwnd: isize, attr: u32, data: *const i32, len: u32) -> i32;
-}
-
-fn appearance(window: &Window, dark: bool) {
-    if let Ok(handle) = HasWindowHandle::window_handle(window)
-        && let RawWindowHandle::Win32(win) = handle.as_raw()
-    {
-        // DWMWA_USE_IMMERSIVE_DARK_MODE is optional on older versions of Windows.
-        unsafe {
-            DwmSetWindowAttribute(win.hwnd.get(), 20, &i32::from(dark), 4);
-        }
-    }
-}
-
 // Use GPUI's measured content so the thumb stays accurate after a search,
 // window resize or text wrap, without a second layout pass.
 pub(super) fn scroll_thumb(scroll: &ScrollHandle) -> Option<(f32, f32, f32)> {
@@ -92,20 +68,8 @@ pub(super) fn scroll_thumb(scroll: &ScrollHandle) -> Option<(f32, f32, f32)> {
     Some((-f32::from(scroll.offset().y) * scale, length, scale))
 }
 
-fn motion_allowed() -> bool {
-    let mut value = 0;
-    // SPI_GETCLIENTAREAANIMATION returns a Win32 BOOL.
-    unsafe { SystemParametersInfoW(0x1042, 0, &mut value, 0) != 0 && value != 0 }
-}
-
 pub fn show_error(error: &str) {
-    let message = format!("无法启动栖图，请检查显卡驱动和 Direct3D 11 支持。\n{error}\0")
-        .encode_utf16()
-        .collect::<Vec<_>>();
-    let title = "栖图\0".encode_utf16().collect::<Vec<_>>();
-    unsafe {
-        MessageBoxW(0, message.as_ptr(), title.as_ptr(), 0x10);
-    }
+    crate::platform::show_error("栖图", error);
 }
 
 pub fn run() -> anyhow::Result<()> {
@@ -113,8 +77,7 @@ pub fn run() -> anyhow::Result<()> {
         .skip(1)
         .map(PathBuf::from)
         .collect::<Vec<_>>();
-    let platform = Rc::new(gpui_platform_windows::WindowsPlatform::new(false)?);
-    Application::with_platform(platform)
+    crate::platform::application()?
         .with_assets(Icons)
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
@@ -125,6 +88,8 @@ pub fn run() -> anyhow::Result<()> {
                 extent.height = extent.height.min(work.height * 0.9);
             }
             let options = WindowOptions {
+                #[cfg(target_os = "linux")]
+                app_id: Some("Qitu".into()),
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("栖图  Qitu".into()),
@@ -412,6 +377,8 @@ impl Viewer {
             cx.notify();
         })
         .detach();
+        #[cfg(target_os = "linux")]
+        crate::platform::observe_motion(cx, Self::refresh_motion);
         state.launch(args, cx);
         if let Some(error) = load_error {
             state.preference_writer.error = Some(error.clone());

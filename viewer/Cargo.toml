@@ -4,7 +4,7 @@ version = "0.2.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
-description = "栖图 · Windows 原生素材管理器与只读速览"
+description = "栖图 · Windows 和 Linux 原生素材管理器与只读速览"
 
 [[bin]]
 name = "Qitu"
@@ -26,13 +26,21 @@ unicode-segmentation = "1"
 uuid = { version = "1", features = ["v4"] }
 zune-jpeg = "0.5.19"
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 anyhow = "1"
 async-channel = "2.5"
+gpui = { version = "=0.3.0", default-features = false }
+qitu-visual = { path = "../rust" }
+
+[target.'cfg(windows)'.dependencies]
 gpui = { version = "=0.3.0", default-features = false, features = ["windows-manifest"] }
 gpui_platform_windows = { version = "=0.3.0", default-features = false, features = ["d3d11"] }
-qitu-visual = { path = "../rust" }
 raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+futures-lite = "2"
+gpui_platform_linux = { version = "=0.3.0", default-features = false, features = ["x11", "wayland"] }
 
 [build-dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }

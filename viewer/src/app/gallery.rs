@@ -549,7 +549,7 @@ impl Render for Viewer {
         };
         div()
             .size_full()
-            .font_family("Microsoft YaHei UI")
+            .font_family(crate::platform::UI_FONT)
             .text_size(px(14.))
             .bg(rgb(0xffffff))
             .text_color(rgb(DARK))
