@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::{Asset, Change, Folder, Library, SmartFolder, now, query};
+use super::{Asset, Change, Counts, Folder, Library, SmartFolder, now, query};
 use serde_json::Value;
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -201,6 +201,25 @@ impl Library {
             }
         }
         self.commit(change, &mut [], true)
+    }
+
+    // The most recent committed edit already owns the old tags for exactly
+    // the changed IDs. No-op writes have no inverse and must never replay one.
+    pub(super) fn refresh_tag_counts(&self, changed: usize, counts: &mut Counts) -> Option<()> {
+        if changed == 0 {
+            return Some(());
+        }
+        let last = self.undo.back().filter(|u| u.rows.len() == changed)?;
+        for (index, _, prior) in &last.rows {
+            let Previous::Tags(tags) = prior else {
+                return None;
+            };
+            let row = self.assets.get(*index)?;
+            if row.removed == 0 {
+                counts.replace_tags(tags, &row.tags)?;
+            }
+        }
+        Some(())
     }
 
     // Persist first. The live catalog, indexes and undo stack stay unchanged

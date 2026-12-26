@@ -180,6 +180,169 @@ fn inline_rating_and_favorite_edits_publish_only_committed_state() {
 }
 
 #[test]
+fn inline_tags_count_committed_spellings_once_per_changed_row() {
+    let temp = Temp::new();
+    let mut lib = temp.one();
+    let paths = [
+        temp.image("海报.png", [1, 2, 3]),
+        temp.image("旧图.png", [4, 5, 6]),
+    ];
+    lib.import(&paths, &AtomicBool::new(false), |_, _| {})
+        .unwrap();
+    let folder = lib.create_folder_with_assets("参考", "", &[0, 1]).unwrap();
+    lib.apply(&[2], Edit::Trash(true)).unwrap();
+    lib.apply(&[0], Edit::Tags(vec!["Ａ".into(), "夏天".into()]))
+        .unwrap();
+    let q = Query {
+        folder,
+        sort: Sort::Name,
+        ..Default::default()
+    };
+    let rows = lib.query(&q);
+    let mut cached = lib.counts();
+    cached.recent = 0;
+    let mut counts = Some(cached);
+    let ids = [0, 1, 1, 2];
+    let add = Edit::AddTags(vec![" a ".into(), "Ａ".into(), "旅行".into(), " ".into()]);
+    for _ in 0..2 {
+        assert!(
+            lib.apply_and_refresh(&ids, add.clone(), &q, &mut counts)
+                .unwrap()
+        );
+        assert_eq!(counts, Some(lib.counts()));
+        assert_eq!(lib.query(&q), rows);
+    }
+    assert_eq!(lib.assets[0].tags, ["Ａ", "夏天", "旅行"]);
+    assert_eq!(lib.assets[1].tags, ["a", "旅行"]);
+    assert_eq!(lib.counts().tags["旅行"], 2);
+    for edit in [
+        Edit::RemoveTags(vec!["Ａ".into(), "旅行".into()]),
+        Edit::Tags(vec!["秋天".into(), "秋天".into()]),
+        Edit::Tags(vec![]),
+    ] {
+        assert!(lib.apply_and_refresh(&ids, edit, &q, &mut counts).unwrap());
+        assert_eq!(counts, Some(lib.counts()));
+        assert_eq!(lib.query(&q), rows);
+    }
+    assert_eq!(lib.counts().untagged, 2);
+    assert!(lib.counts().tags.is_empty());
+    assert_eq!(lib.undo().unwrap(), 3);
+    let reopened = temp.library();
+    assert_eq!(reopened.counts(), lib.counts());
+    assert_eq!(reopened.counts().tags["秋天"], 2);
+}
+
+#[test]
+fn repeated_legacy_tags_match_full_recount_after_normalization() {
+    let temp = Temp::new();
+    let mut lib = temp.one();
+    lib.assets[0].tags = ["Ａ", "Ａ", "a", " 旅行 "].map(String::from).into();
+    let mut counts = Some(lib.counts());
+    assert!(
+        lib.apply_and_refresh(
+            &[0],
+            Edit::AddTags(vec!["旅行".into()]),
+            &Query::default(),
+            &mut counts
+        )
+        .unwrap()
+    );
+    assert_eq!(lib.assets[0].tags, ["Ａ", "旅行"]);
+    assert_eq!(counts, Some(lib.counts()));
+}
+
+#[test]
+fn inline_tags_requery_all_dependent_scopes_and_fall_back_without_valid_counts() {
+    let temp = Temp::new();
+    let mut lib = temp.one();
+    let tag = "候选".to_string();
+    let tagged = Query {
+        tags: vec![tag.clone()],
+        ..Default::default()
+    };
+    let smart = lib.save_smart("候选素材", tagged.filters()).unwrap();
+    let mut counts = Some(lib.counts());
+    for q in [
+        Query {
+            untagged: true,
+            ..Default::default()
+        },
+        Query {
+            text: tag.clone(),
+            ..Default::default()
+        },
+        tagged,
+        Query {
+            smart,
+            ..Default::default()
+        },
+        Query {
+            sort: Sort::Modified,
+            ..Default::default()
+        },
+        Query {
+            recent: true,
+            ..Default::default()
+        },
+        Query {
+            similar: lib.assets[0].id.clone(),
+            ..Default::default()
+        },
+    ] {
+        let before = lib.query(&q);
+        for edit in [
+            Edit::AddTags(vec![tag.clone()]),
+            Edit::RemoveTags(vec![tag.clone()]),
+        ] {
+            assert!(!lib.apply_and_refresh(&[0], edit, &q, &mut counts).unwrap());
+            assert_eq!(counts, Some(lib.counts()));
+            assert_eq!(lib.query(&q), temp.library().query(&q));
+        }
+        assert_eq!(lib.query(&q), before);
+    }
+    let q = Query::default();
+    counts = None;
+    assert!(
+        !lib.apply_and_refresh(&[0], Edit::Tags(vec![tag]), &q, &mut counts)
+            .unwrap()
+    );
+    assert_eq!(counts, Some(lib.counts()));
+    counts.as_mut().unwrap().tags.clear();
+    assert!(
+        !lib.apply_and_refresh(&[0], Edit::Tags(vec![]), &q, &mut counts)
+            .unwrap()
+    );
+    assert_eq!(counts, Some(lib.counts()));
+    assert!(
+        !lib.apply_and_refresh(&[0; 129], Edit::Tags(vec!["大批".into()]), &q, &mut counts)
+            .unwrap()
+    );
+    assert_eq!(counts, Some(lib.counts()));
+}
+
+#[test]
+fn inline_tags_do_not_publish_partial_counts_on_invalid_ids_or_conflicts() {
+    let temp = Temp::new();
+    let mut stale = temp.one();
+    let q = Query::default();
+    let mut counts = Some(stale.counts());
+    let add = Edit::AddTags(vec!["未提交".into()]);
+    assert!(
+        stale
+            .apply_and_refresh(&[0, usize::MAX], add.clone(), &q, &mut counts)
+            .is_err()
+    );
+    let mut winner = temp.library();
+    winner
+        .apply(&[0], Edit::Tags(vec!["已提交".into()]))
+        .unwrap();
+    assert!(stale.apply_and_refresh(&[0], add, &q, &mut counts).is_err());
+    assert_eq!(counts, Some(stale.counts()));
+    assert!(stale.assets[0].tags.is_empty());
+    assert_eq!(temp.library().counts(), winner.counts());
+}
+
+#[test]
 fn edits_and_smart_filters_round_trip_through_a_full_snapshot() {
     let temp = Temp::new();
     let mut lib = temp.one();
@@ -856,43 +1019,42 @@ fn selected_folder_creation_is_one_undo_and_the_index_tracks_all_edits() {
     assert!(lib.needs_snapshot());
 }
 
+fn synthetic_catalog(temp: &Temp, count: usize) -> PathBuf {
+    use std::io::{BufWriter, Write};
+    let mut lib = temp.one();
+    let mut asset = lib.assets.pop().unwrap();
+    asset.colors = vec!["#222222".into(), "#ffffff".into(), "#41ba6c".into()];
+    asset.tags = vec!["素材".into(), "旅行".into()];
+    asset.folders = vec!["nature".into()];
+    let mut file =
+        BufWriter::new(File::create(lib.root.join("index/full-0000000032.json")).unwrap());
+    file.write_all(br#"{"rev":32,"change":{"smart":[],"folders":[{"id":"nature","parent":"","name":"Nature"}],"put":["#).unwrap();
+    for i in 0..count {
+        if i > 0 {
+            file.write_all(b",").unwrap();
+        }
+        asset.id = format!("{i:064x}");
+        asset.entry.title = format!("{} {i}", ["山谷", "森林", "城市", "建筑"][i % 4]);
+        asset.created -= 1;
+        asset.entry.favorite = i % 20 == 0;
+        asset.rating = (i % 6) as u8;
+        asset.note = if i % 5 == 0 { "海报设计" } else { "" }.into();
+        serde_json::to_writer(&mut file, &asset).unwrap();
+    }
+    file.write_all(b"]}}").unwrap();
+    file.flush().unwrap();
+    lib.root
+}
+
 // A synthetic metadata benchmark. It never opens a personal library or launches
 // the UI. Run the release test alone for useful process-memory measurements.
 #[test]
 #[ignore = "cargo test --release --locked --lib benchmark_catalog -- --ignored --nocapture"]
 fn benchmark_catalog() {
-    use std::{
-        hint::black_box,
-        io::{BufWriter, Write},
-        time::Instant,
-    };
+    use std::{hint::black_box, time::Instant};
     const N: usize = 100_000;
     let temp = Temp::new();
-    let root = {
-        let mut lib = temp.one();
-        let mut asset = lib.assets.pop().unwrap();
-        asset.colors = vec!["#222222".into(), "#ffffff".into(), "#41ba6c".into()];
-        asset.tags = vec!["素材".into(), "旅行".into()];
-        asset.folders = vec!["nature".into()];
-        let mut file =
-            BufWriter::new(File::create(lib.root.join("index/full-0000000032.json")).unwrap());
-        file.write_all(br#"{"rev":32,"change":{"smart":[],"folders":[{"id":"nature","parent":"","name":"Nature"}],"put":["#).unwrap();
-        for i in 0..N {
-            if i > 0 {
-                file.write_all(b",").unwrap();
-            }
-            asset.id = format!("{i:064x}");
-            asset.entry.title = format!("{} {i}", ["山谷", "森林", "城市", "建筑"][i % 4]);
-            asset.created -= 1;
-            asset.entry.favorite = i % 20 == 0;
-            asset.rating = (i % 6) as u8;
-            asset.note = if i % 5 == 0 { "海报设计" } else { "" }.into();
-            serde_json::to_writer(&mut file, &asset).unwrap();
-        }
-        file.write_all(b"]}}").unwrap();
-        file.flush().unwrap();
-        lib.root
-    };
+    let root = synthetic_catalog(&temp, N);
     let start = Instant::now();
     let lib = Library::reopen(&root).unwrap();
     let elapsed = start.elapsed();
@@ -950,6 +1112,78 @@ fn benchmark_catalog() {
         samples.sort_unstable();
         println!("{label}中位耗时 {:.2?}", samples[3]);
     }
+}
+
+#[test]
+#[ignore = "cargo test --release --locked --lib benchmark_tag_edits -- --ignored --nocapture"]
+fn benchmark_tag_edits() {
+    use std::time::{Duration, Instant};
+    let (a, b) = (Temp::new(), Temp::new());
+    let mut old = Library::reopen(&synthetic_catalog(&a, 100_000)).unwrap();
+    let mut new = Library::reopen(&synthetic_catalog(&b, 100_000)).unwrap();
+    let mut counts = Some(new.counts());
+    for (label, count, q) in [
+        ("添加时间", 1, Query::default()),
+        (
+            "名称",
+            128,
+            Query {
+                sort: Sort::Name,
+                ..Default::default()
+            },
+        ),
+        (
+            "标签筛选",
+            1,
+            Query {
+                tags: vec!["候选".into()],
+                ..Default::default()
+            },
+        ),
+    ] {
+        let ids: Vec<_> = (50_000..50_000 + count).collect();
+        let mut rows = new.query(&q);
+        let mut samples: [Vec<Duration>; 2] = Default::default();
+        for i in 0..9 {
+            // Both copies commit the same real delta. Alternate the timed order
+            // and compare against the original full refresh outside the timer.
+            let edit = match i % 3 {
+                0 => Edit::AddTags(vec!["候选".into()]),
+                1 => Edit::RemoveTags(vec!["候选".into()]),
+                _ => Edit::Tags(vec!["素材".into(), format!("分组{i}")]),
+            };
+            let mut reference = None;
+            for k in [i % 2, 1 - i % 2] {
+                let change = edit.clone();
+                let start = Instant::now();
+                if k == 0 {
+                    old.apply(&ids, change).unwrap();
+                    reference = Some((old.counts(), old.query(&q)));
+                } else if !new
+                    .apply_and_refresh(&ids, change, &q, &mut counts)
+                    .unwrap()
+                {
+                    rows = new.query(&q);
+                }
+                samples[k].push(start.elapsed());
+            }
+            let (expected_counts, expected_rows) = reference.unwrap();
+            assert_eq!(counts.as_ref(), Some(&expected_counts));
+            assert_eq!(rows, expected_rows);
+            assert!(
+                ids.iter()
+                    .all(|&id| old.assets[id].tags == new.assets[id].tags)
+            );
+        }
+        for times in &mut samples {
+            times.sort_unstable();
+        }
+        println!(
+            "10 万项 · {label} · 编辑 {count} 项 · 写入与刷新中位数 全量 {:.2?} 当前 {:.2?}",
+            samples[0][4], samples[1][4]
+        );
+    }
+    assert_eq!(new.revision, 32 + 27);
 }
 
 #[test]

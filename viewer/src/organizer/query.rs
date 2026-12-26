@@ -129,6 +129,31 @@ pub struct Counts {
     pub folders: BTreeMap<String, usize>,
 }
 
+impl Counts {
+    pub(super) fn replace_tags(&mut self, old: &[String], new: &[String]) -> Option<()> {
+        self.untagged =
+            self.untagged.checked_sub(usize::from(old.is_empty()))? + usize::from(new.is_empty());
+        // Appends usually keep all existing tags. Counts use the exact saved
+        // spelling (including legacy duplicates), not the normalized edit key.
+        let common = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        for tag in &old[common..] {
+            let count = self.tags.get_mut(tag)?;
+            *count = count.checked_sub(1)?;
+            if *count == 0 {
+                self.tags.remove(tag);
+            }
+        }
+        for tag in &new[common..] {
+            if let Some(count) = self.tags.get_mut(tag) {
+                *count += 1;
+            } else {
+                self.tags.insert(tag.clone(), 1);
+            }
+        }
+        Some(())
+    }
+}
+
 pub(super) fn subtree<'a>(folders: &'a [Folder], id: &'a str) -> HashSet<&'a str> {
     let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
     for f in folders {
@@ -395,9 +420,27 @@ impl Library {
         counts: &mut Option<Counts>,
     ) -> Result<bool, String> {
         let rating_or_favorite = matches!(edit, Edit::Favorite(_) | Edit::Rating(_));
-        self.apply(ids, edit)?;
-        if rating_or_favorite && let Some(counts) = counts {
-            return Ok(self.refresh_rating_or_favorite(query, counts));
+        let tags = ids.len() <= 128
+            && matches!(edit, Edit::Tags(_) | Edit::AddTags(_) | Edit::RemoveTags(_));
+        let changed = self.apply(ids, edit)?;
+        if let Some(counts) = counts {
+            if rating_or_favorite {
+                return Ok(self.refresh_rating_or_favorite(query, counts));
+            }
+            if tags && self.refresh_tag_counts(changed, counts).is_some() {
+                // An older asset may have left the seven-day window since the
+                // last edit. Check timestamps without touching tags or folders.
+                let since = now().saturating_sub(7 * DAY);
+                counts.recent = self
+                    .assets
+                    .iter()
+                    .filter(|a| a.removed == 0 && a.created >= since)
+                    .count();
+                return Ok(query.text.is_empty()
+                    && query.tags.is_empty()
+                    && !query.untagged
+                    && self.stable_after_edit(query));
+            }
         }
         *counts = Some(self.counts());
         Ok(false)
@@ -415,14 +458,16 @@ impl Library {
                 counts.recent += usize::from(a.created >= since);
             }
         }
+        !q.favorite && q.rating == 0 && q.sort != Sort::Rating && self.stable_after_edit(q)
+    }
+
+    fn stable_after_edit(&self, q: &Query) -> bool {
         // Every edit updates modified. Smart folders can contain additional
-        // rating, favorite and date rules, even when the visible filter is empty.
-        !q.favorite
-            && q.rating == 0
-            && !q.recent
+        // metadata and date rules, even when the visible filter is empty.
+        !q.recent
             && q.smart.is_empty()
             && q.similar.is_empty()
-            && !matches!(q.sort, Sort::Modified | Sort::Rating)
+            && q.sort != Sort::Modified
             && (q.folder.is_empty() || self.folders.iter().any(|f| f.id == q.folder))
     }
 
