@@ -159,11 +159,7 @@ impl Viewer {
         let expanded = count > SHOWN && self.expanded_tags;
         let input = self.field(Field::Tags);
         let focused = input.read(cx).is_focused(window);
-        let mut heading = self.label(if single {
-            "标签"
-        } else {
-            "为所选素材添加标签"
-        });
+        let mut heading = self.label(if single { "标签" } else { "批量标签" });
         if count > SHOWN {
             let label = if expanded {
                 "收起".to_owned()
@@ -275,6 +271,28 @@ impl Viewer {
                     .child(hint),
             );
         }
+        if !single {
+            // Keep this last so focusing the editor or showing a completion
+            // hint never shifts the removal button under the pointer.
+            heading = heading.child(
+                self.button(
+                    "batch-tags",
+                    "批量移除标签",
+                    cx,
+                    |s, _, window, cx| {
+                        s.open_tag_batch(window, cx);
+                    },
+                )
+                .aria_keyshortcuts("Control+Shift+T")
+                .workspace_tip(self, "查看所选素材的标签并批量移除    Ctrl+Shift+T")
+                .h(px(28.))
+                .pl(px(6.))
+                .gap(px(6.))
+                .text_color(rgb(t.accent))
+                .child(icon("smaller", 13., t.accent))
+                .child("移除…"),
+            );
+        }
         div()
             .text_size(px(12.))
             .pb(px(8.))
@@ -365,28 +383,6 @@ impl Viewer {
                                     .child(text),
                             )
                         }),
-                )
-            })
-            .when(!single, |d| {
-                d.child(
-                    self.button(
-                        "batch-tags",
-                        "批量移除标签",
-                        cx,
-                        |s, _, window, cx| s.open_tag_batch(window, cx),
-                    )
-                    .aria_keyshortcuts("Control+Shift+T")
-                    .workspace_tip(self, "查看所选素材的标签并批量移除    Ctrl+Shift+T")
-                    .mt(px(4.))
-                    .w_full()
-                    .h(px(28.))
-                    .gap(px(6.))
-                    .px(px(6.))
-                    .rounded(px(5.))
-                    .text_color(rgb(t.muted))
-                    .child(icon("tag", 14., t.muted))
-                    .child(div().flex_1().child("批量移除标签…"))
-                    .child(icon("chevron-right", 13., t.muted)),
                 )
             })
     }
