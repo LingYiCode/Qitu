@@ -233,6 +233,59 @@ fn inline_tags_count_committed_spellings_once_per_changed_row() {
 }
 
 #[test]
+fn remove_tags_respects_legacy_spellings_sparse_targets_and_one_undo() {
+    let temp = Temp::new();
+    let root = synthetic_catalog(&temp, 7);
+    let path = root.join("index/full-0000000032.json");
+    let mut data: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let rows = data["change"]["put"].as_array_mut().unwrap();
+    rows[0]["tags"] = json!([" 留下 ", "ＴＡＧ", " tag ", "留下", "A", "尾项"]);
+    rows[1]["tags"] = json!(["Tag", "Ａ"]); // outside the selection
+    rows[2]["tags"] = json!([" 无关 ", "无关", "A-B"]); // selected, no match
+    rows[3]["tags"] = json!(["Ｃａｆｅ\u{301}", "  ", "Café"]);
+    rows[4]["tags"] = json!([]);
+    rows[5]["tags"] = json!(["旧标签", "a"]);
+    rows[5]["removed"] = json!(1);
+    rows[6]["tags"] = json!(["不要改", "A"]);
+    fs::write(path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut lib = Library::reopen(&root).unwrap();
+    let mut stale = Library::reopen(&root).unwrap();
+    let before = serde_json::to_value(&lib.assets).unwrap();
+    let mut counts = Some(lib.counts());
+    let ids = [5, 4, 2, 0, 3, 0, 5];
+    let edit = Edit::RemoveTags(
+        ["Ａ", " tag ", "a", "CAFÉ", "ＴＡＧ"]
+            .map(String::from)
+            .into(),
+    );
+    assert!(lib.apply(&[0, usize::MAX], edit.clone()).is_err());
+    assert_eq!(lib.apply(&ids, Edit::RemoveTags(vec![])).unwrap(), 0);
+    assert!(
+        lib.apply_and_refresh(&ids, edit.clone(), &Query::default(), &mut counts)
+            .unwrap()
+    );
+    assert_eq!(lib.assets[0].tags, [" 留下 ", "留下", "尾项"]);
+    assert_eq!(lib.assets[3].tags, ["  "]);
+    assert_eq!(lib.assets[5].tags, ["旧标签"]);
+    assert_eq!(counts, Some(lib.counts()));
+    assert_eq!(lib.apply(&ids, edit.clone()).unwrap(), 0);
+    assert_eq!(lib.undo_len(), 3);
+    assert_eq!(lib.revision, 33);
+    assert!(stale.apply(&ids, edit).is_err());
+    assert_eq!(serde_json::to_value(&stale.assets).unwrap(), before);
+    let saved = serde_json::to_value(&Library::reopen(&root).unwrap().assets).unwrap();
+    assert_eq!(saved, serde_json::to_value(&lib.assets).unwrap());
+    for i in [1, 2, 4, 6] {
+        assert_eq!(saved[i], before[i]);
+    }
+    assert_eq!(lib.undo().unwrap(), 3);
+    assert_eq!(
+        serde_json::to_value(&Library::reopen(&root).unwrap().assets).unwrap(),
+        before
+    );
+}
+
+#[test]
 fn repeated_legacy_tags_match_full_recount_after_normalization() {
     let temp = Temp::new();
     let mut lib = temp.one();

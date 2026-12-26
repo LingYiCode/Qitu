@@ -12,6 +12,16 @@ fn plain(c: char) -> bool {
         | '、' | '。' | '〈'..='】')
 }
 
+// Reuse an existing spelling only if no character needs folding. As in
+// append(), trimming before NFKC is only safe within the plain alphabet.
+pub(super) fn normalized_tag(tag: &str) -> Cow<'_, str> {
+    if tag.chars().all(|c| plain(c) && !c.is_ascii_uppercase()) {
+        Cow::Borrowed(tag.trim())
+    } else {
+        Cow::Owned(normalize(tag))
+    }
+}
+
 fn append(bytes: &mut String, text: &str) {
     if text.is_ascii() || text.chars().all(plain) {
         let at = bytes.len();
@@ -196,6 +206,20 @@ mod tests {
         let mut dst = "KeepPrefix".to_owned();
         append(&mut dst, &all);
         assert_eq!(dst, format!("KeepPrefix{}", normalize(&all)));
+        let lower = all.to_ascii_lowercase();
+        assert!(matches!(normalized_tag(&lower), Cow::Borrowed(_)));
+        for tag in [
+            &all[..],
+            &lower,
+            "  ",
+            "\t海岸·02\n",
+            "森林 A",
+            "　Ｓｅｔ　",
+            "Cafe\u{301}",
+            "İΟΣ",
+        ] {
+            assert_eq!(normalized_tag(tag), normalize(tag));
+        }
     }
 
     #[test]

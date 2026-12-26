@@ -37,6 +37,38 @@ pub(super) fn clean(tags: &[String]) -> Vec<String> {
         .collect()
 }
 
+// Normalize once per checked label. Sort the existing vector in place so
+// large requests have logarithmic lookup without a second collection.
+fn removal_keys(mut tags: Vec<String>) -> Vec<String> {
+    for tag in &mut tags {
+        *tag = query::normalize(tag);
+    }
+    tags.sort_unstable();
+    tags.dedup();
+    tags
+}
+
+fn remove_tags(old: &Asset, keys: &[String], timestamp: u64) -> Option<Asset> {
+    if keys.is_empty() {
+        return None;
+    }
+    let selected = |tag: &String| {
+        let needle = super::index::normalized_tag(tag);
+        keys.binary_search_by(|key| key.as_str().cmp(&needle))
+            .is_ok()
+    };
+    // Most selected assets may not have any checked labels. Wait for a hit
+    // before cloning the row, then continue after it without rescanning.
+    let first = old.tags.iter().position(selected)?;
+    let mut row = old.clone();
+    row.tags.remove(first);
+    row.tags
+        .extract_if(first.., |tag| selected(tag))
+        .for_each(drop);
+    row.modified = timestamp;
+    Some(row)
+}
+
 // Keep only the values that changed. A bulk favorite operation does not pin
 // another copy of every path, note, tag list and annotation in memory.
 enum Previous {
@@ -111,6 +143,9 @@ pub(super) struct Undo {
 impl Library {
     fn edit_row(&self, index: usize, edit: &Edit, timestamp: u64) -> Result<Option<Asset>, String> {
         let old = self.assets.get(index).ok_or("选择中的素材已不存在。")?;
+        if let Edit::RemoveTags(keys) = edit {
+            return Ok(remove_tags(old, keys, timestamp));
+        }
         let mut row = old.clone();
         match edit {
             Edit::AddMark(_) | Edit::DeleteMark(_) if old.removed != 0 => {
@@ -158,12 +193,6 @@ impl Library {
                     return Ok(None);
                 }
             }
-            Edit::RemoveTags(v) => {
-                row.tags.retain(|t| !v.contains(&query::normalize(t)));
-                if row.tags == old.tags {
-                    return Ok(None);
-                }
-            }
             Edit::AddFolder(v) if !old.folders.contains(v) => row.folders.push(v.clone()),
             Edit::RemoveFolder(v) if old.folders.contains(v) => row.folders.retain(|f| f != v),
             _ => return Ok(None),
@@ -180,9 +209,7 @@ impl Library {
             Edit::Rename(v) => Edit::Rename(name(&v)?),
             Edit::Tags(v) => Edit::Tags(clean(&v)),
             Edit::AddTags(v) => Edit::AddTags(clean(&v)),
-            Edit::RemoveTags(v) => {
-                Edit::RemoveTags(v.iter().map(|t| query::normalize(t)).collect())
-            }
+            Edit::RemoveTags(v) => Edit::RemoveTags(removal_keys(v)),
             Edit::AddFolder(ref v) | Edit::RemoveFolder(ref v)
                 if !self.folders.iter().any(|f| &f.id == v) =>
             {
@@ -469,5 +496,95 @@ impl Library {
             true,
         )?;
         Ok(())
+    }
+}
+
+#[test]
+#[ignore = "cargo test --release --locked --lib benchmark_remove_tags -- --ignored --nocapture"]
+fn benchmark_remove_tags() {
+    use std::time::{Duration, Instant};
+    const N: usize = 20_000;
+    let template: Asset = serde_json::from_value(serde_json::json!({
+        "id":"", "name":"海报素材", "ext":"jpg", "size":1, "width":1024, "height":768,
+        "created":0, "modified":0, "removed":0, "rating":4, "favorite":false,
+        "tags":["素材", "poster"], "folders":["f"], "note":"冬日山谷", "source":"",
+        "colors":[], "fingerprint":"0000000000000000", "duration":0
+    }))
+    .unwrap();
+    let assets: Vec<_> = (0..N)
+        .map(|i| {
+            let mut a = template.clone();
+            a.id = format!("{i:064x}");
+            a.tags[1] = ["Ｐｏｓｔｅｒ", " Poster ", "poster", "poster"][i % 4].into();
+            a.tags.push(format!("主题{:04}", i * 43 % 5000));
+            a.tags.push(format!("作者{:04}", i * 31 % 5000));
+            a
+        })
+        .collect();
+    for (n, common) in [
+        (1, true),
+        (2, true),
+        (1, false),
+        (2, false),
+        (100, false),
+        (500, false),
+    ] {
+        let labels = if common {
+            assets[0].tags[..n].to_vec()
+        } else {
+            (0..n).map(|i| format!("主题{i:04}")).collect()
+        };
+        let mut samples: [Vec<Duration>; 2] = Default::default();
+        let hits = if common { N } else { n * 4 };
+        for turn in 0..7 {
+            let mut reference = None;
+            for k in [turn % 2, 1 - turn % 2] {
+                let input = labels.clone();
+                // Prepare the staged rows, excluding I/O, undo and UI refresh.
+                let start = Instant::now();
+                let keys = if k == 0 {
+                    input.iter().map(|t| query::normalize(t)).collect()
+                } else {
+                    removal_keys(input)
+                };
+                let rows: Vec<_> = assets
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, old)| {
+                        let row = if k == 0 {
+                            // Original edit_row implementation, including no-op clones.
+                            let mut row = old.clone();
+                            row.tags.retain(|t| !keys.contains(&query::normalize(t)));
+                            if row.tags == old.tags {
+                                return None;
+                            }
+                            row.modified = 42;
+                            row
+                        } else {
+                            remove_tags(old, &keys, 42)?
+                        };
+                        Some((i, row))
+                    })
+                    .collect();
+                samples[k].push(start.elapsed());
+                assert_eq!(rows.len(), hits);
+                let check: Vec<_> = rows
+                    .into_iter()
+                    .map(|(i, row)| (i, row.tags, row.modified))
+                    .collect();
+                if let Some(other) = &reference {
+                    assert_eq!(&check, other);
+                } else {
+                    reference = Some(check);
+                }
+            }
+        }
+        for times in &mut samples {
+            times.sort_unstable();
+        }
+        println!(
+            "{N} 项 · 勾选 {n} 个标签，命中 {hits} 项，7 轮交替准备更改中位数 原实现 {:.2?} 当前 {:.2?}",
+            samples[0][3], samples[1][3]
+        );
     }
 }
