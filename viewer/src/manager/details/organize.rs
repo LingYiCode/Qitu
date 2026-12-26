@@ -29,7 +29,7 @@ impl Viewer {
                 div()
                     .id(("tag-label", i))
                     .role(Role::Label)
-                    .aria_label(tag.clone())
+                    .aria_value(tag.clone())
                     .min_w_0()
                     .max_w(px(width - 46.))
                     .truncate()

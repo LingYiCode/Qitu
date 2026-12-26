@@ -234,7 +234,8 @@ impl Viewer {
                 div()
                     .id("compare-scale")
                     .role(Role::Label)
-                    .aria_label(format!("适配倍率 {value}"))
+                    // AccessKit exposes a Label's value as its UIA and AT-SPI name.
+                    .aria_value(format!("适配倍率 {value}"))
                     .workspace_tip(self, "两张图分别适应窗口时为 1.00×")
                     .flex_none()
                     .flex()

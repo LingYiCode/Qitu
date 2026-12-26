@@ -368,7 +368,7 @@ impl Viewer {
                 div()
                     .id("inspector-summary")
                     .role(gpui::Role::Label)
-                    .aria_label(text.clone())
+                    .aria_value(text.clone())
                     .min_w_0()
                     .flex_1()
                     .text_right()
