@@ -3,6 +3,12 @@ use super::*;
 use gpui::{Role, SharedString, uniform_list};
 use std::ops::Range;
 
+// A second click may land on the next tag after reflow. Committing another
+// editor can also change the selected asset before the button action runs.
+fn can_remove_tag(id: usize, current: Option<usize>, selected: usize, clicks: usize) -> bool {
+    clicks <= 1 && selected == 1 && current == Some(id)
+}
+
 impl Viewer {
     fn tag_chip(&self, id: usize, i: usize, width: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
@@ -36,11 +42,12 @@ impl Viewer {
                     format!("移除标签 {tag}"),
                     cx,
                     move |s, e, _, cx| {
-                        // A second click can land on the next tag after the row reflows.
-                        if e.click_count() <= 1
-                            && s.selection.len() == 1
-                            && s.catalog.current() == Some(id)
-                        {
+                        if can_remove_tag(
+                            id,
+                            s.catalog.current(),
+                            s.selection.len(),
+                            e.click_count(),
+                        ) {
                             s.edit(Edit::RemoveTags(vec![remove.to_string()]), cx);
                         }
                     },
@@ -91,7 +98,25 @@ impl Viewer {
                 .child(label),
             );
         } else {
-            heading = heading.child(div().text_color(rgb(t.muted)).child("T"));
+            heading = heading.child(
+                self.button("focus-tags", "编辑标签", cx, |s, _, window, cx| {
+                    s.focus_input(Field::Tags, window, cx);
+                })
+                .size(px(24.))
+                .aria_keyshortcuts("T")
+                .workspace_tip(self, "添加标签    T")
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(17.))
+                        .rounded(px(4.))
+                        .bg(rgb(t.soft))
+                        .text_color(rgb(t.muted))
+                        .child("T"),
+                ),
+            );
         }
         let suggestions = self
             .counts
@@ -297,5 +322,20 @@ impl Viewer {
             .when(count <= 4, |d| {
                 d.children((0..count).map(|i| self.assigned_folder(id, i, cx)))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_remove_tag;
+
+    #[test]
+    fn double_click_and_selection_changes_cannot_remove_a_second_tag() {
+        assert!(can_remove_tag(3, Some(3), 1, 1));
+        assert!(!can_remove_tag(3, Some(3), 1, 2));
+        assert!(!can_remove_tag(3, Some(3), 1, 3));
+        assert!(!can_remove_tag(3, Some(4), 1, 1));
+        assert!(!can_remove_tag(3, Some(3), 2, 1));
+        assert!(!can_remove_tag(3, None, 0, 1));
     }
 }
