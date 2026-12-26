@@ -36,10 +36,42 @@ fn coverage_counts_each_selected_asset_once_and_coalesces_legacy_spellings() {
     assert_eq!(list.tags[0].count, 3);
     assert_eq!(list.tags[1].count, 2);
     assert_eq!(list.tags[2].count, 1);
+    assert!(!list.tags[0].has_variants);
+    assert!(list.tags[1].has_variants);
+    assert!(!list.tags[2].has_variants);
     list.filter("CONDITION:");
     assert_eq!(list.visible, [1, 2]);
     list.filter("：旧");
     assert_eq!(list.visible, [2]);
+}
+
+#[test]
+fn only_checked_merged_labels_warn_including_across_search_and_review() {
+    let mut counter = Counter::default();
+    counter.add(0, &["Alpha".into(), "alpha".into(), "Blue".into()]);
+    counter.add(1, &["Blue".into(), "红色".into()]);
+    counter.add(2, &[" 红色 ".into()]);
+    let mut list = checklist(counter);
+    list.filter("Blue");
+    list.toggle(0);
+    assert_eq!(list.checked_with_variants, 0);
+    list.filter("ＡＬＰＨＡ");
+    assert_eq!(list.tags[list.visible[0]].count, 1);
+    list.toggle(0);
+    list.filter("红色");
+    assert_eq!(list.checked_with_variants, 1);
+    list.toggle(0);
+    assert_eq!(list.checked_with_variants, 2);
+    assert!(list.removal().is_none());
+    list.review();
+    let Some(Edit::RemoveTags(tags)) = list.removal() else {
+        panic!("expected one edit after review")
+    };
+    assert_eq!(tags, ["Blue", "红色", "Alpha"]);
+    list.toggle(1);
+    list.toggle(1);
+    assert_eq!(list.checked_with_variants, 0);
+    assert_eq!(list.checked.len(), 1);
 }
 
 #[test]

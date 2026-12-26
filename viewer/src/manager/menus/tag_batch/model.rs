@@ -22,6 +22,7 @@ struct Coverage {
     label: String,
     count: usize,
     last: usize,
+    has_variants: bool,
 }
 
 #[derive(Default)]
@@ -38,7 +39,13 @@ impl Counter {
                 label: tag.clone(),
                 count: 0,
                 last: id,
+                has_variants: false,
             });
+            // Spellings may differ even within one asset. Retain only the
+            // first label and a flag, independently of the per-asset count.
+            if entry.count > 0 && !entry.has_variants && entry.label != *tag {
+                entry.has_variants = true;
+            }
             if entry.count == 0 || entry.last != id {
                 entry.count += 1;
                 entry.last = id;
@@ -54,6 +61,7 @@ impl Counter {
                 key,
                 label: entry.label,
                 count: entry.count,
+                has_variants: entry.has_variants,
             })
             .collect();
         rows.sort_unstable_by(|a, b| b.count.cmp(&a.count).then_with(|| a.key.cmp(&b.key)));
@@ -65,6 +73,7 @@ pub(super) struct Tag {
     key: String,
     pub label: String,
     pub count: usize,
+    pub has_variants: bool,
 }
 
 #[derive(Default)]
@@ -72,6 +81,7 @@ pub(super) struct Checklist {
     pub tags: Vec<Tag>,
     pub visible: Vec<usize>,
     pub checked: BTreeSet<usize>,
+    pub checked_with_variants: usize,
     pub cursor: usize,
     pub reviewing: bool,
     pub hidden: usize,
@@ -118,8 +128,12 @@ impl Checklist {
             return;
         };
         self.cursor = position;
-        if !self.checked.insert(id) {
+        let variants = usize::from(self.tags[id].has_variants);
+        if self.checked.insert(id) {
+            self.checked_with_variants += variants;
+        } else {
             self.checked.remove(&id);
+            self.checked_with_variants -= variants;
             if self.reviewing {
                 self.visible.remove(position);
                 self.move_by(0);

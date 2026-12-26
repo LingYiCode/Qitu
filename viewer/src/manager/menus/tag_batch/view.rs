@@ -6,6 +6,8 @@ use std::ops::Range;
 // Keep the scroll cue outside the rows' click targets, without shifting
 // either column when a search reduces the list to one page.
 const SCROLL_GUTTER: f32 = 8.;
+const VARIANT_NOTE: &str = "大小写、全半角等不同写法会一并移除。";
+
 fn coverage_column() -> Div {
     div()
         .flex_none()
@@ -45,6 +47,10 @@ impl TagBatch {
             .id(("batch-tag", id))
             .role(Role::CheckBox)
             .aria_label(format!("{}，{coverage}", tag.label))
+            .when(tag.has_variants, |d| {
+                d.aria_description(VARIANT_NOTE)
+                    .tooltip(shell::tip(t, format!("{}\n{VARIANT_NOTE}", tag.label)))
+            })
             .aria_toggled(checked.into())
             .aria_position_in_set(position + 1)
             .aria_size_of_set(self.list.visible.len())
@@ -84,9 +90,20 @@ impl TagBatch {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .tooltip(shell::tip(t, tag.label.clone()))
+                    .when(!tag.has_variants, |d| {
+                        d.tooltip(shell::tip(t, tag.label.clone()))
+                    })
                     .child(tag.label.clone()),
             )
+            .when(tag.has_variants, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(12.))
+                        .text_color(rgb(t.accent))
+                        .child("多种写法"),
+                )
+            })
             .child(
                 coverage_column()
                     .text_size(px(12.))
@@ -220,8 +237,13 @@ impl TagBatch {
                 .bg(rgb(t.hover))
                 .text_color(rgb(t.muted));
         }
+        let mut scope = format!("仅处理所选 {} 项素材", self.targets.ids.len());
+        if self.list.checked_with_variants > 0 {
+            scope.push('。');
+            scope.push_str(VARIANT_NOTE);
+        }
         button
-            .aria_description(format!("仅处理所选 {} 项素材", self.targets.ids.len()))
+            .aria_description(scope)
             .track_focus(&self.confirm)
             .border_2()
             .border_color(rgba(0))
@@ -261,10 +283,12 @@ impl TagBatch {
                     .child("批量移除标签"),
             )
             .child(viewer.tool("close", "关闭", false, cx, |_, _, _| {}));
-        let description = format!(
-            "仅从所选 {} 项素材移除勾选的标签，可按 Ctrl+Z 撤销。",
-            self.targets.ids.len()
-        );
+        let total = self.targets.ids.len();
+        let description = if self.list.checked_with_variants > 0 {
+            format!("仅限所选 {total} 项。{VARIANT_NOTE}Ctrl+Z 撤销。")
+        } else {
+            format!("仅从所选 {total} 项素材移除勾选的标签，可按 Ctrl+Z 撤销。")
+        };
         let headings = div()
             .w_full()
             .pr(px(SCROLL_GUTTER))
