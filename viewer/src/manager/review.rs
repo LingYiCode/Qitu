@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use super::shell::WorkspaceTip;
 use super::*;
 use crate::{frame::Frame, media::Job};
-use gpui::{AnyElement, Div, FontWeight, ObjectFit, div, img, rgb};
+use gpui::{AnyElement, Div, FontWeight, ObjectFit, Role, SharedString, Size, div, img, rgb};
 use qitu_view::{decode, organizer::MediaSource};
 
 const MIN_SCALE: f32 = 0.3;
@@ -49,6 +50,23 @@ pub(super) struct Comparison {
     scale: f32,
     swapped: bool,
     _job: Job,
+}
+
+impl Comparison {
+    // Only the presentation order changes. Async results still target their original slots.
+    fn order(&self) -> [usize; 2] {
+        if self.swapped { [1, 0] } else { [0, 1] }
+    }
+
+    fn image_bounds(&self, pane: Size<f32>, source: Size<f32>) -> Bounds<f32> {
+        let fit = (pane.width / source.width.max(1.)).min(pane.height / source.height.max(1.));
+        let zoom = fit * self.scale;
+        let (w, h) = (source.width * zoom, source.height * zoom);
+        Bounds {
+            origin: point((pane.width - w) / 2., (pane.height - h) / 2.),
+            size: size(w, h),
+        }
+    }
 }
 
 impl Viewer {
@@ -147,29 +165,132 @@ impl Viewer {
         }
     }
 
+    fn compare_zoom(&self, scale: f32, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let step = |larger: bool, cx: &mut Context<Self>| {
+            let (symbol, name, key, tip, disabled, limit) = if larger {
+                (
+                    "larger",
+                    "同步放大",
+                    "+ =",
+                    "同步放大    + / =",
+                    scale >= MAX_SCALE,
+                    "已放大至上限",
+                )
+            } else {
+                (
+                    "smaller",
+                    "同步缩小",
+                    "-",
+                    "同步缩小    -",
+                    scale <= MIN_SCALE,
+                    "已缩小至下限",
+                )
+            };
+            let button = div()
+                .id(symbol)
+                .role(Role::Button)
+                .aria_label(name)
+                .aria_keyshortcuts(key)
+                .size(px(32.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .child(icon(symbol, 16., t.ink));
+            if disabled {
+                button
+                    .aria_description(limit)
+                    .opacity(0.4)
+                    .cursor_default()
+                    .workspace_tip(self, limit)
+            } else {
+                button
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(t.hover)))
+                    .active(|d| d.bg(rgb(t.active)))
+                    .workspace_tip(self, tip)
+                    .on_click(cx.listener(move |s, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        s.focus.focus(window, cx);
+                        s.apply_compare(CompareAction::Zoom(if larger { 1. } else { -1. }), cx);
+                    }))
+            }
+        };
+        let value = format!("{scale:.2}×");
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .h(px(38.))
+            .px(px(2.))
+            .bg(rgb(t.bar))
+            .border_1()
+            .border_color(rgb(t.line))
+            .rounded(px(9.))
+            .child(step(false, cx))
+            .child(
+                div()
+                    .id("compare-scale")
+                    .role(Role::Label)
+                    .aria_label(format!("适配倍率 {value}"))
+                    .workspace_tip(self, "两张图分别适应窗口时为 1.00×")
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.))
+                    .w(px(112.))
+                    .whitespace_nowrap()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(t.muted))
+                            .child("适配倍率"),
+                    )
+                    .child(
+                        div()
+                            .w(px(44.))
+                            .text_center()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(value),
+                    ),
+            )
+            .child(step(true, cx))
+            .child(div().mx(px(4.)).w(px(1.)).h(px(16.)).bg(rgb(t.edge)))
+            .child(
+                self.tool("fit", "适应窗口", scale == 1., cx, |s, _, cx| {
+                    s.apply_compare(CompareAction::Fit, cx);
+                })
+                .size(px(32.))
+                .aria_keyshortcuts("0")
+                .workspace_tip(self, "适应窗口    0"),
+            )
+    }
+
     pub(super) fn comparison(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let pair = self.comparison.as_ref().unwrap();
-        let width = (f32::from(window.viewport_size().width) - 44.) / 2.;
+        let viewport = f32::from(window.viewport_size().width);
+        let width = (viewport - 44.) / 2.;
         let height = (crate::platform::content_height(window) - 116.).max(1.);
-        let panes = if pair.swapped { [1, 0] } else { [0, 1] };
-        let sides = panes.map(|i| {
+        let sides = pair.order().map(|i| {
             let id = pair.ids[i];
             let entry = self.catalog.entry(id);
-            let zoom = (width / entry.width.max(1) as f32).min(height / entry.height.max(1) as f32)
-                * pair.scale;
-            let w = entry.width as f32 * zoom;
-            let h = entry.height as f32 * zoom;
             let preview = match &pair.frames[i] {
-                Load::Ready(image, ..) => image.clone().draw(Bounds {
-                    origin: point((width - w) / 2., (height - h) / 2.),
-                    size: size(w, h),
-                }),
+                Load::Ready(image, ..) => image.clone().draw(pair.image_bounds(
+                    size(width, height),
+                    size(entry.width as f32, entry.height as f32),
+                )),
                 Load::Pending => div().child("正在载入…"),
                 Load::Failed(error) => div().child(error.text()),
             };
+            let title = SharedString::from(entry.title.clone());
             div()
                 .w(px(width))
+                .flex_none()
+                .min_w_0()
                 .h_full()
                 .flex()
                 .flex_col()
@@ -179,6 +300,7 @@ impl Viewer {
                         .relative()
                         .w_full()
                         .h(px(height))
+                        .flex_none()
                         .overflow_hidden()
                         .rounded(px(9.))
                         .bg(rgb(t.bar))
@@ -189,56 +311,104 @@ impl Viewer {
                 )
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .flex()
                         .gap(px(8.))
                         .items_center()
-                        .child(div().flex_1().truncate().child(entry.title.clone()))
-                        .child(div().text_color(rgb(t.muted)).child(format!(
-                            "{}{} × {}",
-                            if entry.thumbnail_only() {
-                                "仅缩略图 · 原件 "
-                            } else {
-                                ""
-                            },
-                            entry.width,
-                            entry.height
-                        ))),
+                        .child(
+                            div()
+                                .id(("compare-title", i))
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .workspace_tip(self, title.clone())
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .whitespace_nowrap()
+                                .text_color(rgb(t.muted))
+                                .child(format!(
+                                    "{}{} × {}",
+                                    if entry.thumbnail_only() {
+                                        "仅缩略图 · 原件 "
+                                    } else {
+                                        ""
+                                    },
+                                    entry.width,
+                                    entry.height
+                                )),
+                        ),
                 )
         });
         let head = div()
             .h(px(44.))
+            .flex_none()
+            .w_full()
             .flex()
             .items_center()
-            .gap(px(12.))
-            .child(self.tool("close", "退出对比", false, cx, |s, _, cx| {
-                s.close_compare(cx)
-            }))
+            .gap(px(10.))
+            .whitespace_nowrap()
             .child(
                 div()
                     .flex_1()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(16.))
-                    .child("并排对比"),
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        self.tool("close", "退出对比", false, cx, |s, _, cx| {
+                            s.close_compare(cx)
+                        })
+                        .size(px(32.))
+                        .aria_keyshortcuts("Escape C Space")
+                        .workspace_tip(self, "退出对比    Esc / C / 空格"),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(16.))
+                            .child("并排对比"),
+                    ),
             )
+            .child(self.compare_zoom(pair.scale, cx))
             .child(
                 div()
-                    .text_color(rgb(t.muted))
-                    .child("滚轮同步缩放  ·  Esc 返回"),
-            )
-            .child(
-                self.button("swap", "交换左右", cx, |s, _, _, _| {
-                    if let Some(pair) = &mut s.comparison {
-                        pair.swapped = !pair.swapped;
-                    }
-                })
-                .h(px(31.))
-                .px(px(10.))
-                .bg(rgb(t.soft))
-                .child("交换左右"),
-            )
-            .child(self.tool("fit", "适应窗口", false, cx, |s, _, cx| {
-                s.apply_compare(CompareAction::Fit, cx);
-            }));
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .justify_end()
+                    .items_center()
+                    .gap(px(12.))
+                    .when(viewport >= 720., |d| {
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(rgb(t.muted))
+                                .child(if viewport >= 900. {
+                                    "滚轮同步缩放  ·  Esc 返回"
+                                } else {
+                                    "Esc 返回"
+                                }),
+                        )
+                    })
+                    .child(
+                        self.button("swap", "交换左右", cx, |s, _, _, _| {
+                            if let Some(pair) = &mut s.comparison {
+                                pair.swapped = !pair.swapped;
+                            }
+                        })
+                        .h(px(32.))
+                        .px(px(10.))
+                        .bg(rgb(t.soft))
+                        .child("交换左右"),
+                    ),
+            );
         div()
             .size_full()
             .p(px(16.))
@@ -323,6 +493,33 @@ impl Viewer {
 mod tests {
     use super::*;
     use gpui::ScrollDelta;
+
+    #[test]
+    fn swapping_keeps_decode_slots_and_the_relative_scale_for_both_shapes() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let mut pair = Comparison {
+            ids: [8, 15],
+            frames: [Load::Pending, Load::Pending],
+            scale: 1.,
+            swapped: false,
+            _job: Job::new(cancelled.clone(), gpui::Task::ready(())),
+        };
+        let pane = size(320., 200.);
+        let sources = [size(800., 400.), size(400., 800.)];
+        let bounds = |pair: &Comparison| pair.order().map(|i| pair.image_bounds(pane, sources[i]));
+        let [wide, tall] = bounds(&pair);
+        assert_eq!(wide.size, size(320., 160.));
+        assert_eq!(tall.size, size(100., 200.));
+        pair.scale = CompareAction::Zoom(1.).next_scale(pair.scale).unwrap();
+        pair.swapped = true;
+        let [tall, wide] = bounds(&pair);
+        assert_eq!(tall, Bounds::new(point(97.5, -25.), size(125., 250.)));
+        assert_eq!(wide, Bounds::new(point(-40., 0.), size(400., 200.)));
+        assert_eq!(pair.ids, [8, 15]);
+        assert!(!cancelled.load(Ordering::Relaxed));
+        drop(pair);
+        assert!(cancelled.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn compare_keys_repeat_zoom_but_never_repeat_exit() {
