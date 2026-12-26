@@ -620,6 +620,10 @@ impl Viewer {
             cx.stop_propagation();
             return;
         }
+        if self.menu_open(Menu::RemoveTags) {
+            self.tag_batch_key(event, window, cx);
+            return;
+        }
         if let Some(popup) = &self.popup {
             if !mods.modified() && popup.scroll_help(key) {
                 cx.stop_propagation();
@@ -664,10 +668,19 @@ impl Viewer {
             cx.stop_propagation();
             return;
         }
-        if !self.preview && key == "f" && mods.control && mods.shift && !mods.alt && !mods.platform
+        if !self.preview
+            && matches!(key, "f" | "t")
+            && mods.control
+            && mods.shift
+            && !mods.alt
+            && !mods.platform
         {
             if once && self.commit_input(window, cx) {
-                self.show_filter(window, cx);
+                if key == "t" {
+                    self.open_tag_batch(window, cx);
+                } else {
+                    self.show_filter(window, cx);
+                }
             }
             cx.stop_propagation();
             return;

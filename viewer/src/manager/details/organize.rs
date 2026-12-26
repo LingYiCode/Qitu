@@ -367,6 +367,28 @@ impl Viewer {
                         }),
                 )
             })
+            .when(!single, |d| {
+                d.child(
+                    self.button(
+                        "batch-tags",
+                        "批量移除标签",
+                        cx,
+                        |s, _, window, cx| s.open_tag_batch(window, cx),
+                    )
+                    .aria_keyshortcuts("Control+Shift+T")
+                    .workspace_tip(self, "查看所选素材的标签并批量移除    Ctrl+Shift+T")
+                    .mt(px(4.))
+                    .w_full()
+                    .h(px(28.))
+                    .gap(px(6.))
+                    .px(px(6.))
+                    .rounded(px(5.))
+                    .text_color(rgb(t.muted))
+                    .child(icon("tag", 14., t.muted))
+                    .child(div().flex_1().child("批量移除标签…"))
+                    .child(icon("chevron-right", 13., t.muted)),
+                )
+            })
     }
 
     fn assigned_folder(&self, id: usize, i: usize, cx: &mut Context<Self>) -> Div {

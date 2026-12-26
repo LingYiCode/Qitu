@@ -13,7 +13,7 @@ const SHOWN: usize = 5;
 const POPULAR: usize = 24;
 
 // Match the organizer's tag deduplication, but keep the saved spelling for display.
-fn key(name: &str) -> String {
+pub(super) fn key(name: &str) -> String {
     // ASCII and the basic unified Han block are unchanged by NFKC. Other
     // scripts, compatibility ideographs and combining marks use the full path.
     if name.is_ascii()

@@ -7,8 +7,11 @@ use gpui::{
 
 mod filter;
 mod main;
+mod tag_batch;
 
-const HELP_HEIGHT: f32 = 780.;
+pub(super) use tag_batch::TagBatch;
+
+const HELP_HEIGHT: f32 = 802.;
 const SHORTCUT_ROW: f32 = 22.;
 const SOURCE_URL: &str = concat!(
     "https://github.com/LingYiCode/Qitu/releases/download/v",
@@ -36,6 +39,7 @@ impl Popup {
             anchor,
             quick: Default::default(),
             help_scroll: (menu == Menu::Help).then(ScrollHandle::new),
+            tag_batch: None,
         }
     }
 
@@ -493,6 +497,7 @@ impl Viewer {
                     "筛选与整理",
                     &[
                         ("Ctrl+Shift+F", "在当前范围筛选无标签或有标签的素材"),
+                        ("Ctrl+Shift+T", "多选后批量移除标签，搜索时 Enter 只切换勾选"),
                         ("Alt+←  /  Alt+→", "后退或前进，保存筛选后可返回原目录"),
                         ("Ctrl+A / Shift / Ctrl", "全选、范围选择、逐项多选"),
                         ("F2  /  T", "修改名称、添加标签"),
@@ -619,6 +624,7 @@ impl Viewer {
         let modal = matches!(
             p.menu,
             Menu::Help
+                | Menu::RemoveTags
                 | Menu::Folder
                 | Menu::AddFolder
                 | Menu::Smart
@@ -639,6 +645,7 @@ impl Viewer {
             Menu::Manage(FolderRef::Smart(_)) => (208., 85.),
             Menu::Remove(_) => (408., 242.),
             Menu::Help => (556., HELP_HEIGHT),
+            Menu::RemoveTags => (488., 492.),
             Menu::Quick | Menu::Assign => (440., 480.),
             _ => (390., 212.),
         };
@@ -662,7 +669,9 @@ impl Viewer {
             .border_1()
             .border_color(rgb(t.edge))
             .shadow_xl();
-        if modal {
+        if let Some(batch) = &p.tag_batch {
+            panel = panel.child(batch.panel(height, window, self, cx));
+        } else if modal {
             panel = panel.child(self.dialog(p, height, cx));
         } else {
             let ax = f32::from(p.anchor.x);
