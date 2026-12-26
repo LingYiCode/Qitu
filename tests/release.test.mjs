@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { releaseChannel } from '../scripts/verify-release.mjs';
+import { releaseChannel, verifyReleaseRef } from '../scripts/verify-release.mjs';
 
 test('only semantic version tags qualify for a release, with prereleases kept separate', () => {
   for (const tag of ['v0.0.0', 'v1.0.0', 'v20.12.3+build.001', 'v1.2.3+linux-x64'])
@@ -24,4 +24,34 @@ test('only semantic version tags qualify for a release, with prereleases kept se
     'v1.2.3$(whoami)',
   ])
     assert.equal(releaseChannel(tag), 'none', tag);
+});
+
+test('release tags must exactly match the Rust source link and npm version', async () => {
+  const versions =
+    (viewer, npm = viewer) =>
+    async () => ({ viewer, npm });
+  assert.equal(await verifyReleaseRef('refs/tags/v0.2.0', versions('0.2.0')), 'stable');
+  assert.equal(
+    await verifyReleaseRef('refs/tags/v1.0.0-rc.1', versions('1.0.0-rc.1')),
+    'prerelease',
+  );
+  await assert.rejects(verifyReleaseRef('refs/tags/vnext', versions('0.2.0')), /语义版本/);
+  await assert.rejects(
+    verifyReleaseRef('refs/tags/v0.2.1', versions('0.2.0', '0.2.1')),
+    /viewer\/Cargo\.toml/,
+  );
+  await assert.rejects(
+    verifyReleaseRef('refs/tags/v0.2.0', versions('0.2.0', '0.1.9')),
+    /package\.json/,
+  );
+  await assert.rejects(
+    verifyReleaseRef('refs/tags/v0.2.0-rc.1', versions('0.2.0')),
+    /viewer\/Cargo\.toml/,
+  );
+});
+
+test('branch, pull request and local checks skip release version lookup', async () => {
+  const unexpected = () => assert.fail('unexpected manifest lookup');
+  for (const ref of ['refs/heads/main', 'refs/heads/v1.2.3', 'refs/pull/42/merge', undefined])
+    assert.equal(await verifyReleaseRef(ref, unexpected), 'none');
 });

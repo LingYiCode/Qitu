@@ -15,6 +15,39 @@ export function releaseChannel(tag) {
   return version[1] ? 'prerelease' : 'stable';
 }
 
+async function packageVersions() {
+  // Ask Cargo for the value compiled into the About dialog. No dependency
+  // downloads or build scripts are needed in the verification job.
+  const { packages } = JSON.parse(
+    execFileSync('cargo', [
+      'metadata',
+      '--locked',
+      '--offline',
+      '--no-deps',
+      '--manifest-path',
+      'viewer/Cargo.toml',
+      '--format-version',
+      '1',
+    ]),
+  );
+  return {
+    viewer: packages.find((pkg) => pkg.name === 'qitu-view')?.version,
+    npm: JSON.parse(await readFile('package.json', 'utf8')).version,
+  };
+}
+
+export async function verifyReleaseRef(ref, versions = packageVersions) {
+  const prefix = 'refs/tags/';
+  if (!ref?.startsWith(prefix)) return 'none';
+  const tag = ref.slice(prefix.length);
+  const channel = releaseChannel(tag);
+  assert.notEqual(channel, 'none', '发布标签必须是 v 开头的语义版本号');
+  const { viewer, npm } = await versions();
+  assert.equal(tag, 'v' + viewer, '标签与 viewer/Cargo.toml 不一致，程序中的源码链接会失效');
+  assert.equal(tag, 'v' + npm, '标签与 package.json 版本不一致');
+  return channel;
+}
+
 // Read only named entries on the Ubuntu verifier. Never execute a downloaded
 // binary or extract a package into the checkout, even for a pull request.
 export async function verifyPackages(root) {
@@ -64,8 +97,8 @@ export async function verifyPackages(root) {
 }
 
 if (import.meta.main) {
+  const channel = await verifyReleaseRef(process.env.GITHUB_REF);
   await verifyPackages('packages');
-  const channel = releaseChannel(process.env.GITHUB_REF_NAME);
   if (process.env.GITHUB_OUTPUT)
     await appendFile(process.env.GITHUB_OUTPUT, `channel=${channel}\n`);
 }

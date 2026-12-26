@@ -82,7 +82,7 @@ cargo build --release --locked --manifest-path viewer/Cargo.toml --bin Qitu
 
 [桌面版构建与发布](.github/workflows/desktop.yml) 在向 `main` 推送、提交拉取请求、手动运行或推送 `v*` 标签时执行。Windows 和 Linux 分别构建、测试，再校验压缩包、许可、SHA-256 和对应源码。可在运行记录中下载 `Qitu-Windows-x86_64`、`Qitu-Linux-x86_64` 两份构建产物。
 
-只有推送合法版本标签并通过双平台检查后才会创建 GitHub Release。例如 `v1.2.3` 对应正式版，`v1.2.3-rc.1` 对应预发布版。普通提交与手动运行仅生成构建产物。下载后可用随附的 `SHA256SUMS` 核对文件。
+只有推送合法版本标签并通过双平台检查后才会创建 GitHub Release。标签去掉开头的 `v` 后，必须与 `viewer/Cargo.toml` 和 `package.json` 的版本号完全一致，这样程序内的源码链接才能指向对应版本。例如 `v1.2.3` 对应正式版，`v1.2.3-rc.1` 对应预发布版。普通提交与手动运行仅生成构建产物。下载后可用随附的 `SHA256SUMS` 核对文件。
 
 ## 开源许可
 
