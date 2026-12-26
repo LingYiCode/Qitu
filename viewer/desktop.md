@@ -86,6 +86,12 @@ install -Dm644 Qitu.desktop "$data/applications/Qitu.desktop"
 
 在检查器编辑文本时按 `Enter` 保存、`Esc` 取消。焦点在搜索框或详情输入框中时，可用 `Tab` 和 `Shift+Tab` 切换可见的输入框。
 
+### 多行备注
+
+选中一张素材，在右侧「备注」中按 `Enter` 保存，`Shift+Enter` 换行。长备注可点「展开」或按 `Ctrl+M` 阅读和编辑，隐藏详情栏时也可用快捷键。
+
+展开后按 `Enter` 换行，`Ctrl+Tab` 插入制表符，`Ctrl+Enter` 或点弹窗外保存，`Esc` 取消。用滚轮或 `Page Up`、`Page Down` 翻阅。窗口宽度只影响显示，编辑时保留原有换行和制表符。
+
 ### 选图与对比
 
 鼠标移到缩略图上，点左上角的勾选框即可逐张加入或移出选择。列表视图的勾选框在每行左侧。

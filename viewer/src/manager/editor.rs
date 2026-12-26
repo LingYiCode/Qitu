@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Selection is anchored in UTF-8 bytes. Only native text services speak UTF-16.
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Default)]
@@ -10,10 +10,16 @@ pub struct Line {
     pub caret: usize,
 }
 
-fn single_line(value: &str) -> String {
-    value
-        .replace("\r\n", " ")
-        .replace(['\r', '\n', '\t', '\u{2028}', '\u{2029}'], " ")
+fn input_text(value: &str, multiline: bool) -> Cow<'_, str> {
+    if multiline {
+        Cow::Borrowed(value)
+    } else {
+        Cow::Owned(
+            value
+                .replace("\r\n", " ")
+                .replace(['\r', '\n', '\t', '\u{2028}', '\u{2029}'], " "),
+        )
+    }
 }
 
 fn byte_offset(text: &str, offset: usize) -> usize {
@@ -87,15 +93,21 @@ impl Line {
 pub struct Editor {
     pub line: Line,
     pub marked: Option<Range<usize>>,
+    multiline: bool,
     undo: Vec<Line>,
     redo: Vec<Line>,
 }
 
 impl Editor {
     pub fn new(value: &str) -> Self {
-        let value = single_line(value);
+        Self::with_lines(value, false)
+    }
+
+    pub fn with_lines(value: &str, multiline: bool) -> Self {
+        let value = input_text(value, multiline).into_owned();
         let end = value.len();
         Self {
+            multiline,
             line: Line {
                 value,
                 anchor: end,
@@ -140,7 +152,7 @@ impl Editor {
         mark: bool,
         selection: Option<Range<usize>>,
     ) -> bool {
-        let value = single_line(value);
+        let value = input_text(value, self.multiline);
         let target = range
             .map(|r| self.line.bytes(r))
             .or_else(|| self.marked.clone())
@@ -191,6 +203,39 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_roundtrip_mixed_breaks_indent_and_pasted_text_without_changing_other_fields() {
+        let source = "  图一\r\n\t图二\n\r行\u{2028}尾\u{2029}  ";
+        let mut note = Editor::with_lines(source, true);
+        assert_eq!(note.line.value, source);
+        let text = "路径\t甲\r\n\n";
+        assert!(note.replace(None, text, false, None));
+        assert_eq!(note.line.value, format!("{source}{text}"));
+        assert!(note.history(false));
+        assert_eq!(note.line.value, source);
+        assert!(note.history(true));
+        assert_eq!(note.line.value, format!("{source}{text}"));
+        let mut field = Editor::new("标题\r\n");
+        field.replace(None, text, false, None);
+        assert_eq!(field.line.value, "标题 路径 甲  ");
+    }
+
+    #[test]
+    fn a_composition_across_lines_is_one_edit_and_backspace_preserves_crlf_pairs() {
+        let source = "𠮷\r\n\t春风\n海";
+        let mut note = Editor::with_lines(source, true);
+        assert!(note.replace(Some(5..8), "chun", true, Some(1..2)));
+        assert_eq!(note.line.value, "𠮷\r\n\tchun海");
+        assert_eq!(note.line.to_utf16(note.line.selected()), 6..7);
+        assert!(note.replace(None, "春\n", false, None));
+        assert_eq!(note.line.value, "𠮷\r\n\t春\n海");
+        assert!(note.history(false));
+        assert_eq!(note.line.value, source);
+        note.line.move_to("𠮷\r\n".len(), false);
+        assert!(note.delete(false, false));
+        assert_eq!(note.line.value, "𠮷\t春风\n海");
+    }
 
     #[test]
     fn completion_is_one_undo_step_after_multibyte_text_and_preserves_the_prefix() {

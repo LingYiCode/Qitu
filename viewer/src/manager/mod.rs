@@ -180,6 +180,7 @@ enum Menu {
     Filter,
     TagScope,
     RemoveTags,
+    Note,
     Assign,
     Quick,
     Folder,
@@ -198,6 +199,7 @@ struct Popup {
     anchor: Point<Pixels>,
     quick: quick::Quick,
     help_scroll: Option<ScrollHandle>,
+    note_buttons: Option<[FocusHandle; 2]>,
     tag_batch: Option<Box<menus::TagBatch>>,
     tag_scope: Option<Box<menus::TagScope>>,
 }

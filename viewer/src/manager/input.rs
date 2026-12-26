@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A single-line GPUI control. Printable keys always pass through the platform's
+//! Text input for fields and notes. Printable keys pass through the platform's
 //! text services so that composition, dead keys and keyboard layouts work.
 #[path = "editor.rs"]
 mod editor;
+mod notes;
 
 use editor::Editor;
 use gpui::{
@@ -23,6 +24,7 @@ pub enum InputEvent {
 
 pub struct Input {
     editor: Editor,
+    note: Option<Box<notes::Note>>,
     placeholder: SharedString,
     short_placeholder: Option<SharedString>,
     focus: FocusHandle,
@@ -44,6 +46,7 @@ impl Input {
     pub fn new(text: &str, placeholder: &str, cx: &mut Context<Self>) -> Self {
         Self {
             editor: Editor::new(text),
+            note: None,
             placeholder: placeholder.to_owned().into(),
             short_placeholder: None,
             focus: cx.focus_handle(),
@@ -91,6 +94,10 @@ impl Input {
     }
 
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(note) = &mut self.note {
+            note.reset_column();
+            note.follow = true;
+        }
         self.editor.line.select(0, self.text().len());
         cx.notify();
     }
@@ -98,7 +105,10 @@ impl Input {
     // Programmatic synchronization must not feed another change back to the form.
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.text() != text {
-            self.editor = Editor::new(text);
+            self.editor = Editor::with_lines(text, self.note.is_some());
+            if let Some(note) = &mut self.note {
+                note.invalidate();
+            }
             self.layout = None;
             self.scroll = px(0.);
             cx.notify();
@@ -114,6 +124,9 @@ impl Input {
     }
 
     fn edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(note) = &mut self.note {
+            note.edited(&self.editor.line.value, window, cx);
+        }
         window.notify_text_input_changed(&self.focus);
         if self.editor.marked.is_none() {
             cx.emit(InputEvent::Change);
@@ -121,7 +134,10 @@ impl Input {
         cx.notify();
     }
 
-    fn moved(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(note) = &mut self.note {
+            note.follow = true;
+        }
         window.notify_text_selection_changed(&self.focus);
         cx.notify();
     }
@@ -135,6 +151,35 @@ impl Input {
         let ctrl = modifiers.control;
         let shift = modifiers.shift;
         let line = &mut self.editor.line;
+        if let Some(note) = &mut self.note {
+            if !ctrl
+                && matches!(key, "home" | "end" | "pageup" | "pagedown" | "up" | "down")
+                && note.bounds.size.width > px(0.)
+            {
+                note.reflow(&line.value, note.bounds, true, window, cx);
+            }
+            if !ctrl && let Some(index) = note.navigation(key, line, window) {
+                line.move_to(index, shift);
+                self.moved(window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            note.reset_column();
+            if let Some(action) = notes::note_key(key, ctrl, shift, note.expanded) {
+                if !event.is_held {
+                    match action {
+                        notes::NoteKey::Save => cx.emit(InputEvent::Submit),
+                        notes::NoteKey::Insert(value) => {
+                            if self.editor.replace(None, value, false, None) {
+                                self.edited(window, cx);
+                            }
+                        }
+                    }
+                }
+                cx.stop_propagation();
+                return;
+            }
+        }
         let selected = line.selected();
         let changed = match (key, ctrl) {
             ("a", true) => {
@@ -191,12 +236,15 @@ impl Input {
         }
     }
 
-    fn hit(&self, x: Pixels) -> usize {
+    fn hit(&mut self, pos: Point<Pixels>, window: &Window) -> usize {
+        if let Some(note) = &mut self.note {
+            return note.hit(&self.editor.line.value, pos, window);
+        }
         if let Some((bounds, line)) = &self.layout
             && !self.text().is_empty()
             && line.text.as_ref() == self.text()
         {
-            return line.closest_index_for_x(x - bounds.left() + self.scroll);
+            return line.closest_index_for_x(pos.x - bounds.left() + self.scroll);
         }
         self.text().len()
     }
@@ -204,7 +252,7 @@ impl Input {
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus(window, cx);
         self.selecting = true;
-        let index = self.hit(event.position.x);
+        let index = self.hit(event.position, window);
         let line = &mut self.editor.line;
         match event.click_count {
             2 => line.select_word(index),
@@ -217,7 +265,7 @@ impl Input {
 
     fn drag(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.selecting && event.pressed_button == Some(MouseButton::Left) {
-            let pos = self.hit(event.position.x);
+            let pos = self.hit(event.position, window);
             if pos != self.editor.line.caret {
                 self.editor.line.move_to(pos, true);
                 self.moved(window, cx);
@@ -309,11 +357,16 @@ impl EntityInputHandler for Input {
         &mut self,
         units: Range<usize>,
         bounds: Bounds<Pixels>,
-        _: &mut Window,
-        _: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let (_, line) = self.layout.as_ref()?;
         let bytes = self.editor.line.bytes(units);
+        if let Some(note) = &mut self.note {
+            let text = &self.editor.line.value;
+            note.reflow(text, bounds, true, window, cx);
+            return note.ime_bounds(text, bytes, window);
+        }
+        let (_, line) = self.layout.as_ref()?;
         let x = |i| {
             (bounds.left() + line.x_for_index(i) - self.scroll).clamp(bounds.left(), bounds.right())
         };
@@ -326,11 +379,16 @@ impl EntityInputHandler for Input {
     fn character_index_for_point(
         &mut self,
         pos: Point<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
-        self.layout.as_ref()?.0.localize(&pos)?;
-        Some(self.text()[..self.hit(pos.x)].encode_utf16().count())
+        if let Some(note) = &self.note {
+            note.bounds.localize(&pos)?;
+        } else {
+            self.layout.as_ref()?.0.localize(&pos)?;
+        }
+        let index = self.hit(pos, window);
+        Some(self.text()[..index].encode_utf16().count())
     }
 }
 
@@ -341,6 +399,9 @@ impl Input {
             ElementInputHandler::new(bounds, cx.entity()),
             cx,
         );
+        if self.note.is_some() {
+            return self.paint_note(bounds, window, cx);
+        }
         let empty = self.text().is_empty();
         let text: SharedString = if empty
             && bounds.size.width < px(144.)
@@ -426,18 +487,38 @@ impl Render for Input {
         }
         let entity = cx.entity();
         let active = self.is_focused(window);
+        let expanded = self.note.as_ref().is_some_and(|n| n.expanded);
+        let rows = self.note.as_ref().map_or(1, |n| n.inline_rows());
         let dark = window.text_style().color.l > 0.5;
         div()
             .id("text-input")
             // The platform cannot infer an accessible text field from the canvas.
             .when(window.is_a11y_active(), |d| {
-                d.role(gpui::Role::TextInput)
-                    .aria_label(format!("{}输入框", self.placeholder.trim_end_matches('…')))
-                    .aria_placeholder(self.placeholder.clone())
-                    .aria_value(self.text().to_owned())
+                d.role(if self.note.is_some() {
+                    gpui::Role::MultilineTextInput
+                } else {
+                    gpui::Role::TextInput
+                })
+                .when(self.note.is_some(), |d| {
+                    d.aria_description(if expanded {
+                        "Enter 换行，Ctrl+Enter 保存，Esc 取消"
+                    } else {
+                        "Enter 保存，Shift+Enter 换行，Ctrl+M 展开"
+                    })
+                })
+                .aria_label(format!("{}输入框", self.placeholder.trim_end_matches('…')))
+                .aria_placeholder(self.placeholder.clone())
+                .aria_value(self.text().to_owned())
             })
             .w_full()
-            .h(px(32.))
+            .when_else(
+                expanded,
+                |d| d.h_full().min_h_0(),
+                |d| d.h(px(12. + rows as f32 * 20.)),
+            )
+            .when(self.note.is_some(), |d| {
+                d.py(px(6.)).on_scroll(cx.listener(Self::note_scroll))
+            })
             .flex()
             .items_center()
             .min_w(px(0.))
@@ -468,15 +549,19 @@ impl Render for Input {
                 cx.listener(|this, _, _, _| this.selecting = false),
             )
             .child(
-                div().overflow_hidden().w_full().h(px(20.)).child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, (), window, cx| {
-                            entity.update(cx, |this, cx| this.paint(bounds, window, cx));
-                        },
-                    )
-                    .size_full(),
-                ),
+                div()
+                    .overflow_hidden()
+                    .w_full()
+                    .when_else(self.note.is_some(), |d| d.h_full(), |d| d.h(px(20.)))
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, (), window, cx| {
+                                entity.update(cx, |this, cx| this.paint(bounds, window, cx));
+                            },
+                        )
+                        .size_full(),
+                    ),
             )
     }
 }

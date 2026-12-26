@@ -7,6 +7,7 @@ use gpui::{
 
 mod filter;
 mod main;
+mod note;
 mod tag_batch;
 mod tag_list;
 mod tag_scope;
@@ -42,6 +43,7 @@ impl Popup {
             anchor,
             quick: Default::default(),
             help_scroll: (menu == Menu::Help).then(ScrollHandle::new),
+            note_buttons: None,
             tag_batch: None,
             tag_scope: None,
         }
@@ -505,6 +507,8 @@ impl Viewer {
                         ("Alt+←  /  Alt+→", "后退或前进，保存筛选后可返回原目录"),
                         ("Ctrl+A / Shift / Ctrl", "全选、范围选择、逐项多选"),
                         ("F2  /  T", "修改名称、添加标签"),
+                        ("Ctrl+M", "展开备注，Enter 换行，Ctrl+Enter 保存"),
+                        ("Shift+Enter", "在侧栏备注中换行"),
                         ("标签框 →", "在输入末尾补全首项，也可点选其他建议"),
                         ("Enter  /  Esc", "保存文本或取消编辑"),
                         ("F  /  0–5", "切换收藏、设置评分，0 清除评分"),
@@ -628,6 +632,7 @@ impl Viewer {
         let modal = matches!(
             p.menu,
             Menu::Help
+                | Menu::Note
                 | Menu::RemoveTags
                 | Menu::TagScope
                 | Menu::Folder
@@ -650,6 +655,7 @@ impl Viewer {
             Menu::Manage(FolderRef::Smart(_)) => (208., 85.),
             Menu::Remove(_) => (408., 242.),
             Menu::Help => (556., HELP_HEIGHT),
+            Menu::Note => ((w - 40.).clamp(260., 630.), 480.),
             Menu::RemoveTags | Menu::TagScope => (488., 492.),
             Menu::Quick | Menu::Assign => (440., 480.),
             _ => (390., 212.),
@@ -665,7 +671,7 @@ impl Viewer {
             .w(px(width))
             .max_h(px(height))
             .when_else(
-                p.menu == Menu::Help,
+                matches!(p.menu, Menu::Help | Menu::Note),
                 |d| d.overflow_hidden(),
                 |d| d.overflow_y_scroll(),
             )
@@ -674,7 +680,9 @@ impl Viewer {
             .border_1()
             .border_color(rgb(t.edge))
             .shadow_xl();
-        if let Some(batch) = &p.tag_batch {
+        if let Some(buttons) = &p.note_buttons {
+            panel = panel.child(self.note_panel(height, buttons, window, cx));
+        } else if let Some(batch) = &p.tag_batch {
             panel = panel.child(batch.panel(height, window, self, cx));
         } else if let Some(scope) = &p.tag_scope {
             panel = panel.child(scope.panel(height, self, cx));
@@ -721,6 +729,12 @@ impl Viewer {
                     .size_full()
                     .occlude()
                     .on_any_mouse_down(cx.listener(|s, _, w, cx| {
+                        if s.menu_open(Menu::Note) {
+                            w.prevent_default();
+                            s.close_note(true, w, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
                         s.popup = None;
                         s.focus.focus(w, cx);
                         cx.stop_propagation();

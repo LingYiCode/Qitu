@@ -8,7 +8,7 @@ impl Viewer {
         let t = self.theme;
         div()
             .rounded(px(4.))
-            .h(px(34.))
+            .when(field != Field::Note, |d| d.h(px(34.)))
             .border_1()
             .border_color(rgb(if self.draft == Some(field) {
                 t.accent
@@ -142,24 +142,46 @@ impl Viewer {
             ("备注", "复制备注", !item.note.is_empty())
         };
         div()
-            .child(self.label(label).when(visible, |d| {
-                d.child(
-                    self.button(copy, copy, cx, move |s, _, _, cx| {
-                        let a = s.catalog.asset(id);
-                        let value = if field == Field::Source {
-                            &a.source
-                        } else {
-                            &a.note
-                        };
-                        cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
-                        s.message(format!("已{copy}"), cx);
+            .child(
+                self.label(label)
+                    .when(visible, |d| {
+                        d.child(
+                            self.button(copy, copy, cx, move |s, _, _, cx| {
+                                let a = s.catalog.asset(id);
+                                let value = if field == Field::Source {
+                                    &a.source
+                                } else {
+                                    &a.note
+                                };
+                                cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
+                                s.message(format!("已{copy}"), cx);
+                            })
+                            .size(px(24.))
+                            .workspace_tip(self, copy)
+                            .child(icon("copy", 14., t.muted)),
+                        )
                     })
-                    .size(px(24.))
-                    .workspace_tip(self, copy)
-                    .child(icon("copy", 14., t.muted)),
-                )
-            }))
-            .child(self.line_editor(field))
+                    .when(field == Field::Note, |d| {
+                        d.child(self.expand_note_button(cx))
+                    }),
+            )
+            .when_else(
+                field == Field::Note && self.menu_open(Menu::Note),
+                |d| {
+                    d.child(
+                        div()
+                            .h(px(self.field(Field::Note).read(cx).compact_height()))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .bg(rgb(t.bg))
+                            .text_color(rgb(t.muted))
+                            .child("正在编辑备注"),
+                    )
+                },
+                |d| d.child(self.line_editor(field)),
+            )
     }
 
     pub(super) fn annotations_list(&self, id: usize, cx: &mut Context<Self>) -> Div {

@@ -32,6 +32,13 @@ impl Commit {
 }
 
 impl Catalog {
+    fn owns_note(&self, selected: &BTreeSet<usize>, owner: Option<(u64, usize)>) -> bool {
+        selected.len() == 1
+            && owner.is_some_and(|(session, id)| {
+                self.session == session && self.current() == Some(id) && selected.contains(&id)
+            })
+    }
+
     pub(super) fn same_selection(
         &self,
         selected: &BTreeSet<usize>,
@@ -201,9 +208,18 @@ impl Viewer {
             .current()
             .filter(|_| self.selection.len() == 1)
             .map(|id| self.catalog.asset(id));
+        if self.draft != Some(Field::Note) {
+            let owner = self
+                .catalog
+                .current()
+                .filter(|_| selected.is_some())
+                .map(|id| (self.catalog.session, id));
+            self.field(Field::Note).update(cx, |input, cx| {
+                input.set_note(owner, selected.map_or("", |a| a.note.as_str()), cx)
+            });
+        }
         for (field, value) in [
             (Field::Title, selected.map(|a| a.entry.title.as_str())),
-            (Field::Note, selected.map(|a| a.note.as_str())),
             (Field::Source, selected.map(|a| a.source.as_str())),
             (Field::Tags, None),
         ] {
@@ -221,6 +237,16 @@ impl Viewer {
         cx: &mut Context<Self>,
     ) {
         if self.work.is_some() || self.catalog.library.is_none() {
+            return;
+        }
+        if field == Field::Note && self.menu_open(Menu::Note) {
+            match event {
+                InputEvent::Submit | InputEvent::Cancel => {
+                    self.close_note(event == InputEvent::Submit, window, cx)
+                }
+                InputEvent::Change => self.draft = Some(field),
+                InputEvent::Blur => {}
+            }
             return;
         }
         match (field, event) {
@@ -248,6 +274,8 @@ impl Viewer {
                 if field == Field::Tags {
                     self.tag_suggestions.invalidate();
                     self.stale_press = true;
+                } else if field == Field::Note && self.field(field).read(cx).is_focused(window) {
+                    self.reveal_editor(field);
                 }
                 self.draft = Some(field);
             }
@@ -314,11 +342,23 @@ impl Viewer {
         false
     }
 
-    // Changing a tag must never rewrite a multiline note through a one-line editor.
+    // Only the active field is written, after validating the owner of a note.
     pub(super) fn save_input(&mut self, cx: &mut Context<Self>) -> Commit {
+        if self.field(Field::Note).read(cx).composing() {
+            self.message("请先完成备注中的输入法选字。", cx);
+            return Commit::Failed;
+        }
         let Some(field) = self.draft.take() else {
             return Commit::Ready;
         };
+        if field == Field::Note {
+            let owner = self.field(field).read(cx).note_owner();
+            if !self.catalog.owns_note(&self.selection, owner) {
+                self.sync_inputs(cx);
+                self.message("所选素材已变，未将备注写入其他图片。", cx);
+                return Commit::SelectionChanged;
+            }
+        }
         let value = self.field_text(field, cx);
         let edit = match field {
             Field::Title if value.trim().is_empty() => {
@@ -611,6 +651,10 @@ impl Viewer {
         if self.preview && self.popup.is_none() && self.annotation_key(event, window, cx) {
             return;
         }
+        if self.menu_open(Menu::Note) {
+            self.note_key(event, window, cx);
+            return;
+        }
         use super::settings::interaction::{Shortcut, shortcut};
         let action = shortcut(key, mods.control, mods.shift || mods.alt || mods.platform);
         if action == Some(Shortcut::Preferences) {
@@ -663,6 +707,14 @@ impl Viewer {
                 cx.stop_propagation();
                 cx.notify();
             }
+            return;
+        }
+        if !self.preview && key == "m" && mods.control && !mods.alt && !mods.platform && !mods.shift
+        {
+            if once {
+                self.open_note(window, cx);
+            }
+            cx.stop_propagation();
             return;
         }
         if !self.preview && action == Some(Shortcut::MainMenu) {
@@ -880,6 +932,25 @@ impl Viewer {
 mod tests {
     use super::*;
     use storage::EditResult;
+
+    #[test]
+    fn a_note_belongs_to_one_asset_in_one_library_even_after_selection_or_scope_changes() {
+        let mut catalog = Catalog {
+            session: 4,
+            visible: vec![7, 9],
+            ..Default::default()
+        };
+        let owner = Some((4, 7));
+        assert!(catalog.owns_note(&BTreeSet::from([7]), owner));
+        assert!(!catalog.owns_note(&BTreeSet::new(), owner));
+        assert!(!catalog.owns_note(&BTreeSet::from([7, 9]), owner));
+        assert!(!catalog.owns_note(&BTreeSet::from([9]), owner));
+        catalog.selected = 1;
+        assert!(!catalog.owns_note(&BTreeSet::from([9]), owner));
+        catalog.selected = 0;
+        catalog.session += 1;
+        assert!(!catalog.owns_note(&BTreeSet::from([7]), owner));
+    }
 
     #[test]
     fn clearing_and_revisiting_a_scoped_filter_preserves_membership_search_and_sort() {
