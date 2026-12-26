@@ -5,17 +5,14 @@ use gpui::{AnyElement, Div, FontWeight, ObjectFit, div, img, rgb, rgba};
 
 mod cards;
 mod drag;
+mod transition;
 pub(super) use drag::DragAssets;
+pub(super) use transition::Transition;
+use transition::visible_tiles;
 
 const HEADROOM: f32 = 4.;
 const TAIL: f32 = 8.;
 const OVERSCAN: f32 = 64.;
-
-pub(super) struct Transition {
-    began: Instant,
-    first: usize,
-    visible: Vec<Tile>,
-}
 
 impl Viewer {
     pub(super) fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
@@ -28,17 +25,12 @@ impl Viewer {
             && self.view != View::List
             && view != View::List)
             .then(|| {
-                let range = self.layout.range(self.scroll, self.canvas.size.height);
-                let first = range.start;
-                let mut visible = self.layout.tiles[range].to_vec();
-                for tile in &mut visible {
-                    tile.y -= self.scroll;
-                }
-                Transition {
-                    began: Instant::now(),
-                    first,
-                    visible,
-                }
+                Transition::start(
+                    &self.layout,
+                    self.scroll,
+                    self.canvas.size.height,
+                    self.transition.as_ref(),
+                )
             });
         self.view = view;
         self.prefs.layout = view.key().into();
@@ -96,6 +88,9 @@ impl Viewer {
         } else if self.reveal
             && let Some(t) = self.layout.tiles.get(self.catalog.selected)
         {
+            // Keyboard navigation should reveal the selected tile immediately,
+            // including jumps to a different page during a layout change.
+            self.transition = None;
             if t.y < self.scroll {
                 self.scroll = t.y;
             } else if t.y + t.h > self.scroll + height {
@@ -284,53 +279,20 @@ impl Viewer {
             return surface.child(self.blank(cx)).into_any_element();
         }
         let scroll = self.scroll;
-        let range = self.layout.range(scroll - OVERSCAN, height + 2. * OVERSCAN);
-        let mut wanted = Vec::with_capacity(range.len() + 4);
+        if let Some(animation) = self.transition.as_mut() {
+            if self.motion && animation.advance(Instant::now()) {
+                window.request_animation_frame();
+            } else {
+                self.transition = None;
+            }
+        }
+        let tiles = visible_tiles(&self.layout, scroll, height, self.transition.as_ref());
+        let mut wanted = Vec::with_capacity(tiles.len() + 4);
         if self.sides(window.viewport_size().width.into()).1 > 0. {
             wanted.extend(self.samples());
         }
-        // range() is conservative for very tall columns. Do not retain short offscreen
-        // neighbors in the thumbnail cache just because another tile in the row is tall.
-        wanted.extend(
-            range
-                .clone()
-                .filter(|&i| {
-                    let tile = self.layout.tiles[i];
-                    tile.y + tile.h >= scroll - OVERSCAN
-                })
-                .map(|i| self.catalog.visible[i]),
-        );
+        wanted.extend(tiles.iter().map(|&(i, _)| self.catalog.visible[i]));
         self.images.prioritize(&wanted);
-        let phase = self
-            .transition
-            .as_ref()
-            .map_or(1., |t| (t.began.elapsed().as_secs_f32() / 0.15).min(1.));
-        if phase < 1. {
-            window.request_animation_frame();
-        } else {
-            self.transition = None;
-        }
-        let fraction = (1. - phase).powi(3);
-        let cards = range
-            .filter_map(|index| {
-                let mut tile = self.layout.tiles[index];
-                tile.y -= scroll;
-                if tile.y + tile.h < -OVERSCAN {
-                    return None;
-                }
-                if let Some(animation) = &self.transition
-                    && let Some(i) = index.checked_sub(animation.first)
-                    && let Some(from) = animation.visible.get(i)
-                {
-                    tile.x += (from.x - tile.x) * fraction;
-                    tile.y += (from.y - tile.y) * fraction;
-                    tile.w += (from.w - tile.w) * fraction;
-                    tile.h += (from.h - tile.h) * fraction;
-                }
-                tile.y += HEADROOM;
-                Some(self.card(index, tile, window, cx))
-            })
-            .collect::<Vec<_>>();
 
         let total = self.layout.height + HEADROOM + TAIL;
         let max_scroll = (total - height).max(0.);
@@ -403,7 +365,10 @@ impl Viewer {
                 MouseButton::Left,
                 cx.listener(|s, _, _, _| s.scroll_drag = None),
             )
-            .children(cards)
+            .children(tiles.into_iter().map(|(index, mut tile)| {
+                tile.y += HEADROOM;
+                self.card(index, tile, window, cx)
+            }))
             .when(max_scroll > 0., |d| d.child(thumb))
             .into_any_element()
     }
