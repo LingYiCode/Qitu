@@ -57,7 +57,8 @@ export async function sources() {
         continue;
       const path = dir + '/' + entry.name;
       if (entry.isDirectory()) await include(path, extensions);
-      else if (entry.isFile() && extensions.test(entry.name)) files.push(path);
+      else if (entry.isFile() && (extensions.test(entry.name) || path === 'docs/workspace.png'))
+        files.push(path);
     }
   }
   await include('src', /\.(?:tsx?|css)$/);

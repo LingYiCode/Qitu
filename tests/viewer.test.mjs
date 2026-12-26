@@ -181,6 +181,10 @@ test('Linux notices retain nested data licenses, XML credits and versioned depen
 
 test('corresponding source includes the viewer but excludes runtime data and tools', async () => {
   const files = await sources();
+  assert.deepEqual(
+    files.filter((file) => file.startsWith('docs/') && !file.endsWith('.md')),
+    ['docs/workspace.png'],
+  );
   for (const file of [
     '.github/workflows/desktop.yml',
     'scripts/build-viewer.mjs',
