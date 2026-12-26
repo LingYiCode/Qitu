@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Candidate search is forgiving. The applied conditions keep exact v1 spellings.
 use super::{Query, suggestions};
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    ops::Bound::{Excluded, Unbounded},
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Choice {
@@ -9,6 +13,7 @@ pub(super) enum Choice {
     Exclude,
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(super) struct Tag {
     pub name: String,
     key: String,
@@ -16,6 +21,14 @@ pub(super) struct Tag {
 }
 
 impl Tag {
+    fn pending(name: String) -> Self {
+        Self {
+            name,
+            key: String::new(),
+            missing: false,
+        }
+    }
+
     pub fn label(&self) -> &str {
         if self.name.trim().is_empty() {
             "空白标签"
@@ -25,6 +38,7 @@ impl Tag {
     }
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 #[derive(Default)]
 pub(super) struct Draft {
     pub tags: Vec<Tag>,
@@ -32,6 +46,46 @@ pub(super) struct Draft {
     pub picked: BTreeMap<usize, Choice>,
     pub cursor: usize,
     pub review: bool,
+}
+
+// The picker removes required/excluded tags and local "untagged" before
+// collecting candidates. Local "tagged" removes only rows with no labels.
+// Neither changes the union. Navigation and all other filters still apply.
+pub(super) fn all_tags(q: &Query) -> bool {
+    q.text.is_empty()
+        && q.tags.is_empty()
+        && q.folder.is_empty()
+        && q.smart.is_empty()
+        && !q.favorite
+        && !q.recent
+        && !q.untagged
+        && !q.unfiled
+        && !q.trash
+        && q.rating == 0
+        && q.color.is_empty()
+        && q.similar.is_empty()
+        && q.ext.is_empty()
+        && q.shape.is_empty()
+}
+
+// Counts already own the sorted, distinct live spellings. Resume by key
+// after yielding. Keep blank names until then so even a blank tail advances.
+pub(super) fn copy_counts(
+    tags: &mut Vec<Tag>,
+    counts: &BTreeMap<String, usize>,
+    started: Instant,
+) -> bool {
+    if tags.is_empty() {
+        tags.reserve(counts.len());
+    }
+    let after = tags.last().map_or(Unbounded, |t| Excluded(t.name.as_str()));
+    for (name, _) in counts.range::<str, _>((after, Unbounded)) {
+        tags.push(Tag::pending(name.clone()));
+        if tags.len().is_multiple_of(1024) && started.elapsed() >= Duration::from_millis(5) {
+            return tags.len() == counts.len();
+        }
+    }
+    true
 }
 
 // A fresh picker can borrow the gallery's rows, including in the trash.
@@ -51,21 +105,24 @@ pub(super) fn candidate_query(q: &Query) -> Option<Query> {
 
 impl Draft {
     pub fn new(names: HashSet<String>, required: &[String], excluded: &[String]) -> Self {
+        let mut tags: Vec<_> = names.into_iter().map(Tag::pending).collect();
+        tags.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        Self::from_sorted(tags, required, excluded)
+    }
+
+    pub fn from_sorted(mut tags: Vec<Tag>, required: &[String], excluded: &[String]) -> Self {
+        tags.retain_mut(|tag| {
+            if tag.name.trim().is_empty() {
+                return false;
+            }
+            tag.key = suggestions::key(&tag.name);
+            true
+        });
         let mut selected: BTreeMap<_, _> = required
             .iter()
             .map(|s| (s.as_str(), Choice::Require))
             .chain(excluded.iter().map(|s| (s.as_str(), Choice::Exclude)))
             .collect();
-        let mut tags: Vec<_> = names
-            .into_iter()
-            .filter(|name| !name.trim().is_empty())
-            .map(|name| Tag {
-                key: suggestions::key(&name),
-                name,
-                missing: false,
-            })
-            .collect();
-        tags.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         let mut picked = BTreeMap::new();
         for (id, tag) in tags.iter().enumerate() {
             if let Some(choice) = selected.remove(tag.name.as_str()) {

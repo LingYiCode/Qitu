@@ -68,7 +68,12 @@ impl Viewer {
         let input = cx.subscribe_in(&search, window, Self::tag_scope_input);
         let token = search.entity_id();
         let session = self.catalog.session;
-        let mut base = model::candidate_query(&self.query);
+        let mut ordered = (self.counts.is_some() && model::all_tags(&self.query)).then(Vec::new);
+        let mut base = if ordered.is_none() {
+            model::candidate_query(&self.query)
+        } else {
+            None
+        };
         let required = self.query.required_tags.clone();
         let excluded = self.query.excluded_tags.clone();
         let executor = cx.background_executor().clone();
@@ -81,6 +86,9 @@ impl Viewer {
                     s.tag_scope(token)?;
                     let started = Instant::now();
                     let lib = s.catalog.library.as_ref()?;
+                    if let Some(tags) = &mut ordered {
+                        return Some(model::copy_counts(tags, &s.counts.as_ref()?.tags, started));
+                    }
                     if let Some(q) = base.take() {
                         ids = Some(lib.query(&q));
                     }
@@ -127,7 +135,12 @@ impl Viewer {
             }
             drop(ids);
             let draft = executor
-                .spawn(async move { Draft::new(names, &required, &excluded) })
+                .spawn(async move {
+                    match ordered {
+                        Some(tags) => Draft::from_sorted(tags, &required, &excluded),
+                        None => Draft::new(names, &required, &excluded),
+                    }
+                })
                 .await;
             let _ = weak.update(cx, |s, cx| {
                 if let Some(scope) = s.tag_scope(token) {
