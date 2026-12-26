@@ -1,7 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { releaseChannel, verifyReleaseRef } from '../scripts/verify-release.mjs';
+import {
+  checkWindowsImports,
+  releaseChannel,
+  verifyReleaseRef,
+} from '../scripts/verify-release.mjs';
+
+test('PE verification checks versioned VC runtime imports, ignoring unrelated text and system DLLs', () => {
+  const system = [
+    '\tDLL Name: KERNEL32.dll',
+    '\tDLL Name: msvcrt.dll',
+    '\tDLL Name: msvcp_win.dll',
+    '\tDLL Name: api-ms-win-crt-math-l1-1-0.dll',
+    '    exported symbol mentioning VCRUNTIME140.dll',
+  ].join('\r\n');
+  checkWindowsImports(system);
+  assert.throws(() => checkWindowsImports('no PE imports'), /导入表/);
+  for (const name of [
+    'VCRUNTIME140.dll',
+    'vcruntime140_1.DLL',
+    'MSVCP140_atomic_wait.dll',
+    'msvcr120d.dll',
+    'concrt140.dll',
+  ]) {
+    assert.throws(() => checkWindowsImports(system + '\n\tDLL Name: ' + name), /Visual C\+\+/);
+  }
+});
 
 test('only semantic version tags qualify for a release, with prereleases kept separate', () => {
   for (const tag of ['v0.0.0', 'v1.0.0', 'v20.12.3+build.001', 'v1.2.3+linux-x64'])

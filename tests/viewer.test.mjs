@@ -8,6 +8,7 @@ import { crc32, inflateRawSync } from 'node:zlib';
 import {
   checkExecutable,
   nativeArchive,
+  remapPaths,
   sourceArchive,
   viewerNotices,
   viewerOptions,
@@ -17,6 +18,21 @@ import { zip } from '../scripts/zip.mjs';
 import { sources } from '../scripts/sources.mjs';
 
 const gnu = 'x86_64-pc-windows-gnu';
+
+test('only MSVC release builds and their tests link the CRT statically', () => {
+  const crt = '-Ctarget-feature=+crt-static';
+  for (const target of [
+    gnu,
+    'x86_64-unknown-linux-gnu',
+    'x86_64-pc-windows-msvc',
+    'aarch64-pc-windows-msvc',
+  ]) {
+    const flag = remapPaths(target, 'target with spaces');
+    const flags = JSON.parse(flag.slice(flag.indexOf('=') + 1));
+    assert.equal(flags.includes(crt), target.endsWith('msvc'), target);
+    assert(flags.includes('--remap-path-prefix=target with spaces=target'));
+  }
+});
 
 test('viewer builds and license metadata use the same locked target and offline policy', () => {
   const native = viewerOptions([]);

@@ -43,6 +43,8 @@ export function remapPaths(target, output) {
     [process.cwd(), '.'],
   ];
   const flags = paths.map(([path, name]) => '--remap-path-prefix=' + path + '=' + name);
+  // Both the standalone EXE and portable ZIP must work without a VC redist.
+  if (target.endsWith('-pc-windows-msvc')) flags.push('-Ctarget-feature=+crt-static');
   return 'target.' + target + '.rustflags=' + JSON.stringify(flags);
 }
 

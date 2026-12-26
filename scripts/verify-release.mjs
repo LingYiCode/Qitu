@@ -48,12 +48,25 @@ export async function verifyReleaseRef(ref, versions = packageVersions) {
   return channel;
 }
 
+// Only DLL names from the PE import table count. Windows supplies msvcrt.dll
+// and the Universal CRT, unlike the versioned Visual C++ redistributables.
+export function checkWindowsImports(headers) {
+  const imports = [...headers.matchAll(/^[ \t]*DLL Name:[ \t]+([^\r\n]+)$/gm)].map((m) =>
+    m[1].trim(),
+  );
+  assert(imports.length, '未能读取 Qitu.exe 的 PE 导入表');
+  const runtime = /^(?:vcruntime|msvc[prm]|vccorlib|concrt|vcamp|vcomp)\d+\w*\.dll$/i;
+  const extra = imports.filter((name) => runtime.test(name));
+  assert(!extra.length, 'Qitu.exe 依赖额外的 Visual C++ 运行库 ' + extra.join(', '));
+}
+
 // Read only named entries on the Ubuntu verifier. Never execute a downloaded
 // binary or extract a package into the checkout, even for a pull request.
 export async function verifyPackages(root) {
   const windows = join(root, 'Qitu-Windows-x86_64');
   const linux = join(root, 'Qitu-Linux-x86_64');
-  const read = (cmd, args) => execFileSync(cmd, args, { maxBuffer: 256 * 1024 * 1024 });
+  const read = (cmd, args) =>
+    execFileSync(cmd, args, { maxBuffer: 256 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } });
   const entries = (cmd, args) => read(cmd, args).toString().trimEnd().split('\n').sort();
   const license = await readFile('LICENSE');
   const readme = await readFile('viewer/desktop.md');
@@ -82,6 +95,7 @@ export async function verifyPackages(root) {
     const names = win ? entries('unzip', ['-Z1', archive]) : entries('tar', ['-tzf', archive]);
     assert.deepEqual(names, [...shared, ...extra].map((file) => 'Qitu/' + file).sort());
     if (win) {
+      checkWindowsImports(read('objdump', ['-p', join(windows, 'Qitu.exe')]).toString());
       const marker = read('unzip', ['-p', archive, 'Qitu/Qitu.portable']);
       assert(marker.equals(Buffer.from('Qitu portable v1\n', 'ascii')), 'Windows 便携模式标记无效');
       shared.push('Qitu.exe');
