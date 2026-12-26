@@ -496,6 +496,18 @@ impl Viewer {
             )
     }
 
+    pub(in crate::app) fn show_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let width = f32::from(window.viewport_size().width);
+        let (left, right) = self.sides(width);
+        let layout = TopLayout::new(width, left, right);
+        self.show_menu(
+            Menu::Filter,
+            point(px(layout.tools), px(TOP - 4.)),
+            window,
+            cx,
+        );
+    }
+
     pub(super) fn top(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let (left, right) = self.sides(width);
@@ -504,15 +516,17 @@ impl Viewer {
         let active = self.query.has_media_filters();
         let fg = if active { t.accent } else { t.muted };
         let filter = self
-            .button("filter", "筛选", cx, move |s, _, w, cx| {
-                s.show_menu(Menu::Filter, point(px(layout.tools), px(TOP - 4.)), w, cx)
-            })
+            .button("filter", "筛选", cx, |s, _, w, cx| s.show_filter(w, cx))
+            .aria_keyshortcuts("Control+Shift+F")
             .h(px(30.))
             .w(px(layout.filter))
             .gap(px(5.))
             .rounded(px(5.))
             .aria_expanded(expanded)
-            .workspace_tip(self, "按方向、评分、颜色或格式筛选")
+            .workspace_tip(
+                self,
+                "按标签状态、方向、评分、颜色或格式筛选    Ctrl+Shift+F",
+            )
             .text_color(rgb(fg))
             .when(expanded, |d| d.bg(rgb(t.hover)))
             .when(active, |d| d.bg(rgb(t.active)))
@@ -685,7 +699,15 @@ impl Viewer {
             .px(px(INSET))
             .child(self.scope_heading(&tools, cx))
             .when(filtered, |d| {
-                let summary = self.filter_summary();
+                let (summary, tag) = self.filter_summary();
+                // Fit all three characters in a compact badge without taking
+                // width from the current folder, count or sort controls.
+                let compact = tag.filter(|_| tools.summary_width < 52.);
+                let (padding, gap) = if compact.is_some() {
+                    (2., 2.)
+                } else {
+                    (6., 4.)
+                };
                 d.child(
                     self.button(
                         "clear-filters",
@@ -698,20 +720,26 @@ impl Viewer {
                         |s, _, _, cx| s.clear_filters(cx),
                     )
                     .h(px(24.))
-                    .px(px(6.))
-                    .gap(px(4.))
+                    .px(px(padding))
+                    .gap(px(gap))
                     .rounded(px(4.))
                     .bg(rgb(t.active))
                     .text_color(rgb(t.accent))
                     .text_size(px(12.))
                     .workspace_tip(self, format!("{summary}，点击清除筛选"))
-                    .child(div().max_w(px(tools.summary_width)).truncate().child(
-                        if tools.summary_width < 52. && summary.chars().count() > 2 {
-                            "筛选".to_owned()
-                        } else {
-                            summary
-                        },
-                    ))
+                    .aria_description(summary.clone())
+                    .child(
+                        div()
+                            .max_w(px(tools.summary_width + 16. - padding * 2. - gap))
+                            .truncate()
+                            .child(if let Some(tag) = compact {
+                                tag.to_owned()
+                            } else if tools.summary_width < 52. && summary.chars().count() > 2 {
+                                "筛选".to_owned()
+                            } else {
+                                summary
+                            }),
+                    )
                     .child(icon("close", 12., t.accent)),
                 )
             })

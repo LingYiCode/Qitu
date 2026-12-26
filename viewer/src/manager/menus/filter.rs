@@ -23,6 +23,14 @@ const SWATCHES: [(&str, u32); 10] = [
     ("黑色", 0x161719),
 ];
 
+fn tag_label(present: bool) -> &'static str {
+    if present { "有标签" } else { "无标签" }
+}
+
+fn toggle_tags(q: &mut Query, present: bool) {
+    q.has_tags = (q.has_tags != Some(present)).then_some(present);
+}
+
 fn toggle(value: &mut String, choice: &str) {
     if value == choice {
         value.clear();
@@ -32,9 +40,13 @@ fn toggle(value: &mut String, choice: &str) {
 }
 
 impl Viewer {
-    pub(in crate::app) fn filter_summary(&self) -> String {
+    pub(in crate::app) fn filter_summary(&self) -> (String, Option<&'static str>) {
         let q = &self.query;
         let mut parts = Vec::new();
+        let tag = q.has_tags.map(tag_label);
+        if let Some(label) = tag {
+            parts.push(label.to_owned());
+        }
         if let Some((_, name, _)) = SHAPES.iter().find(|(key, ..)| *key == q.shape) {
             parts.push(name.to_string());
         }
@@ -47,7 +59,7 @@ impl Viewer {
         if !q.color.is_empty() {
             parts.push(q.color.clone());
         }
-        parts.join(" / ")
+        (parts.join(" / "), tag)
     }
 
     pub(in crate::app) fn clear_filters(&mut self, cx: &mut Context<Self>) {
@@ -69,7 +81,9 @@ impl Viewer {
             .id(id)
             .role(Role::Button)
             .aria_label(label)
-            .aria_selected(selected)
+            .aria_toggled(selected.into())
+            .tab_index(0)
+            .focus_visible(move |d| d.border_1().border_color(rgb(t.ink)))
             .flex_none()
             .flex()
             .items_center()
@@ -105,6 +119,50 @@ impl Viewer {
                 .text_color(rgb(t.muted))
                 .text_size(px(12.))
                 .child(name)
+        };
+        let tag_row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .mt(px(4.))
+            .h(px(28.))
+            .child(heading("标签状态"));
+        let tag_row = if let Some(present) = self.catalog.library().fixed_tag_state(q) {
+            let state = if present {
+                "当前范围均有标签"
+            } else {
+                "当前范围均无标签"
+            };
+            tag_row.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(t.muted))
+                    .child(state),
+            )
+        } else {
+            let choices = [false, true].map(|present| {
+                let label = tag_label(present);
+                let active = q.has_tags == Some(present);
+                let help = if active {
+                    format!("取消{label}筛选")
+                } else {
+                    format!("在当前范围内筛选{label}的素材")
+                };
+                self.criterion(
+                    ("filter-tags", usize::from(present)),
+                    format!("筛选{label}"),
+                    active,
+                    cx,
+                    move |q| toggle_tags(q, present),
+                )
+                .aria_description(help.clone())
+                .tooltip(tip(t, help))
+                .w(px(83.))
+                .gap(px(4.))
+                .when(active, |d| d.child(icon("check", 14., t.accent)))
+                .child(label)
+            });
+            tag_row.child(div().flex().gap(px(4.)).children(choices))
         };
         let shapes = SHAPES.map(|(key, label, help)| {
             let active = q.shape == key;
@@ -195,6 +253,8 @@ impl Viewer {
                     self.button("reset-filters", "清除筛选", cx, |s, _, _, cx| {
                         s.clear_filters(cx)
                     })
+                    .tab_index(0)
+                    .focus_visible(move |d| d.bg(rgb(t.hover)))
                     .h(px(26.))
                     .px(px(5.))
                     .rounded(px(5.))
@@ -204,9 +264,11 @@ impl Viewer {
                 )
             });
         div()
+            .tab_group()
             .px(px(12.))
             .py(px(10.))
             .child(header)
+            .child(tag_row)
             .child(heading("方向与比例"))
             .child(div().flex().gap(px(4.)).children(shapes))
             .child(
@@ -258,6 +320,8 @@ impl Viewer {
                             cx,
                             |s, e, w, cx| s.show_menu(Menu::Smart, e.position(), w, cx),
                         )
+                        .tab_index(0)
+                        .focus_visible(move |d| d.bg(rgb(t.hover)))
                         .px(px(4.))
                         .h(px(28.))
                         .gap(px(6.))
@@ -268,6 +332,8 @@ impl Viewer {
                     .child(div().flex_1())
                     .child(
                         self.button_base("filter-done", "完成", cx, |_, _, _, _| {})
+                            .tab_index(0)
+                            .focus_visible(move |d| d.border_1().border_color(rgb(t.ink)))
                             .h(px(28.))
                             .px(px(14.))
                             .rounded(px(5.))
@@ -278,5 +344,22 @@ impl Viewer {
                             .child("完成"),
                     ),
             )
+    }
+}
+
+#[test]
+fn toggling_tag_state_only_replaces_the_previous_choice() {
+    let mut q = Query {
+        folder: "album".into(),
+        text: "鹤".into(),
+        rating: 4,
+        ..Default::default()
+    };
+    for (choice, expected) in [(false, Some(false)), (true, Some(true)), (true, None)] {
+        toggle_tags(&mut q, choice);
+        assert_eq!(q.has_tags, expected);
+        assert_eq!(q.folder, "album");
+        assert_eq!(q.text, "鹤");
+        assert_eq!(q.rating, 4);
     }
 }

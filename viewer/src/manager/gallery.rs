@@ -140,13 +140,18 @@ impl Viewer {
         let t = self.theme;
         let q = &self.query;
         let counts = self.counts.as_ref().expect("loaded counts");
-        let filtered = !q.text.is_empty()
+        let (symbol, label, body, action) = if q.has_media_filters() {
+            (
+                "funnel",
+                "没有匹配的素材",
+                "清除筛选后保留当前范围和搜索词。",
+                "清除当前筛选",
+            )
+        } else if !q.text.is_empty()
             || !q.tags.is_empty()
-            || q.rating > 0
-            || !q.ext.is_empty()
-            || !q.color.is_empty()
-            || !q.similar.is_empty();
-        let (symbol, label, body, action) = if filtered || !q.smart.is_empty() {
+            || !q.similar.is_empty()
+            || !q.smart.is_empty()
+        {
             (
                 "find",
                 "没有匹配的素材",
@@ -232,6 +237,7 @@ impl Viewer {
                 self.button("blank", action, cx, move |s, _, _, cx| match action {
                     "导入文件" => s.choose(Picker::Files, cx),
                     "查看回收站" => s.browse(|q| q.trash = true, cx),
+                    "清除当前筛选" => s.clear_filters(cx),
                     _ => s.browse(|_| {}, cx),
                 })
                 .mt(px(8.))

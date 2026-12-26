@@ -531,7 +531,15 @@ impl Viewer {
         } else {
             Vec::new()
         };
-        self.run_work(Operation::Create(menu, name, ids, self.query.filters()), cx);
+        let filters = if menu == Menu::Smart {
+            match self.catalog.library().filters_for_save(&self.query) {
+                Ok(filters) => filters,
+                Err(reason) => return self.message(reason, cx),
+            }
+        } else {
+            serde_json::Value::Null
+        };
+        self.run_work(Operation::Create(menu, name, ids, filters), cx);
     }
 
     pub(super) fn remove_folder(&mut self, folder: FolderRef, cx: &mut Context<Self>) {

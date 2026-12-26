@@ -46,6 +46,9 @@ pub struct Query {
     pub favorite: bool,
     pub recent: bool,
     pub untagged: bool,
+    /// Optional tag presence within the active scope. The sidebar's global
+    /// untagged category is a scope of its own and survives clearing filters.
+    pub has_tags: Option<bool>,
     pub unfiled: bool,
     pub trash: bool,
     pub color: String,
@@ -67,6 +70,7 @@ impl Default for Query {
             favorite: false,
             recent: false,
             untagged: false,
+            has_tags: None,
             unfiled: false,
             trash: false,
             color: String::new(),
@@ -81,13 +85,18 @@ impl Default for Query {
 }
 impl Query {
     pub fn has_media_filters(&self) -> bool {
-        self.rating != 0 || !self.shape.is_empty() || !self.color.is_empty() || !self.ext.is_empty()
+        self.has_tags.is_some()
+            || self.rating != 0
+            || !self.shape.is_empty()
+            || !self.color.is_empty()
+            || !self.ext.is_empty()
     }
 
     /// Leave search text, navigation scope and ordering intact. Retain the
     /// previous query for the back button, as with any other filter change.
     pub fn without_media_filters(&self) -> Self {
         Self {
+            has_tags: None,
             rating: 0,
             shape: String::new(),
             color: String::new(),
@@ -112,11 +121,18 @@ impl Query {
         } else {
             "all"
         };
+        let rules: Vec<_> = self.has_tags.into_iter().map(tag_rule).collect();
         json!({"scope":scope,"folder":self.folder,"text":self.text,"tags":self.tags,"ext":self.ext,"shape":self.shape,
             "rating":self.rating,"minWidth":0,"minHeight":0,"color":self.color,"tolerance":self.tolerance,
-            "similar":self.similar,"field":"all","tagMode":"all","omitTags":[],"direct":false,"rules":[],"match":"all"})
+            "similar":self.similar,"field":"all","tagMode":"all","omitTags":[],"direct":false,"rules":rules,"match":"all"})
     }
 }
+
+fn tag_rule(present: bool) -> Value {
+    let op = if present { "present" } else { "empty" };
+    json!({"field":"tags","op":op,"value":""})
+}
+
 #[derive(Default, Debug, Eq, PartialEq)]
 pub struct Counts {
     pub all: usize,
@@ -291,10 +307,12 @@ impl<'a> Test<'a> {
     }
     fn matches(&self, a: &Asset, index: &super::index::TextIndex, i: usize) -> bool {
         let q = self.q;
+        let tagged = !a.tags.is_empty();
         if q.rating != 0 && a.rating < q.rating
             || q.favorite && !a.entry.favorite
             || q.recent && a.created < self.since
-            || q.untagged && !a.tags.is_empty()
+            || q.untagged && tagged
+            || q.has_tags.is_some_and(|required| required != tagged)
             || q.unfiled && !a.folders.is_empty()
         {
             return false;
@@ -408,6 +426,120 @@ fn search_text(a: &Asset, field: &str) -> String {
 }
 
 impl Library {
+    /// A second tag-presence choice is redundant or contradictory in these scopes.
+    pub fn fixed_tag_state(&self, q: &Query) -> Option<bool> {
+        if q.untagged {
+            return Some(false);
+        }
+        if !q.tags.is_empty() {
+            return Some(true);
+        }
+        if q.smart.is_empty() {
+            return None;
+        }
+        let f = &self.smart.iter().find(|s| s.id == q.smart)?.filters;
+        if f["scope"] == "untagged" {
+            return Some(false);
+        }
+        if f["tags"].as_array().is_some_and(|tags| !tags.is_empty()) {
+            return Some(true);
+        }
+        let rules = f["rules"].as_array()?;
+        let state = |rule: &Value| match (rule["field"].as_str()?, rule["op"].as_str()?) {
+            ("tags", "empty") => Some(false),
+            ("tags", "present" | "includes" | "exact") => Some(true),
+            _ => None,
+        };
+        if f["match"] == "any" {
+            let first = state(rules.first()?)?;
+            rules
+                .iter()
+                .all(|r| state(r) == Some(first))
+                .then_some(first)
+        } else {
+            rules.iter().find_map(state)
+        }
+    }
+
+    /// A saved v1 smart folder has a single scope and one flat rule list.
+    /// Preserve the original JSON (including unknown fields) when refining it.
+    pub fn filters_for_save(&self, q: &Query) -> Result<Value, &'static str> {
+        let scopes = [
+            q.recent,
+            q.favorite,
+            q.trash,
+            q.untagged,
+            q.unfiled,
+            !q.folder.is_empty(),
+            !q.smart.is_empty(),
+        ];
+        if scopes.into_iter().filter(|scope| *scope).count() > 1
+            || (!q.smart.is_empty() && !q.tags.is_empty())
+        {
+            return Err("无法同时保存两个素材范围，请从单个范围筛选。");
+        }
+        if q.smart.is_empty() {
+            return Ok(q.filters());
+        }
+        let parent = self
+            .smart
+            .iter()
+            .find(|s| s.id == q.smart)
+            .ok_or("原智能文件夹不存在，请重新选择范围。")?;
+        let base =
+            Filters::deserialize(&parent.filters).map_err(|_| "无法读取原智能文件夹的条件。")?;
+        let mut out = parent.filters.clone();
+        if !q.text.is_empty() {
+            if !base.text.is_empty()
+                && (base.text != q.text || !matches!(base.field.as_str(), "" | "all"))
+            {
+                return Err("原智能文件夹已有其他搜索条件，无法再叠加搜索词。");
+            }
+            out["text"] = json!(q.text);
+            out["field"] = json!("all");
+        }
+        for (field, old, new) in [
+            ("shape", &base.shape, &q.shape),
+            ("ext", &base.ext, &q.ext),
+            ("color", &base.color, &q.color),
+            ("similar", &base.similar, &q.similar),
+        ] {
+            if !new.is_empty() {
+                if !old.is_empty() && old != new {
+                    return Err("同一筛选项已有其他条件，无法叠加保存。请从原目录筛选。");
+                }
+                out[field] = json!(new);
+            }
+        }
+        if !q.color.is_empty() {
+            out["tolerance"] = json!(if base.color.is_empty() {
+                q.tolerance
+            } else {
+                base.tolerance.min(q.tolerance)
+            });
+        }
+        if f64::from(q.rating) > base.rating {
+            out["rating"] = json!(q.rating);
+        }
+        if let Some(present) = q.has_tags {
+            if base.combine == "any" && base.rules.len() > 1 {
+                return Err("原智能文件夹包含多条“任一匹配”规则，无法再叠加保存标签状态。");
+            }
+            if base.rules.len() >= 20 {
+                return Err("智能文件夹已有 20 条规则，无法再添加标签状态。");
+            }
+            if base.rules.is_empty() {
+                out["rules"] = json!([]);
+            }
+            out["rules"]
+                .as_array_mut()
+                .ok_or("无法读取原智能文件夹的规则。")?
+                .push(tag_rule(present));
+            out["match"] = json!("all");
+        }
+        Ok(out)
+    }
+
     /// Apply a synchronous edit and refresh the active library's counters.
     /// A true result guarantees that the current query keeps the same rows in
     /// the same order. A failed commit leaves the cached counts untouched.
@@ -438,6 +570,7 @@ impl Library {
                 return Ok(query.text.is_empty()
                     && query.tags.is_empty()
                     && !query.untagged
+                    && query.has_tags.is_none()
                     && self.stable_after_edit(query));
             }
         }
@@ -882,9 +1015,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn orientation_filters_combine_with_metadata_and_reopen_in_v1_libraries() {
-        let temp = Temp(std::env::temp_dir().join(format!("qitu-orientation-{}", Uuid::new_v4())));
+    fn image_library() -> (Temp, Library) {
+        let temp = Temp(std::env::temp_dir().join(format!("qitu-query-{}", Uuid::new_v4())));
         fs::create_dir(&temp.0).unwrap();
         let mut library = Library::open_or_create(&temp.0).unwrap();
         let mut paths = Vec::new();
@@ -898,6 +1030,182 @@ mod tests {
         library
             .import(&paths, &AtomicBool::new(false), |_, _| {})
             .unwrap();
+        (temp, library)
+    }
+
+    #[test]
+    fn tag_state_intersects_folder_subtree_search_and_favorites_and_survives_reopen() {
+        let (_temp, mut library) = image_library();
+        let parent = library.create_folder("画册", "").unwrap();
+        let child = library.create_folder("内页", &parent).unwrap();
+        let ordered = Query {
+            sort: Sort::Name,
+            descending: false,
+            ..Default::default()
+        };
+        let [a, b, c, outside]: [usize; 4] = library.query(&ordered).try_into().unwrap();
+        library
+            .apply(&[a], Edit::AddFolder(parent.clone()))
+            .unwrap();
+        library
+            .apply(&[b, c], Edit::AddFolder(child.clone()))
+            .unwrap();
+        library
+            .apply(&[b], Edit::Tags(vec!["夏天".into()]))
+            .unwrap();
+        library.apply(&[b, c], Edit::Favorite(true)).unwrap();
+        let scope = Query {
+            folder: parent,
+            text: "风景".into(),
+            ..ordered.clone()
+        };
+        for (present, op, expected) in [(false, "empty", vec![a, c]), (true, "present", vec![b])] {
+            let q = Query {
+                has_tags: Some(present),
+                ..scope.clone()
+            };
+            assert!(q.has_media_filters());
+            assert_eq!(library.query(&q), expected);
+            let filters = library.filters_for_save(&q).unwrap();
+            assert_eq!(filters["scope"], "folder");
+            assert_eq!(
+                filters["rules"],
+                json!([{"field":"tags","op":op,"value":""}])
+            );
+            let smart = library.save_smart(op, filters).unwrap();
+            let saved = Query {
+                smart,
+                ..ordered.clone()
+            };
+            let reopened = Library::reopen(&library.root).unwrap();
+            assert_eq!(reopened.query(&saved), expected);
+            assert_eq!(reopened.fixed_tag_state(&saved), Some(present));
+
+            let clean = q.without_media_filters();
+            assert!(!clean.has_media_filters());
+            assert_eq!(clean.text, scope.text);
+            assert_eq!(clean.folder, scope.folder);
+            assert_eq!((clean.sort, clean.descending), (Sort::Name, false));
+            assert_eq!(library.query(&clean), [a, b, c]);
+            assert_eq!(library.query(&q), expected);
+            let favorites = Query {
+                favorite: true,
+                has_tags: Some(present),
+                ..ordered.clone()
+            };
+            assert_eq!(library.query(&favorites), [if present { b } else { c }]);
+        }
+        let none = Query {
+            folder: child,
+            text: "10x".into(),
+            has_tags: Some(false),
+            ..ordered.clone()
+        };
+        assert!(library.query(&none).is_empty());
+        assert_eq!(library.query(&none.without_media_filters()), [b]);
+
+        let global = Query {
+            untagged: true,
+            ..ordered.clone()
+        };
+        assert_eq!(library.fixed_tag_state(&global), Some(false));
+        assert!(!global.has_media_filters());
+        assert_eq!(
+            library.query(&global.without_media_filters()),
+            [a, c, outside]
+        );
+        let tagged = Query {
+            tags: vec!["夏天".into()],
+            ..ordered
+        };
+        assert_eq!(library.fixed_tag_state(&tagged), Some(true));
+        assert_eq!(library.query(&tagged.without_media_filters()), [b]);
+    }
+
+    #[test]
+    fn tag_changes_invalidate_both_presence_filters() {
+        let (_temp, mut library) = image_library();
+        let mut counts = Some(library.counts());
+        let tags = vec!["新标签".to_owned()];
+        for (present, edit) in [
+            (false, Edit::AddTags(tags.clone())),
+            (true, Edit::RemoveTags(tags)),
+        ] {
+            let q = Query {
+                has_tags: Some(present),
+                ..Default::default()
+            };
+            assert!(library.query(&q).contains(&0));
+            assert!(
+                !library
+                    .apply_and_refresh(&[0], edit, &q, &mut counts)
+                    .unwrap()
+            );
+            assert!(!library.query(&q).contains(&0));
+            assert_eq!(counts, Some(library.counts()));
+        }
+    }
+
+    #[test]
+    fn refining_smart_folders_preserves_custom_fields_and_rejects_lossy_combinations() {
+        let (_temp, mut library) = image_library();
+        let folder = library.create_folder("画册", "").unwrap();
+        let child = library.create_folder("内页", &folder).unwrap();
+        library
+            .apply(&[0], Edit::AddFolder(folder.clone()))
+            .unwrap();
+        library.apply(&[1], Edit::AddFolder(child)).unwrap();
+        let mut base = Query {
+            folder,
+            ..Default::default()
+        }
+        .filters();
+        base["direct"] = json!(true);
+        base["rules"] = json!([
+            {"field":"width","op":"min","value":"10","custom":1},
+            {"field":"name","op":"includes","value":"风景"}
+        ]);
+        base["custom"] = json!({"nested":true});
+        let smart = library.save_smart("原条件", base.clone()).unwrap();
+        let q = Query {
+            smart,
+            has_tags: Some(false),
+            text: "风景".into(),
+            ..Default::default()
+        };
+        let filters = library.filters_for_save(&q).unwrap();
+        assert_eq!(filters["custom"], base["custom"]);
+        assert_eq!(filters["rules"][0], base["rules"][0]);
+        assert_eq!(filters["rules"][1], base["rules"][1]);
+        assert_eq!(filters["rules"][2], tag_rule(false));
+        assert_eq!(library.query(&q), [0]);
+        let smart = library.save_smart("细分结果", filters).unwrap();
+        let saved = Query {
+            smart,
+            ..Default::default()
+        };
+        assert_eq!(Library::reopen(&library.root).unwrap().query(&saved), [0]);
+        assert_eq!(library.smart[0].filters, base);
+
+        library.smart[0].filters["match"] = json!("any");
+        assert!(library.filters_for_save(&q).is_err());
+        assert_eq!(library.fixed_tag_state(&q), None);
+        library.smart[0].filters["rules"] = json!([tag_rule(true),
+            {"field":"tags","op":"includes","value":"夏天"}]);
+        assert_eq!(library.fixed_tag_state(&q), Some(true));
+        library.smart[0].filters["rules"] = json!([base["rules"][0]]);
+        assert_eq!(library.filters_for_save(&q).unwrap()["match"], "all");
+        library.smart[0].filters["match"] = json!("all");
+        library.smart[0].filters["rules"] = json!(vec![base["rules"][0].clone(); 20]);
+        assert!(library.filters_for_save(&q).is_err());
+        library.smart[0].filters = base;
+        library.smart[0].filters["text"] = json!("河流");
+        assert!(library.filters_for_save(&q).is_err());
+    }
+
+    #[test]
+    fn orientation_filters_combine_with_metadata_and_reopen_in_v1_libraries() {
+        let (_temp, mut library) = image_library();
         let ids = [0, 1, 2, 3];
         let folder = library.create_folder("画册", "").unwrap();
         library

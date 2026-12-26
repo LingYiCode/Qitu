@@ -94,6 +94,13 @@ impl Catalog {
     }
 }
 
+fn visit(current: &mut Query, next: Query, history: &mut Vec<Query>) {
+    if history.len() >= 40 {
+        history.remove(0);
+    }
+    history.push(std::mem::replace(current, next));
+}
+
 impl Viewer {
     pub(super) fn button(
         &self,
@@ -393,10 +400,7 @@ impl Viewer {
     }
 
     pub(super) fn change_query(&mut self, query: Query, cx: &mut Context<Self>) {
-        if self.history.len() >= 40 {
-            self.history.remove(0);
-        }
-        self.history.push(std::mem::replace(&mut self.query, query));
+        visit(&mut self.query, query, &mut self.history);
         self.forward.clear();
         self.rebuild(None, false, cx);
     }
@@ -418,7 +422,7 @@ impl Viewer {
             (&mut self.history, &mut self.forward)
         };
         if let Some(next) = from.pop() {
-            to.push(std::mem::replace(&mut self.query, next));
+            visit(&mut self.query, next, to);
             self.rebuild(None, false, cx);
         }
     }
@@ -618,7 +622,20 @@ impl Viewer {
                 cx.stop_propagation();
                 return;
             }
-            if self.main_key(key, window, cx) || self.quick_key(key, cx) {
+            if self.menu_open(Menu::Filter)
+                && key == "tab"
+                && !mods.control
+                && !mods.alt
+                && !mods.platform
+            {
+                if mods.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                cx.notify();
+                cx.stop_propagation();
+            } else if self.main_key(key, window, cx) || self.quick_key(key, cx) {
                 cx.stop_propagation();
             } else if key == "escape" {
                 self.popup = None;
@@ -631,6 +648,14 @@ impl Viewer {
         if !self.preview && action == Some(Shortcut::MainMenu) {
             if once && self.commit_input(window, cx) {
                 self.show_menu(Menu::Main, Point::default(), window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if !self.preview && key == "f" && mods.control && mods.shift && !mods.alt && !mods.platform
+        {
+            if once && self.commit_input(window, cx) {
+                self.show_filter(window, cx);
             }
             cx.stop_propagation();
             return;
@@ -824,15 +849,39 @@ mod tests {
     use storage::EditResult;
 
     #[test]
+    fn clearing_and_revisiting_a_scoped_filter_preserves_membership_search_and_sort() {
+        let mut current = Query {
+            folder: "folder".into(),
+            text: "白鹭".into(),
+            sort: Sort::Name,
+            descending: false,
+            has_tags: Some(false),
+            ..Default::default()
+        };
+        let (mut back, mut forward) = (Vec::new(), Vec::new());
+        let clear = current.without_media_filters();
+        visit(&mut current, clear, &mut back);
+        assert_eq!(current.has_tags, None);
+        visit(&mut current, back.pop().unwrap(), &mut forward);
+        assert_eq!(current.has_tags, Some(false));
+        visit(&mut current, forward.pop().unwrap(), &mut back);
+        assert_eq!(current.has_tags, None);
+        assert_eq!(current.folder, "folder");
+        assert_eq!(current.text, "白鹭");
+        assert_eq!((current.sort, current.descending), (Sort::Name, false));
+    }
+
+    #[test]
     fn saving_in_untagged_does_not_redirect_the_click_to_the_next_row() {
         let (mut library, _temporary) = demo::open(&AtomicBool::new(false)).unwrap();
         library.apply(&[0, 1, 2], Edit::Tags(Vec::new())).unwrap();
-        let filter = Query {
-            untagged: true,
-            ..Query::default()
-        };
         let mut counts = Some(library.counts());
-        for n in [1, 2] {
+        for (global, n) in [(true, 1), (true, 2), (false, 1), (false, 2)] {
+            let filter = Query {
+                untagged: global,
+                has_tags: (!global).then_some(false),
+                ..Query::default()
+            };
             let mut catalog = Catalog {
                 visible: library.query(&filter),
                 ..Default::default()
