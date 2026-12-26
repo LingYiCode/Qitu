@@ -116,6 +116,15 @@ fn row() -> Div {
         .flex_none()
 }
 
+// AccessKit derives the accessible name of a Label from its value, just as
+// GPUI does for native text. Keep the caption and its reading in one node.
+fn readout(container: Div, title: &'static str, value: &str) -> Stateful<Div> {
+    container
+        .id(title)
+        .role(Role::Label)
+        .aria_value(format!("{title}，{value}"))
+}
+
 fn button(t: Theme, id: &'static str, label: &'static str) -> Stateful<Div> {
     button_base(t, id, label)
         .hover(move |s| s.bg(rgb(t.hover)))
@@ -283,11 +292,12 @@ impl Settings {
         };
         let mut line = row().px(px(6.)).child(label(title, "", t));
         if zoom && self.prefs.layout == "list" {
+            let fixed = "列表使用固定尺寸";
             return line.child(
-                div()
+                readout(div(), title, fixed)
                     .text_size(px(12.))
                     .text_color(rgb(t.muted))
-                    .child("列表使用固定尺寸"),
+                    .child(fixed),
             );
         }
         for ((id, name, change), symbol, disabled) in [
@@ -295,12 +305,13 @@ impl Settings {
             (plus, "larger", value >= max),
         ] {
             if id == plus.0 {
+                let pixels = format!("{value} 像素");
                 line = line.child(
-                    div()
+                    readout(div(), title, &pixels)
                         .flex()
                         .justify_center()
                         .w(px(64.))
-                        .child(format!("{value} 像素")),
+                        .child(pixels),
                 );
             }
             let control = if disabled {
@@ -633,10 +644,7 @@ impl Settings {
                 {
                     hits.push(
                         div().child(
-                            row()
-                                .id(action)
-                                .role(Role::Label)
-                                .aria_label(format!("{action}，{keys}"))
+                            readout(row(), action, keys)
                                 .min_h(px(28.))
                                 .justify_between()
                                 .child(action)
