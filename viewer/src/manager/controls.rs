@@ -465,9 +465,7 @@ impl Viewer {
             return;
         }
         if self.comparison.is_some() {
-            if once && matches!(key, "escape" | "c" | "space") {
-                self.close_compare(cx);
-            }
+            self.compare_key(key, event.is_held, cx);
             cx.stop_propagation();
             return;
         }
