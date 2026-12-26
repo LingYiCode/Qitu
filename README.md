@@ -1,50 +1,84 @@
 # 栖图 Qitu
 
-栖图是 Windows x64 上的离线图片素材管理器，支持标签、智能文件夹、色彩筛选、逐对查重、区域标注和从 Eagle 迁入。主程序和只读速览均由 Rust、GPUI 和 Direct3D 11 驱动，无需账号、浏览器、Node.js 或命令行即可运行。
+栖图是 Windows 和 Linux 上的离线图片素材管理器。你可以从磁盘或 Eagle 资源库导入图片，按文件夹、标签、颜色和评分检索，保存智能文件夹，逐对检查相似图片，给原图的局部添加说明。素材和索引保存在本机。
 
-**解压 `Qitu-portable.zip`，双击 `Qitu.exe`。** 本地构建的主程序位于 `dist\Qitu.exe`。如只想浏览磁盘上的图片，可单独使用 `QituView-portable.zip` 中的 `QituView.exe`。
+## 下载与启动
 
-[桌面操作指南](viewer/desktop.md) · [整理、迁移和性能实测](docs/eagle-workflows.md) · [只读速览指南](viewer/README.md)
+在 [GitHub Releases](https://github.com/LingYiCode/Qitu/releases) 选择对应平台的压缩包。两个版本都使用 Rust 和 GPUI 原生窗口，无需账号、浏览器、WebView 或 Node.js。
+
+| 平台         | 下载文件                   | 启动方式                                                                                    |
+| ------------ | -------------------------- | ------------------------------------------------------------------------------------------- |
+| Windows x64  | `Qitu-portable.zip`        | 解压，双击 `Qitu.exe`。显卡和驱动需支持 Direct3D 11                                         |
+| Linux x86_64 | `Qitu-Linux-x86_64.tar.gz` | 解压，打开 `Qitu` 文件夹中的可执行文件 `Qitu`。需要 X11 或 Wayland 桌面和可用的 Vulkan 驱动 |
+
+[安装及桌面操作指南](viewer/desktop.md) · [整理、迁移和性能实测](docs/eagle-workflows.md) · [只读速览指南](viewer/README.md)
 
 ## 第一次使用
 
-1. 首次启动显示 16 张示例插画。搜索「山谷」，双击查看大图，按 `Esc` 返回。点「添加时间」可更改排序。退出或切换素材库后，示例编辑会丢弃。
-2. 点「返回我的素材库」使用个人库，或点左上角库名新建、打开文件夹库。拖入图片或目录会复制原件并按内容去重。从示例库导入时，程序会先切换到个人库。
-3. 按 `F1` 查看快捷键。下次启动会重新打开上次使用的个人库，并沿用主题、布局和缩略图大小。
+1. 首次启动显示 16 张示例插画。搜索「山谷」，双击查看大图，按 `Esc` 返回。示例库中的编辑只保留到切换素材库或退出。
+2. 点击底部「返回我的素材库」，或点左上角库名新建、打开素材库。拖入图片或目录会复制原件并按内容去重。在示例库导入时，程序会先切到个人库。
+3. 选中一张或多张素材，拖到侧栏的普通文件夹里归类，也可按 `T` 批量添加标签。按 `J` 快速切换分类。用顶部「筛选」组合方向、最低评分、颜色和格式，保存为智能文件夹。
+4. 点左上角主菜单或按 `F10` 查看导入、导出和整理命令。按 `Ctrl+,` 打开偏好设置，调整主题、两侧面板、图片间距和缩略图。按 `F1` 查看常用快捷键。
 
-默认个人库位于 `%LOCALAPPDATA%\Qitu\Qitu.library`。退出栖图后复制整个库即可备份。旧版文件夹库可直接拖入窗口。仅存于浏览器的数据需要先从原环境导出，详见[旧库迁移](docs/eagle-workflows.md#旧库迁移)。
+下次启动会打开上次使用的个人库。备份时先退出栖图，再复制整个 `Qitu.library` 目录。默认位置及旧版浏览器数据的迁移方法见[保存与备份](viewer/desktop.md#存储与迁移)。
 
-## 原生程序与界面资源
+## 从源码构建
 
-- `viewer/src/manager/` 实现窗口、布局、输入、动效和标注。`viewer/src/organizer/` 负责文件夹库的读写、导入和检索。`rust/` 提供原生视觉比较和相似图扫描算法。
-- 修改线条图标用 `src/ui/Icons.tsx`，修改深浅主题色用 `src/ui/theme.css`，修改示例插画用 `src/art.ts`。运行 `npm run ui` 后一并提交源文件和生成的 `viewer/src/ui.generated.rs`、`viewer/src/manager/art.json`。
-- 构建阶段的 JavaScript 脚本使用 TypeScript 和 React 生成静态 SVG，读取 CSS 变量并生成 Rust 色表。Cargo 将资源编入程序。交互和渲染在 GPUI 中完成，运行时无需 JavaScript 引擎、浏览器 DOM 或外部样式表。
+源码包含生成好的图标、主题和示例插画。请安装稳定版 Rust 和相应平台的构建工具，再在仓库根目录执行命令。持续集成采用 Rust 1.101.0。
 
-## 在 Windows 上构建
+### Windows
 
-安装稳定版 Rust、MSVC C++ 构建工具和提供 `fxc.exe` 的 Windows SDK。生成资源随源码提供。只编译主程序时，在项目根目录执行以下命令即可。
+安装 MSVC C++ 构建工具和包含 `fxc.exe` 的 Windows SDK。
 
 ```powershell
 cargo build --release --locked --manifest-path viewer/Cargo.toml --bin Qitu
 ```
 
-默认输出为 `viewer\target\release\Qitu.exe`。缺少着色器编译器时，可设置 `GPUI_FXC_PATH` 指向 `fxc.exe`。可选的 `QITU_FONT_DIR` 指向含 Arial 或 Segoe UI 的字体目录，用于绘制示例海报标题。
+默认输出为 `viewer\target\release\Qitu.exe`。若无法找到着色器编译器，将 `GPUI_FXC_PATH` 设为 `fxc.exe` 的完整路径。可选的 `QITU_FONT_DIR` 指向包含 Arial 或 Segoe UI 的字体目录，用于绘制示例海报标题。
 
-### 生成资源、测试和打包
+### Linux
 
-以下命令在项目根目录运行，需要 Node.js 24 或更新版本。仓库保留了早期的 `AGENTS.md`，当前目录结构与开发命令以本页为准。
+以 Ubuntu 24.04 x86_64 为例，准备 Rust 和以下构建依赖。运行程序所需的显卡驱动、字体及文件选择器见 [Linux 启动说明](viewer/desktop.md#linux-x86_64)。
 
-| 命令                   | 用途                                                          |
-| ---------------------- | ------------------------------------------------------------- |
-| `npm ci`               | 安装锁定的构建和测试依赖                                      |
-| `npm run ui`           | 重新生成图标、主题和示例资源                                  |
-| `npm run verify`       | 检查 TypeScript、生成物和格式，执行 Node 与 Rust 测试         |
-| `npm run build`        | 生成主程序及便携包到 `dist/`，与 `npm run build:desktop` 等效 |
-| `npm start`            | 在 Windows 启动已构建的主程序                                 |
-| `npm run build:viewer` | 单独生成只读速览及其便携包                                    |
+```bash
+sudo apt-get install build-essential pkg-config libfontconfig1-dev libfreetype-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libwayland-dev \
+  fonts-liberation tar gzip
+cargo build --release --locked --manifest-path viewer/Cargo.toml --bin Qitu
+```
 
-打包默认使用 Windows MSVC 目标，实机测试使用 Windows x64 GNU 目标。准备好[交叉工具链和着色器](viewer/README.md#从源码构建)并缓存依赖后，可执行 `npm run build -- --target x86_64-pc-windows-gnu --offline`。
+默认输出为 `viewer/target/release/Qitu`。若只想浏览图片，可将上述命令中的 `--bin Qitu` 换成 `--bin QituView`，生成独立的只读速览程序。
+
+### 生成资源、测试与打包
+
+以下命令在仓库根目录运行，需要 Node.js 24 或更新版本。仓库保留早期的 `AGENTS.md`，当前开发命令见下表。
+
+| 命令                             | 用途                                                         |
+| -------------------------------- | ------------------------------------------------------------ |
+| `npm ci`                         | 安装锁定的构建和测试依赖                                     |
+| `npm run ui`                     | 重新生成图标、主题和示例资源                                 |
+| `npm run check` / `npm run lint` | 检查 TypeScript、生成物和格式                                |
+| `npm test` / `npm run test:rust` | 分别运行 Node.js 测试及两个 Rust 项目的测试                  |
+| `npm run verify`                 | 依次执行上述检查和测试                                       |
+| `npm run build`                  | 生成 Windows 主程序和便携包，与 `npm run build:desktop` 等效 |
+| `npm start`                      | 在 Windows 启动已构建的 `dist\Qitu.exe`                      |
+| `npm run build:linux`            | 在 Linux 生成 `dist/Qitu-Linux-x86_64.tar.gz`                |
+| `npm run build:viewer`           | 单独生成 Windows 只读速览程序及其便携包                      |
+
+两个平台的主程序压缩包都包含对应源码和许可文件。准备好 Rust 工具链及缓存后可使用 `npm run build:linux -- --offline` 或 `npm run build -- --offline`。Windows 打包默认使用 MSVC。已配好[交叉工具链和着色器](viewer/README.md#从源码构建)时可用 `npm run build -- --target x86_64-pc-windows-gnu --offline`。
+
+## 开发与协作
+
+- `viewer/src/manager/` 负责工作区、输入、偏好设置和标注。`viewer/src/organizer/` 负责读取、写入、导入和检索素材库。`rust/` 实现视觉比较和相似图扫描。
+- 界面资源在构建时生成。线条图标、主题和示例插画分别位于 `src/ui/Icons.tsx`、`src/ui/theme.css` 和 `src/art.ts`。JavaScript 脚本通过 TypeScript、React 和 CSS 变量生成 Rust 色表及静态图形。修改后执行 `npm run ui`，一并提交相关源文件和生成的 `viewer/src/ui.generated.rs`、`viewer/src/manager/art.json`。
+- 多代理协作限于本项目。每位子代理完成一批修改后先自测，再按明确的文件路径单独提交该批改动，避免夹带他人的工作。主代理统一审核和推送。请勿提交个人素材库、原件、缩略图或 `dist/` 产物。
+
+## 持续集成与发布
+
+[桌面版构建与发布](.github/workflows/desktop.yml) 在向 `main` 推送、提交拉取请求、手动运行或推送 `v*` 标签时执行。Windows 和 Linux 分别构建、测试，再校验压缩包、许可、SHA-256 和对应源码。可在运行记录中下载 `Qitu-Windows-x86_64`、`Qitu-Linux-x86_64` 两份构建产物。
+
+只有推送合法版本标签并通过双平台检查后才会创建 GitHub Release。例如 `v1.2.3` 对应正式版，`v1.2.3-rc.1` 对应预发布版。普通提交与手动运行仅生成构建产物。下载后可用随附的 `SHA256SUMS` 核对文件。
 
 ## 开源许可
 
-项目采用 [AGPL-3.0-only](LICENSE)。每个便携包均附 `Qitu-source.zip`、`LICENSE` 和对应的第三方声明。详见[依赖和运行库许可](viewer/licenses/README.md)。
+项目采用 [AGPL-3.0-only](LICENSE)。每个分发包均附 `Qitu-source.zip`、`LICENSE` 和对应的第三方声明。详见[依赖和运行库许可](viewer/licenses/README.md)。

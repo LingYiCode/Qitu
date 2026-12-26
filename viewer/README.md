@@ -1,6 +1,6 @@
 # 栖图速览
 
-`QituView.exe` 是可独立运行的 Windows x64 只读看图工具，使用 Rust、GPUI 和 Direct3D 11。双击启动后选择位置，或将图片、文件夹、`Qitu.library` 拖到窗口或程序图标上。也可以在命令行运行 `QituView.exe ".\图片"`。需要导入和整理图片时请用栖图桌面版的 `Qitu.exe`。
+栖图速览是独立的只读看图工具。Windows 上运行 `QituView.exe`，Linux 上运行 `QituView`。打开后选择位置，或将图片、文件夹、`Qitu.library` 拖到窗口中。需要导入和整理图片时请用栖图桌面版。主程序的分发包不包含只读速览。
 
 ## 浏览与预览
 
@@ -19,11 +19,13 @@
 
 支持 JPEG、PNG、WebP、GIF、BMP、ICO 和 TIFF 静态预览。每个位置最多 20 万项。单文件上限 64 MiB，宽高各不超过 16,384 像素，总像素不超过 2,000 万，解码输出不超过 80 MiB。缩略图最长边 256 像素，预览最长边 4,096 像素。超过此上限时按 1 会显示实际比例和限制。损坏或超限的图片可能仅有原库缩略图。切换位置时取消未完成的读取，正在解码的图像可能需要短暂收尾。
 
-快速点按方向键时先显示缩略图，停留后加载清晰预览。按住方向键连续翻页时，松开该键即可提前加载当前图片。较大的高分辨率预览在后台分块，仅绘制与窗口相交的部分。帮助与切图动效遵循启动时的 Windows 动画偏好。
+快速点按方向键时先显示缩略图，停留后加载清晰预览。按住方向键连续翻页时，松开该键即可提前加载当前图片。较大的高分辨率预览在后台分块，仅绘制与窗口相交的部分。帮助与切图动效会读取系统提供的动画偏好。
 
 ## 从源码构建
 
-在 Windows x64 上使用稳定版 Rust、[MSVC C++ 构建工具](https://rust-lang.github.io/rustup/installation/windows-msvc.html)和包含 `fxc.exe` 的 Windows SDK。在本目录执行以下命令。
+如果你使用 Windows 便携包，请先解压包内的 `Qitu-source.zip`，再进入源码中的 `Qitu/viewer` 目录。本文中的相对链接以该目录为准。
+
+在 Windows x64 上使用稳定版 Rust、[MSVC C++ 构建工具](https://rust-lang.github.io/rustup/installation/windows-msvc.html)和包含 `fxc.exe` 的 Windows SDK。Linux x86_64 的依赖见[主程序构建说明](../README.md#linux)。两个平台都可在本目录执行以下命令。
 
 ```powershell
 cargo test --locked
@@ -32,11 +34,13 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo build --release --locked --bin QituView
 ```
 
-窗口和程序图标使用同一个线条标识，矢量源为 `src/logo.svg`，多尺寸图标 `src/QituView.ico` 随程序嵌入。默认输出为 `target\release\QituView.exe`。若找不到着色器编译器，将 `GPUI_FXC_PATH` 设为 SDK 内 `fxc.exe` 的完整路径。首次构建需取得锁文件中的依赖。缓存齐全后可加 `--offline`。
+首次构建需取得锁文件中的依赖。缓存齐全后可加 `--offline`。Linux 默认输出为 `target/release/QituView`，请在 [X11 或 Wayland 桌面](desktop.md#linux-x86_64)中运行。
+
+Windows 默认输出为 `target\release\QituView.exe`。窗口和程序图标使用同一个线条标识，矢量源为 `src/logo.svg`，多尺寸图标 `src/QituView.ico` 随程序嵌入。若找不到着色器编译器，将 `GPUI_FXC_PATH` 设为 SDK 内 `fxc.exe` 的完整路径。
 
 从非 Windows 主机交叉编译还需要对应目标的 Rust 标准库、链接器和已编译着色器。将同版本 `gpui_renderer_d3d11` Windows 构建输出目录 `target/release/build/gpui_renderer_d3d11-*/out` 中的 16 个 `.cso` 放在同一目录，用环境变量 `GPUI_SHADERS_DIR` 指向它。请使用相同的 `src/shaders.hlsl`，避免使用空的调试占位文件。
 
-生成便携包时，在仓库根目录使用 Node.js 24 或更新版本，依次运行 `npm ci`、`npm run build:viewer`。使用已配置好的 GNU 交叉工具链时，运行 `npm run build:viewer -- --target x86_64-pc-windows-gnu --offline`。本次 Windows 实机验证使用 GNU 目标。
+生成 Windows 便携包时，在仓库根目录使用 Node.js 24 或更新版本，依次运行 `npm ci`、`npm run build:viewer`。使用已配置好的 GNU 交叉工具链时，运行 `npm run build:viewer -- --target x86_64-pc-windows-gnu --offline`。
 
 ## 开源许可
 
