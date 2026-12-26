@@ -16,7 +16,7 @@ impl Viewer {
         .min_w_0()
         .max_w(px(width - 16.))
         .overflow_hidden()
-        .tooltip(tip(t, format!("移除标签「{tag}」")))
+        .workspace_tip(self, format!("移除标签「{tag}」"))
         .h(px(24.))
         .rounded(px(4.))
         .gap(px(4.))
@@ -82,7 +82,7 @@ impl Viewer {
                 .min_w_0()
                 .max_w(px(width - 12.))
                 .overflow_hidden()
-                .tooltip(tip(t, format!("添加标签「{name}」")))
+                .workspace_tip(self, format!("添加标签「{name}」"))
                 .gap(px(2.))
                 .px(px(2.))
                 .h(px(22.))
@@ -196,7 +196,7 @@ impl Viewer {
             .flex_1()
             .h(px(26.))
             .gap(px(6.))
-            .tooltip(tip(t, name.clone()))
+            .workspace_tip(self, name.clone())
             .child(icon("folder-line", 15., t.muted))
             .child(div().flex_1().min_w_0().truncate().child(name)),
         )
@@ -208,7 +208,7 @@ impl Viewer {
                 move |s, _, _, cx| s.edit(Edit::RemoveFolder(remove.clone()), cx),
             )
             .size(px(24.))
-            .tooltip(tip(t, "从文件夹移出"))
+            .workspace_tip(self, "从文件夹移出")
             .child(icon("close", 12., t.muted)),
         )
     }
@@ -232,7 +232,7 @@ impl Viewer {
                 .h(px(28.))
                 .w_full()
                 .gap(px(6.))
-                .tooltip(tip(t, "加入文件夹"))
+                .workspace_tip(self, "加入文件夹")
                 .child(div().flex_1().child("文件夹"))
                 .when(count == 0, |d| {
                     d.child(

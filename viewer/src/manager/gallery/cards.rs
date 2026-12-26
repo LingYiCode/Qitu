@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use crate::app::shell::{bytes, tip};
+use crate::app::shell::{WorkspaceTip, bytes};
 use crate::layout::{CAPTION, LIST_PHOTO};
 use gpui::{Role, Stateful};
 
@@ -94,14 +94,14 @@ impl Viewer {
         })
         .hover(|d| d.bg(rgb(t.primary)))
         .active(|d| d.opacity(0.76))
-        .tooltip(tip(
-            t,
+        .workspace_tip(
+            self,
             if selected {
                 "取消选中"
             } else {
                 "加入选择"
             },
-        ))
+        )
     }
 
     fn favorite_card(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -140,7 +140,7 @@ impl Viewer {
                     d.opacity(0.).group_hover("tile", |d| d.opacity(1.))
                 })
         })
-        .tooltip(tip(t, label))
+        .workspace_tip(self, label)
         .child(icon("heart", if list { 16. } else { 14. }, color))
     }
 

@@ -76,6 +76,21 @@ pub(super) fn tip(
     }
 }
 
+// GPUI keeps a pending or visible tooltip while the pointer remains in the
+// original bounds, even after a popup covers that control. Omitting its
+// builder drops both states without affecting hints inside the popup.
+pub(super) trait WorkspaceTip {
+    fn workspace_tip(self, viewer: &Viewer, label: impl Into<SharedString>) -> Self;
+}
+
+impl WorkspaceTip for Stateful<Div> {
+    fn workspace_tip(self, viewer: &Viewer, label: impl Into<SharedString>) -> Self {
+        self.when(viewer.popup.is_none() && viewer.panel_drag.is_none(), |d| {
+            d.tooltip(tip(viewer.theme, label.into()))
+        })
+    }
+}
+
 impl Viewer {
     fn workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let width = f32::from(window.viewport_size().width);

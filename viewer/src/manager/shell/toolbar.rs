@@ -121,7 +121,7 @@ impl Viewer {
                 })
                 .aria_keyshortcuts("F10")
                 .aria_expanded(self.popup.as_ref().is_some_and(|p| p.menu == Menu::Main))
-                .tooltip(tip(t, "主菜单    F10"))
+                .workspace_tip(self, "主菜单    F10")
                 .px(px(7.))
                 .h(px(32.))
                 .gap(px(8.))
@@ -141,7 +141,7 @@ impl Viewer {
                         s.show_menu(Menu::Folder, e.position(), w, cx)
                     })
                     .size(px(30.))
-                    .tooltip(tip(t, "新建文件夹"))
+                    .workspace_tip(self, "新建文件夹")
                     .child(icon("larger", 18., t.muted)),
                 )
             })
@@ -150,14 +150,14 @@ impl Viewer {
                     s.toggle_sidebar(w, cx)
                 })
                 .aria_expanded(sidebar)
-                .tooltip(tip(
-                    t,
+                .workspace_tip(
+                    self,
                     if sidebar {
                         "隐藏侧栏"
                     } else {
                         "显示侧栏"
                     },
-                )),
+                ),
             )
     }
 
@@ -183,14 +183,14 @@ impl Viewer {
         })
         .size(px(28.))
         .aria_keyshortcuts(shortcut)
-        .tooltip(tip(
-            t,
+        .workspace_tip(
+            self,
             if forward {
                 "前进    Alt + 右方向键"
             } else {
                 "后退    Alt + 左方向键"
             },
-        ))
+        )
         .into_any_element()
     }
 
@@ -229,7 +229,7 @@ impl Viewer {
                 }
             })
             .size(px(SLIDER_BUTTON))
-            .tooltip(tip(t, format!("{label}    {shortcut}")))
+            .workspace_tip(self, format!("{label}    {shortcut}"))
         };
         let track = div()
             .id("density")
@@ -239,7 +239,7 @@ impl Viewer {
             .aria_min_numeric_value(128.)
             .aria_max_numeric_value(328.)
             .aria_numeric_value_step(1.)
-            .tooltip(tip(t, format!("缩略图大小    {} 像素", self.prefs.zoom)))
+            .workspace_tip(self, format!("缩略图大小    {} 像素", self.prefs.zoom))
             .group("density")
             .relative()
             .flex_none()
@@ -320,7 +320,7 @@ impl Viewer {
                 })
                 .size(px(17.))
                 .aria_keyshortcuts("Control+K")
-                .tooltip(tip(t, "搜索名称、标签、备注    Ctrl+K"))
+                .workspace_tip(self, "搜索名称、标签、备注    Ctrl+K")
                 .child(icon(
                     "search",
                     16.,
@@ -348,7 +348,7 @@ impl Viewer {
                         s.rebuild(None, false, cx);
                     })
                     .size(px(22.))
-                    .tooltip(tip(t, "清空搜索    Esc")),
+                    .workspace_tip(self, "清空搜索    Esc"),
                 )
             })
     }
@@ -369,7 +369,7 @@ impl Viewer {
                     s.choose(Picker::Files, cx)
                 })
                 .aria_keyshortcuts("Control+O")
-                .tooltip(tip(t, "导入文件    Ctrl+O"))
+                .workspace_tip(self, "导入文件    Ctrl+O")
                 .h_full()
                 .w(px(layout.import - 27.))
                 .gap(px(5.))
@@ -386,7 +386,7 @@ impl Viewer {
                 })
                 .h_full()
                 .w(px(26.))
-                .tooltip(tip(t, "导入文件夹或 Eagle 资源库"))
+                .workspace_tip(self, "导入文件夹或 Eagle 资源库")
                 .hover(|s| s.bg(rgba(0xffffff12)))
                 .active(|s| s.bg(rgba(0x00000025)))
                 .child(icon("down", 13., 0xffffff)),
@@ -408,7 +408,7 @@ impl Viewer {
             .w(px(layout.filter))
             .gap(px(5.))
             .rounded(px(5.))
-            .tooltip(tip(t, "按方向、评分、颜色或格式筛选"))
+            .workspace_tip(self, "按方向、评分、颜色或格式筛选")
             .text_color(rgb(fg))
             .when(active, |d| d.bg(rgb(t.active)))
             .child(icon("funnel", 16., fg))
@@ -451,14 +451,14 @@ impl Viewer {
                         })
                         .aria_expanded(right > 0.)
                         .aria_keyshortcuts("I")
-                        .tooltip(tip(
-                            t,
+                        .workspace_tip(
+                            self,
                             if right > 0. {
                                 "隐藏详情    I"
                             } else {
                                 "显示详情    I"
                             },
-                        )),
+                        ),
                     ),
             )
     }
@@ -486,14 +486,14 @@ impl Viewer {
             .gap(px(5.))
             .rounded(px(5.))
             .text_color(rgb(t.muted))
-            .tooltip(tip(
-                t,
+            .workspace_tip(
+                self,
                 format!(
                     "按{}{}排列",
                     sort_name(q.sort),
                     if q.descending { "降序" } else { "升序" }
                 ),
-            ))
+            )
             .child(icon("sort", 15., t.muted))
             .when(width >= if filtered { 620. } else { 496. }, |d| {
                 d.child(sort_name(q.sort))
@@ -510,7 +510,7 @@ impl Viewer {
                     s.set_view(mode, cx)
                 })
                 .aria_selected(active)
-                .tooltip(tip(t, label))
+                .workspace_tip(self, label)
                 .size(px(28.))
                 .rounded(px(5.))
                 .when(active, |d| d.bg(rgb(t.active)))
@@ -535,7 +535,7 @@ impl Viewer {
                     .truncate()
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .tooltip(tip(t, title.clone()))
+                    .workspace_tip(self, title.clone())
                     .child(title),
             )
             .child(
@@ -565,7 +565,7 @@ impl Viewer {
                     .bg(rgb(t.active))
                     .text_color(rgb(t.accent))
                     .text_size(px(12.))
-                    .tooltip(tip(t, format!("{summary}，点击清除筛选")))
+                    .workspace_tip(self, format!("{summary}，点击清除筛选"))
                     .child(
                         div()
                             .max_w(px((width - 432.).clamp(32., 164.)))
@@ -635,7 +635,7 @@ impl Viewer {
                     self.button("status-library", "管理素材库", cx, |s, e, w, cx| {
                         s.pointer_menu(Menu::Library, e.position(), w, cx)
                     })
-                    .tooltip(tip(t, lib.root.display().to_string()))
+                    .workspace_tip(self, lib.root.display().to_string())
                     .h(px(24.))
                     .max_w(px(width * 0.45))
                     .px(px(4.))
@@ -647,7 +647,7 @@ impl Viewer {
                 d.child(
                     self.tool("undo", "撤销上一步", false, cx, |s, _, cx| s.undo(cx))
                         .size(px(24.))
-                        .tooltip(tip(t, "撤销上一步    Ctrl+Z")),
+                        .workspace_tip(self, "撤销上一步    Ctrl+Z"),
                 )
             })
             .child(div().flex_none().child(status))

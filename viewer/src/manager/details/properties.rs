@@ -27,7 +27,6 @@ impl Viewer {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let t = self.theme;
         let palette = &self.catalog.asset(id).colors;
         let radius = if compact { 2. } else { 4. };
         let chips = palette.iter().take(8).enumerate().filter_map(|(i, value)| {
@@ -47,7 +46,7 @@ impl Viewer {
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.78))
                     .active(|s| s.opacity(0.6))
-                    .tooltip(tip(t, format!("{value}   单击复制，右键筛选")))
+                    .workspace_tip(self, format!("{value}   单击复制，右键筛选"))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |s, _, _, cx| {
                         cx.stop_propagation();
@@ -129,7 +128,7 @@ impl Viewer {
                         .update(cx, |input, cx| input.select_all(cx));
                 })
                 .size(px(24.))
-                .tooltip(tip(t, "重命名    F2"))
+                .workspace_tip(self, "重命名    F2")
                 .child(icon("edit", 14., t.muted)),
             )
     }
@@ -156,7 +155,7 @@ impl Viewer {
                         s.message(format!("已{copy}"), cx);
                     })
                     .size(px(24.))
-                    .tooltip(tip(t, copy))
+                    .workspace_tip(self, copy)
                     .child(icon("copy", 14., t.muted)),
                 )
             }))
@@ -213,7 +212,7 @@ impl Viewer {
             .h(px(24.))
             .w_full()
             .gap(px(6.))
-            .tooltip(tip(t, label))
+            .workspace_tip(self, label)
             .child(div().text_color(rgb(t.muted)).child(title))
             .child(
                 div()
@@ -245,7 +244,7 @@ impl Viewer {
                         },
                     )
                     .size(px(24.))
-                    .tooltip(tip(t, "复制文件路径"))
+                    .workspace_tip(self, "复制文件路径")
                     .child(icon("copy", 14., t.muted)),
                 ),
             )

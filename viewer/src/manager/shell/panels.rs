@@ -226,9 +226,7 @@ impl Viewer {
                 MouseButton::Left,
                 cx.listener(move |s, e, w, cx| s.start_panel_drag(panel, e, w, cx)),
             )
-            .when(self.panel_drag.is_none() && self.popup.is_none(), |d| {
-                d.tooltip(tip(t, format!("{label}，双击恢复默认")))
-            })
+            .workspace_tip(self, format!("{label}，双击恢复默认"))
             .child(
                 div()
                     .h_full()

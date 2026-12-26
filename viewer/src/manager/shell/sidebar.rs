@@ -264,7 +264,7 @@ impl Viewer {
                 )
                 .size(px(26.))
                 .rounded(px(4.))
-                .tooltip(tip(t, add))
+                .workspace_tip(self, add)
                 .child(icon(symbol, 15., t.muted)),
             )
             .into_any_element()
@@ -283,7 +283,7 @@ impl Viewer {
             MouseButton::Right,
             cx.listener(move |s, e, w, cx| s.folder_menu(FolderRef::Smart(index), e, w, cx)),
         )
-        .tooltip(tip(t, f.name.clone()))
+        .workspace_tip(self, f.name.clone())
         .h(px(ROW))
         .w_full()
         .rounded(px(5.))
@@ -336,7 +336,7 @@ impl Viewer {
                 MouseButton::Right,
                 cx.listener(move |s, e, w, cx| s.folder_menu(FolderRef::Folder(i), e, w, cx)),
             )
-            .tooltip(tip(t, f.name.clone()))
+            .workspace_tip(self, f.name.clone())
             .flex_1()
             .min_w_0()
             .h(px(ROW))
@@ -429,7 +429,7 @@ impl Viewer {
             s.browse(|q| q.tags = vec![name.clone()], cx)
         })
         .aria_selected(active)
-        .tooltip(tip(t, tag.to_owned()))
+        .workspace_tip(self, tag.to_owned())
         .h(px(ROW))
         .w_full()
         .rounded(px(5.))
@@ -488,14 +488,14 @@ impl Viewer {
             .button("locations", "切换素材库", cx, |s, _, w, cx| {
                 s.show_menu(Menu::Library, point(px(8.), px(TOP + TOOLBAR - 4.)), w, cx)
             })
-            .tooltip(tip(
-                t,
+            .workspace_tip(
+                self,
                 if self.demo.is_some() {
                     "示例素材库，编辑仅本次有效".to_owned()
                 } else {
                     lib.root.display().to_string()
                 },
-            ))
+            )
             .h(px(32.))
             .flex_1()
             .min_w_0()
@@ -512,7 +512,7 @@ impl Viewer {
                 s.show_menu(Menu::Quick, e.position(), w, cx)
             })
             .aria_keyshortcuts("J")
-            .tooltip(tip(t, "快速切换文件夹或标签    J"))
+            .workspace_tip(self, "快速切换文件夹或标签    J")
             .size(px(30.))
             .child(icon("quick", 16., t.muted));
         let list = uniform_list(
@@ -535,7 +535,7 @@ impl Viewer {
                     s.open_settings(w, cx)
                 })
                 .aria_keyshortcuts("Control+,")
-                .tooltip(tip(t, "偏好设置    Ctrl+,"))
+                .workspace_tip(self, "偏好设置    Ctrl+,")
                 .h(px(30.))
                 .px(px(9.))
                 .gap(px(8.))
@@ -551,14 +551,14 @@ impl Viewer {
                     cx,
                     |s, w, cx| s.toggle_theme(w, cx),
                 )
-                .tooltip(tip(
-                    t,
+                .workspace_tip(
+                    self,
                     if self.prefs.dark {
                         "切换到浅色"
                     } else {
                         "切换到深色"
                     },
-                )),
+                ),
             )
             .child(
                 self.button("help", "帮助与关于", cx, |s, e, w, cx| {
@@ -566,7 +566,7 @@ impl Viewer {
                 })
                 .size(px(30.))
                 .aria_keyshortcuts("F1")
-                .tooltip(tip(t, "快捷键与关于    F1"))
+                .workspace_tip(self, "快捷键与关于    F1")
                 .child(icon("help", 16., t.muted)),
             );
         div()

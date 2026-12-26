@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use super::shell::WorkspaceTip;
 use super::shell::bytes;
-use super::shell::tip;
 use super::*;
 use gpui::{Div, FontWeight, div, rgb, rgba};
 
@@ -109,7 +109,7 @@ impl Viewer {
             .w(px(width))
             .h(px(height))
             .rounded(px(4.))
-            .tooltip(tip(self.theme, "预览图片    空格"))
+            .workspace_tip(self, "预览图片    空格")
             .hover(|d| d.bg(rgb(self.theme.hover)))
             .active(|d| d.opacity(0.82))
             .child(photo);
@@ -190,7 +190,7 @@ impl Viewer {
                     .gap(px(6.))
                     .bg(rgb(t.active))
                     .text_color(rgb(t.accent))
-                    .tooltip(tip(t, "并排对比    C"))
+                    .workspace_tip(self, "并排对比    C")
                     .child(icon("compare", 16., t.accent))
                     .child("并排对比"),
                 )
@@ -223,7 +223,7 @@ impl Viewer {
             )
             .size(px(if compact { 22. } else { 26. }))
             .aria_selected(rated)
-            .tooltip(tip(t, if clear { "清除评分".into() } else { text }))
+            .workspace_tip(self, if clear { "清除评分".into() } else { text })
             .child(icon(
                 if rated { "rated" } else { "star" },
                 if compact { 16. } else { 18. },
@@ -241,7 +241,7 @@ impl Viewer {
                         s.edit(Edit::Rating(0), cx)
                     })
                     .size(px(24.))
-                    .tooltip(tip(t, "清除评分    0"))
+                    .workspace_tip(self, "清除评分    0")
                     .child(icon("close", 13., t.muted)),
                 )
             })
@@ -252,14 +252,14 @@ impl Viewer {
                 })
                 .size(px(28.))
                 .aria_selected(liked)
-                .tooltip(tip(
-                    t,
+                .workspace_tip(
+                    self,
                     if single {
                         label.to_owned()
                     } else {
                         format!("全部{label}")
                     },
-                ))
+                )
                 .when(liked, |d| {
                     d.bg(rgb(if self.prefs.dark { 0x412833 } else { 0xffe9ed }))
                 })
@@ -303,7 +303,7 @@ impl Viewer {
                 .h(px(32.))
                 .px(px(8.))
                 .gap(px(4.))
-                .tooltip(tip(t, action))
+                .workspace_tip(self, action)
                 .child(icon(
                     if restore { "undo" } else { "trash" },
                     16.,
@@ -341,7 +341,7 @@ impl Viewer {
                 self.tool("right-panel", "收起详情", false, cx, |s, _, cx| {
                     s.toggle_details(cx)
                 })
-                .tooltip(tip(t, "收起详情    I")),
+                .workspace_tip(self, "收起详情    I"),
             );
         let panel = div()
             .w(px(width))
