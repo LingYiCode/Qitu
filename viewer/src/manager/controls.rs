@@ -2,6 +2,60 @@
 use super::*;
 use gpui::{Div, ElementId, Role, SharedString, Stateful, div, rgb};
 
+impl Catalog {
+    // Esc leaves the keyboard cursor in place but clears the actual selection.
+    fn cursor_selected(&self, selection: &BTreeSet<usize>) -> bool {
+        self.current().is_some_and(|id| selection.contains(&id))
+    }
+
+    pub(super) fn can_reuse_selection(&self, selection: &BTreeSet<usize>) -> bool {
+        selection.is_empty() || self.cursor_selected(selection)
+    }
+
+    fn replace_rows(
+        &mut self,
+        rows: Vec<usize>,
+        selection: &mut BTreeSet<usize>,
+        target: Option<usize>,
+        preserve: bool,
+    ) {
+        // Capture this before dropping filtered-out IDs. An empty query result
+        // had no cursor, so undoing the last removal still selects the restored row.
+        let cleared =
+            preserve && selection.is_empty() && target.is_some() && target == self.current();
+        self.selected = target
+            .and_then(|id| rows.iter().position(|&n| n == id))
+            .unwrap_or(if preserve {
+                self.selected.min(rows.len().saturating_sub(1))
+            } else {
+                0
+            });
+        self.visible = rows;
+        if cleared {
+            return;
+        }
+        if preserve && selection.len() > 1 {
+            *selection = self
+                .visible
+                .iter()
+                .filter(|id| selection.contains(id))
+                .copied()
+                .collect();
+        } else {
+            selection.clear();
+        }
+        if let Some(id) = self.current() {
+            if selection.is_empty() {
+                selection.insert(id);
+            } else if !selection.contains(&id)
+                && let Some(active) = self.visible.iter().position(|id| selection.contains(id))
+            {
+                self.selected = active;
+            }
+        }
+    }
+}
+
 impl Viewer {
     pub(super) fn button(
         &self,
@@ -209,44 +263,9 @@ impl Viewer {
         }
         let previous = self.catalog.current();
         let rows = lib.query(&self.query);
-        let prior = self.catalog.selected;
-        let index = target
-            .and_then(|id| rows.iter().position(|&n| n == id))
-            .unwrap_or(if preserve {
-                prior.min(rows.len().saturating_sub(1))
-            } else {
-                0
-            });
-        self.catalog.visible = rows;
-        self.catalog.selected = index;
+        self.catalog
+            .replace_rows(rows, &mut self.selection, target, preserve);
         let current = self.catalog.current();
-        if preserve && self.selection.len() > 1 {
-            let keep = self
-                .catalog
-                .visible
-                .iter()
-                .filter(|id| self.selection.contains(id))
-                .copied()
-                .collect();
-            self.selection = keep;
-        } else {
-            self.selection.clear();
-        }
-        if let Some(id) = current {
-            if self.selection.is_empty()
-                || self.selection.len() == 1 && self.selection.contains(&id)
-            {
-                self.selection.insert(id);
-            } else if !self.selection.contains(&id)
-                && let Some(active) = self
-                    .catalog
-                    .visible
-                    .iter()
-                    .position(|id| self.selection.contains(id))
-            {
-                self.catalog.selected = active;
-            }
-        }
         if !preserve {
             self.scroll = 0.;
         }
@@ -255,7 +274,7 @@ impl Viewer {
             self.expanded_tags = false;
             self.info_scroll = ScrollHandle::new();
         }
-        self.reveal = target.is_some();
+        self.reveal = target.is_some() && !self.selection.is_empty();
         self.layout = Layout::default();
         self.pin = None;
         self.transition = None;
@@ -639,7 +658,9 @@ impl Viewer {
                         .hold_arrow(key, self.catalog.visible[self.catalog.selected]);
                 }
             }
-            "f" if once => self.favorite(index, cx),
+            "f" if once && self.catalog.cursor_selected(&self.selection) => {
+                self.favorite(index, cx)
+            }
             "delete" if once => self.edit(Edit::Trash(!self.query.trash), cx),
             "0" if self.preview => self.reset_zoom(),
             "1" if self.preview => {
@@ -676,5 +697,65 @@ impl Viewer {
         {
             self.images.release_arrow(&event.keystroke.key, id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleared_selection_survives_quick_favorites_filtering_and_background_rebuilds() {
+        let mut catalog = Catalog::default();
+        let mut selected = BTreeSet::new();
+        catalog.replace_rows(vec![1, 2, 3], &mut selected, None, false);
+        assert_eq!(selected, BTreeSet::from([1]));
+        assert!(catalog.cursor_selected(&selected));
+
+        // Deselect the last item, then use a different card's heart. The fast
+        // path may reuse the rows, but F must not edit the old keyboard cursor.
+        selected.clear();
+        assert!(catalog.can_reuse_selection(&selected));
+        assert!(!catalog.cursor_selected(&selected));
+        for rows in [vec![1, 2, 3], vec![3, 1], vec![3]] {
+            catalog.replace_rows(rows, &mut selected, catalog.current(), true);
+            assert!(selected.is_empty());
+            assert!(!catalog.cursor_selected(&selected));
+        }
+        assert_eq!(catalog.current(), Some(3));
+    }
+
+    #[test]
+    fn filtered_selections_move_to_survivors_and_undo_can_restore_the_last_row() {
+        let mut catalog = Catalog {
+            visible: vec![1, 2, 3],
+            selected: 1,
+            ..Default::default()
+        };
+        let mut selected = BTreeSet::from([2, 3]);
+        catalog.replace_rows(vec![3, 1], &mut selected, Some(2), true);
+        assert_eq!(catalog.current(), Some(3));
+        assert_eq!(selected, BTreeSet::from([3]));
+        catalog.replace_rows(vec![1], &mut selected, Some(3), true);
+        assert_eq!(selected, BTreeSet::from([1]));
+        catalog.replace_rows(Vec::new(), &mut selected, Some(1), true);
+        assert!(selected.is_empty());
+        catalog.replace_rows(vec![1], &mut selected, None, true);
+        assert_eq!(selected, BTreeSet::from([1]));
+    }
+
+    #[test]
+    fn explicit_navigation_overrides_a_cleared_selection() {
+        let mut catalog = Catalog {
+            visible: vec![1, 2],
+            ..Default::default()
+        };
+        let mut selected = BTreeSet::new();
+        catalog.replace_rows(vec![1, 2], &mut selected, Some(2), true);
+        assert_eq!(selected, BTreeSet::from([2]));
+        selected.clear();
+        catalog.replace_rows(vec![5, 6], &mut selected, None, false);
+        assert_eq!(selected, BTreeSet::from([5]));
+        assert!(!catalog.can_reuse_selection(&BTreeSet::from([6])));
     }
 }

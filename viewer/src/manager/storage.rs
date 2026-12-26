@@ -511,12 +511,12 @@ impl Viewer {
         match lib.apply_and_refresh(&ids, edit, &self.query, &mut self.counts) {
             Ok(same_rows) => {
                 let current = self.catalog.current();
-                if same_rows && current.is_some_and(|id| self.selection.contains(&id)) {
+                if same_rows && self.catalog.can_reuse_selection(&self.selection) {
                     // Keep the existing tiles and selection. Mirror rebuild's
                     // focus and editor updates, including the multi-item summary.
                     self.peeking = false;
                     self.anchor = self.catalog.selected;
-                    self.reveal = true;
+                    self.reveal = !self.selection.is_empty();
                     self.pin = None;
                     self.transition = None;
                     self.sync_inputs(cx);
