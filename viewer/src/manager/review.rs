@@ -4,6 +4,45 @@ use crate::{frame::Frame, media::Job};
 use gpui::{AnyElement, Div, FontWeight, ObjectFit, div, img, rgb};
 use qitu_view::{decode, organizer::MediaSource};
 
+const MIN_SCALE: f32 = 0.3;
+const MAX_SCALE: f32 = 5.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CompareAction {
+    Zoom(f32),
+    Fit,
+    Close,
+}
+
+impl CompareAction {
+    fn key(key: &str, held: bool) -> Option<Self> {
+        match key {
+            "+" | "=" => Some(Self::Zoom(1.)),
+            "-" => Some(Self::Zoom(-1.)),
+            "0" => Some(Self::Fit),
+            "escape" | "c" | "space" if !held => Some(Self::Close),
+            _ => None,
+        }
+    }
+
+    fn wheel(event: &ScrollEvent) -> Self {
+        let delta = f32::from(event.delta.pixel_delta(px(24.)).y);
+        Self::Zoom((delta / 72.).clamp(-2., 2.))
+    }
+
+    // Each image has a different fit factor. Only the multiplier is shared.
+    fn next_scale(self, scale: f32) -> Option<f32> {
+        match self {
+            Self::Zoom(steps) if steps.is_finite() && steps != 0. => {
+                Some((scale * 1.25_f32.powf(steps)).clamp(MIN_SCALE, MAX_SCALE))
+            }
+            Self::Zoom(_) => Some(scale),
+            Self::Fit => Some(1.),
+            Self::Close => None,
+        }
+    }
+}
+
 pub(super) struct Comparison {
     ids: [usize; 2],
     frames: [Load; 2],
@@ -84,6 +123,26 @@ impl Viewer {
                     image.release(cx, None);
                 }
             }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn compare_key(&mut self, key: &str, held: bool, cx: &mut Context<Self>) {
+        if let Some(action) = CompareAction::key(key, held) {
+            self.apply_compare(action, cx);
+        }
+    }
+
+    fn apply_compare(&mut self, action: CompareAction, cx: &mut Context<Self>) {
+        let Some(pair) = self.comparison.as_mut() else {
+            return;
+        };
+        let Some(scale) = action.next_scale(pair.scale) else {
+            self.close_compare(cx);
+            return;
+        };
+        if pair.scale != scale {
+            pair.scale = scale;
             cx.notify();
         }
     }
@@ -177,10 +236,8 @@ impl Viewer {
                 .bg(rgb(t.soft))
                 .child("交换左右"),
             )
-            .child(self.tool("fit", "适应窗口", false, cx, |s, _, _| {
-                if let Some(pair) = &mut s.comparison {
-                    pair.scale = 1.;
-                }
+            .child(self.tool("fit", "适应窗口", false, cx, |s, _, cx| {
+                s.apply_compare(CompareAction::Fit, cx);
             }));
         div()
             .size_full()
@@ -189,11 +246,7 @@ impl Viewer {
             .flex_col()
             .gap(px(10.))
             .on_scroll(cx.listener(|s, e: &ScrollEvent, _, cx| {
-                if let Some(pair) = &mut s.comparison {
-                    let delta = (f32::from(e.delta.pixel_delta(px(24.)).y) / 72.).clamp(-2., 2.);
-                    pair.scale = (pair.scale * 1.25f32.powf(delta)).clamp(0.3, 5.);
-                    cx.notify();
-                }
+                s.apply_compare(CompareAction::wheel(e), cx);
             }))
             .child(head)
             .child(div().flex_1().flex().gap(px(12.)).children(sides))
@@ -263,5 +316,72 @@ impl Viewer {
                     },
                 )),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::ScrollDelta;
+
+    #[test]
+    fn compare_keys_repeat_zoom_but_never_repeat_exit() {
+        for key in ["+", "="] {
+            let initial = CompareAction::key(key, false).unwrap();
+            let repeat = CompareAction::key(key, true).unwrap();
+            assert_eq!(initial.next_scale(1.), Some(1.25));
+            assert_eq!(repeat.next_scale(1.25), Some(1.5625));
+        }
+        let minus = CompareAction::key("-", true).unwrap();
+        assert_eq!(minus.next_scale(1.25), Some(1.));
+        for key in ["c", "escape", "space"] {
+            assert_eq!(CompareAction::key(key, false).unwrap().next_scale(2.), None);
+            assert_eq!(CompareAction::key(key, true), None);
+        }
+        for key in ["1", "f", "t", "delete"] {
+            assert_eq!(CompareAction::key(key, false), None);
+        }
+    }
+
+    #[test]
+    fn zoom_is_bounded_and_zero_restores_relative_fit() {
+        let mut scale = 1.;
+        for (step, limit) in [(1., MAX_SCALE), (-1., MIN_SCALE)] {
+            for _ in 0..32 {
+                scale = CompareAction::Zoom(step).next_scale(scale).unwrap();
+            }
+            assert_eq!(scale, limit);
+            assert_eq!(CompareAction::Zoom(step).next_scale(scale), Some(limit));
+            assert_eq!(
+                CompareAction::key("0", false).unwrap().next_scale(scale),
+                Some(1.)
+            );
+        }
+        assert_eq!(CompareAction::Fit.next_scale(1.), Some(1.));
+    }
+
+    #[test]
+    fn wheel_and_trackpad_share_zoom_steps_without_horizontal_drift() {
+        let wheel = |delta| {
+            CompareAction::wheel(&ScrollEvent {
+                delta,
+                ..Default::default()
+            })
+        };
+        assert_eq!(
+            wheel(ScrollDelta::Lines(point(0., 3.))),
+            CompareAction::Zoom(1.)
+        );
+        for (pixels, step) in [
+            (0., 0.),
+            (18., 0.25),
+            (-36., -0.5),
+            (720., 2.),
+            (-720., -2.),
+        ] {
+            let action = wheel(ScrollDelta::Pixels(point(px(35.), px(pixels))));
+            assert_eq!(action, CompareAction::Zoom(step));
+        }
+        assert_eq!(CompareAction::Zoom(f32::NAN).next_scale(1.25), Some(1.25));
     }
 }
