@@ -620,6 +620,10 @@ impl Viewer {
             cx.stop_propagation();
             return;
         }
+        if self.menu_open(Menu::TagScope) {
+            self.tag_scope_key(event, window, cx);
+            return;
+        }
         if self.menu_open(Menu::RemoveTags) {
             self.tag_batch_key(event, window, cx);
             return;

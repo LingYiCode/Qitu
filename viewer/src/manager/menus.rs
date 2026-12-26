@@ -8,8 +8,11 @@ use gpui::{
 mod filter;
 mod main;
 mod tag_batch;
+mod tag_list;
+mod tag_scope;
 
 pub(super) use tag_batch::TagBatch;
+pub(super) use tag_scope::TagScope;
 
 const HELP_HEIGHT: f32 = 802.;
 const SHORTCUT_ROW: f32 = 22.;
@@ -40,6 +43,7 @@ impl Popup {
             quick: Default::default(),
             help_scroll: (menu == Menu::Help).then(ScrollHandle::new),
             tag_batch: None,
+            tag_scope: None,
         }
     }
 
@@ -496,7 +500,7 @@ impl Viewer {
                     t,
                     "筛选与整理",
                     &[
-                        ("Ctrl+Shift+F", "在当前范围筛选无标签或有标签的素材"),
+                        ("Ctrl+Shift+F", "在当前范围按标签、标签状态等条件筛选"),
                         ("Ctrl+Shift+T", "多选后批量移除标签，搜索时 Enter 只切换勾选"),
                         ("Alt+←  /  Alt+→", "后退或前进，保存筛选后可返回原目录"),
                         ("Ctrl+A / Shift / Ctrl", "全选、范围选择、逐项多选"),
@@ -625,6 +629,7 @@ impl Viewer {
             p.menu,
             Menu::Help
                 | Menu::RemoveTags
+                | Menu::TagScope
                 | Menu::Folder
                 | Menu::AddFolder
                 | Menu::Smart
@@ -645,7 +650,7 @@ impl Viewer {
             Menu::Manage(FolderRef::Smart(_)) => (208., 85.),
             Menu::Remove(_) => (408., 242.),
             Menu::Help => (556., HELP_HEIGHT),
-            Menu::RemoveTags => (488., 492.),
+            Menu::RemoveTags | Menu::TagScope => (488., 492.),
             Menu::Quick | Menu::Assign => (440., 480.),
             _ => (390., 212.),
         };
@@ -671,6 +676,8 @@ impl Viewer {
             .shadow_xl();
         if let Some(batch) = &p.tag_batch {
             panel = panel.child(batch.panel(height, window, self, cx));
+        } else if let Some(scope) = &p.tag_scope {
+            panel = panel.child(scope.panel(height, self, cx));
         } else if modal {
             panel = panel.child(self.dialog(p, height, cx));
         } else {

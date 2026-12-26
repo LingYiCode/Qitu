@@ -523,10 +523,7 @@ impl Viewer {
             .gap(px(5.))
             .rounded(px(5.))
             .aria_expanded(expanded)
-            .workspace_tip(
-                self,
-                "按标签状态、方向、评分、颜色或格式筛选    Ctrl+Shift+F",
-            )
+            .workspace_tip(self, "按标签、方向、评分、颜色或格式筛选    Ctrl+Shift+F")
             .text_color(rgb(fg))
             .when(expanded, |d| d.bg(rgb(t.hover)))
             .when(active, |d| d.bg(rgb(t.active)))

@@ -119,9 +119,7 @@ impl TagBatch {
         if !self.list.checked.is_empty() {
             order.push(&self.confirm);
         }
-        let current = order.iter().position(|f| f.is_focused(window)).unwrap_or(0);
-        let delta = if back { order.len() - 1 } else { 1 };
-        order[(current + delta) % order.len()].focus(window, cx);
+        tag_list::cycle(&order, back, window, cx);
     }
 }
 

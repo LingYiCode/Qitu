@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use gpui::{Role, Stateful, canvas, fill, uniform_list};
+use gpui::{Role, Stateful, uniform_list};
 use std::ops::Range;
 
-// Keep the scroll cue outside the rows' click targets, without shifting
-// either column when a search reduces the list to one page.
-const SCROLL_GUTTER: f32 = 8.;
 const VARIANT_NOTE: &str = "大小写、全半角等不同写法会一并移除。";
 
 fn coverage_column() -> Div {
@@ -113,7 +110,6 @@ impl TagBatch {
     }
 
     fn rows(&self, t: Theme, cx: &mut Context<Viewer>) -> Div {
-        let list = div().relative().w_full().flex_1().min_h_0();
         if self.list.visible.is_empty() {
             let empty = if self.loading {
                 "正在统计所选素材的标签…"
@@ -124,33 +120,12 @@ impl TagBatch {
             } else {
                 "没有匹配的标签"
             };
-            return list
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(rgb(t.muted))
-                .child(empty);
+            return tag_list::empty(t, empty);
         }
         let token = self.search.entity_id();
-        let scroll = self.scroll.0.borrow().base_handle.clone();
-        let indicator = canvas(
-            |_, _, _| (),
-            move |area, (), window, _| {
-                if let Some((top, length, _)) = scroll_thumb(&scroll) {
-                    let bar = Bounds {
-                        origin: point(area.left(), area.top() + px(top)),
-                        size: size(area.size.width, px(length)),
-                    };
-                    window.paint_quad(fill(bar, rgb(t.muted)).corner_radii(px(2.)));
-                }
-            },
-        )
-        .absolute()
-        .right(px(2.))
-        .top_0()
-        .bottom_0()
-        .w(px(4.));
-        list.child(
+        tag_list::rows(
+            t,
+            &self.scroll,
             uniform_list(
                 "batch-list",
                 self.list.visible.len(),
@@ -161,13 +136,8 @@ impl TagBatch {
                     };
                     range.map(|i| batch.row(i, t, cx)).collect()
                 }),
-            )
-            .size_full()
-            .min_w_0()
-            .pr(px(SCROLL_GUTTER))
-            .track_scroll(&self.scroll),
+            ),
         )
-        .child(indicator)
     }
 
     fn review_button(&self, t: Theme, cx: &mut Context<Viewer>) -> Stateful<Div> {
@@ -291,7 +261,7 @@ impl TagBatch {
         };
         let headings = div()
             .w_full()
-            .pr(px(SCROLL_GUTTER))
+            .pr(px(tag_list::SCROLL_GUTTER))
             .flex_none()
             .flex()
             .items_center()

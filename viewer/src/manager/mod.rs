@@ -178,6 +178,7 @@ enum Menu {
     Import,
     Sort,
     Filter,
+    TagScope,
     RemoveTags,
     Assign,
     Quick,
@@ -198,6 +199,7 @@ struct Popup {
     quick: quick::Quick,
     help_scroll: Option<ScrollHandle>,
     tag_batch: Option<Box<menus::TagBatch>>,
+    tag_scope: Option<Box<menus::TagScope>>,
 }
 
 pub struct Viewer {

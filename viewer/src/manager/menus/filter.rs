@@ -47,6 +47,14 @@ impl Viewer {
         if let Some(label) = tag {
             parts.push(label.to_owned());
         }
+        for (mode, names) in [("包含", &q.required_tags), ("排除", &q.excluded_tags)] {
+            match names.as_slice() {
+                [] => {}
+                [name] if name.trim().is_empty() => parts.push(format!("{mode}空白标签")),
+                [name] => parts.push(format!("{mode}「{name}」")),
+                _ => parts.push(format!("{mode} {} 个标签", names.len())),
+            }
+        }
         if let Some((_, name, _)) = SHAPES.iter().find(|(key, ..)| *key == q.shape) {
             parts.push(name.to_string());
         }
@@ -59,7 +67,8 @@ impl Viewer {
         if !q.color.is_empty() {
             parts.push(q.color.clone());
         }
-        (parts.join(" / "), tag)
+        let scoped = !q.required_tags.is_empty() || !q.excluded_tags.is_empty();
+        (parts.join(" / "), tag.or(scoped.then_some("标签")))
     }
 
     pub(in crate::app) fn clear_filters(&mut self, cx: &mut Context<Self>) {
@@ -127,7 +136,8 @@ impl Viewer {
             .mt(px(4.))
             .h(px(28.))
             .child(heading("标签状态"));
-        let tag_row = if let Some(present) = self.catalog.library().fixed_tag_state(q) {
+        let fixed = self.catalog.library().fixed_tag_state(q);
+        let tag_row = if let Some(present) = fixed {
             let state = if present {
                 "当前范围均有标签"
             } else {
@@ -157,13 +167,46 @@ impl Viewer {
                 )
                 .aria_description(help.clone())
                 .tooltip(tip(t, help))
-                .w(px(83.))
-                .gap(px(4.))
+                .w(px(68.))
+                .text_size(px(12.))
+                .gap(px(3.))
                 .when(active, |d| d.child(icon("check", 14., t.accent)))
                 .child(label)
             });
             tag_row.child(div().flex().gap(px(4.)).children(choices))
         };
+        let count = q.required_tags.len() + q.excluded_tags.len();
+        let tag_row = tag_row.when(fixed != Some(false) || count != 0, |d| {
+            let hint = if q.has_tags == Some(false) {
+                "应用具体标签会取消「无标签」筛选".to_string()
+            } else if count > 0 {
+                format!(
+                    "包含 {} 个标签，排除 {} 个标签",
+                    q.required_tags.len(),
+                    q.excluded_tags.len()
+                )
+            } else {
+                "在当前范围内包含或排除指定标签".to_string()
+            };
+            d.child(
+                self.button("select-tags", "选标签…", cx, |s, _, w, cx| {
+                    s.open_tag_scope(w, cx)
+                })
+                .tab_index(0)
+                .aria_description(hint.clone())
+                .tooltip(tip(t, hint))
+                .h(px(28.))
+                .w(px(74.))
+                .rounded(px(5.))
+                .border_1()
+                .border_color(rgb(if count > 0 { t.accent } else { t.edge }))
+                .focus_visible(move |d| d.border_color(rgb(t.ink)))
+                .when(count > 0, |d| d.bg(rgb(t.active)))
+                .text_size(px(12.))
+                .text_color(rgb(t.accent))
+                .child("选标签…"),
+            )
+        });
         let shapes = SHAPES.map(|(key, label, help)| {
             let active = q.shape == key;
             self.criterion(key, label, active, cx, move |q| toggle(&mut q.shape, key))

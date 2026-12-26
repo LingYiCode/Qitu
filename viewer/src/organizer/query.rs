@@ -17,6 +17,8 @@ const DAY: u64 = 86_400_000;
 
 #[cfg(test)]
 mod regression;
+#[cfg(test)]
+mod tag_scope;
 
 pub(super) fn normalize(text: &str) -> String {
     ComposingNormalizer::new_nfkc()
@@ -39,7 +41,10 @@ pub enum Sort {
 #[derive(Clone, Debug)]
 pub struct Query {
     pub text: String,
+    /// Sidebar navigation survives clearing the filters below.
     pub tags: Vec<String>,
+    pub required_tags: Vec<String>,
+    pub excluded_tags: Vec<String>,
     pub folder: String,
     pub smart: String,
     pub rating: u8,
@@ -64,6 +69,8 @@ impl Default for Query {
         Self {
             text: String::new(),
             tags: vec![],
+            required_tags: vec![],
+            excluded_tags: vec![],
             folder: String::new(),
             smart: String::new(),
             rating: 0,
@@ -86,6 +93,8 @@ impl Default for Query {
 impl Query {
     pub fn has_media_filters(&self) -> bool {
         self.has_tags.is_some()
+            || !self.required_tags.is_empty()
+            || !self.excluded_tags.is_empty()
             || self.rating != 0
             || !self.shape.is_empty()
             || !self.color.is_empty()
@@ -97,6 +106,8 @@ impl Query {
     pub fn without_media_filters(&self) -> Self {
         Self {
             has_tags: None,
+            required_tags: vec![],
+            excluded_tags: vec![],
             rating: 0,
             shape: String::new(),
             color: String::new(),
@@ -121,11 +132,28 @@ impl Query {
         } else {
             "all"
         };
-        let rules: Vec<_> = self.has_tags.into_iter().map(tag_rule).collect();
-        json!({"scope":scope,"folder":self.folder,"text":self.text,"tags":self.tags,"ext":self.ext,"shape":self.shape,
+        let rules: Vec<_> = self.tag_presence_rule().into_iter().collect();
+        let tags = merged_tags(&self.tags, &self.required_tags);
+        json!({"scope":scope,"folder":self.folder,"text":self.text,"tags":tags,"ext":self.ext,"shape":self.shape,
             "rating":self.rating,"minWidth":0,"minHeight":0,"color":self.color,"tolerance":self.tolerance,
-            "similar":self.similar,"field":"all","tagMode":"all","omitTags":[],"direct":false,"rules":rules,"match":"all"})
+            "similar":self.similar,"field":"all","tagMode":"all","omitTags":self.excluded_tags,"direct":false,"rules":rules,"match":"all"})
     }
+
+    fn tag_presence_rule(&self) -> Option<Value> {
+        self.has_tags
+            .filter(|&present| !present || self.required_tags.is_empty())
+            .map(tag_rule)
+    }
+}
+
+// v1 matches the original spellings. Preserve the order and even repeated
+// entries in saved arrays, adding only distinct new constraints.
+fn merged_tags<'a>(saved: &'a [String], extra: &'a [String]) -> Vec<&'a String> {
+    let mut seen: HashSet<_> = saved.iter().collect();
+    saved
+        .iter()
+        .chain(extra.iter().filter(|&tag| seen.insert(tag)))
+        .collect()
 }
 
 fn tag_rule(present: bool) -> Value {
@@ -246,6 +274,54 @@ pub(super) fn valid_filters(value: &Value) -> bool {
 }
 
 impl Filters {
+    fn refine_tags(&self, q: &Query, out: &mut Value) -> Result<(), &'static str> {
+        if !q.excluded_tags.is_empty() {
+            out["omitTags"] = json!(merged_tags(&self.omit_tags, &q.excluded_tags));
+        }
+        if q.required_tags.is_empty() {
+            return Ok(());
+        }
+        let mut saved = self.tags.as_slice();
+        // An empty v1 tags array imposes no restriction, including in exact mode.
+        match self.tag_mode.as_str() {
+            "" | "all" => {}
+            "any" | "exact" if saved.is_empty() => out["tagMode"] = json!("all"),
+            "exact" => {
+                let labels: HashSet<_> = saved.iter().collect();
+                if q.required_tags.iter().all(|t| labels.contains(t)) {
+                    return Ok(());
+                }
+                return Err(
+                    "原智能文件夹要求标签完全一致，无法再添加其他必含标签。请从原目录筛选。",
+                );
+            }
+            "any" => {
+                // (A OR B) AND A needs only A. Otherwise all remaining
+                // alternatives must be the same label to fit a flat AND.
+                let required: HashSet<_> = q.required_tags.iter().collect();
+                if saved.iter().any(|t| required.contains(t)) {
+                    saved = &[];
+                } else {
+                    let omitted: HashSet<_> =
+                        self.omit_tags.iter().chain(&q.excluded_tags).collect();
+                    let mut possible = saved.iter().filter(|&t| !omitted.contains(t));
+                    if let Some(first) = possible.next() {
+                        if possible.any(|t| t != first) {
+                            return Err(
+                                "原智能文件夹要求命中任一标签，无法同时保存其他必含标签。请从原目录筛选。",
+                            );
+                        }
+                        saved = std::slice::from_ref(first);
+                    }
+                }
+                out["tagMode"] = json!("all");
+            }
+            _ => return Err("无法读取原智能文件夹的标签条件。"),
+        }
+        out["tags"] = json!(merged_tags(saved, &q.required_tags));
+        Ok(())
+    }
+
     fn as_query(&self) -> Query {
         Query {
             text: self.text.clone(),
@@ -273,6 +349,8 @@ impl Filters {
 
 struct Test<'a> {
     q: &'a Query,
+    excluded: &'a [String],
+    excluded_set: Option<HashSet<&'a str>>,
     folders: Option<HashSet<&'a str>>,
     color: Option<Point>,
     terms: Option<Expression>,
@@ -290,6 +368,11 @@ impl<'a> Test<'a> {
             }
         });
         let terms = Expression::compile(&q.text);
+        // Long exclusion lists need only one lookup per asset label. Keep
+        // the common short lists allocation-free, including saved queries.
+        let excluded = more.map_or(&q.excluded_tags, |f| &f.omit_tags);
+        let excluded_set =
+            (excluded.len() > 8).then(|| excluded.iter().map(String::as_str).collect());
         let rules = more
             .into_iter()
             .flat_map(|f| &f.rules)
@@ -297,6 +380,8 @@ impl<'a> Test<'a> {
             .collect();
         Self {
             q,
+            excluded,
+            excluded_set,
             folders,
             terms,
             rules,
@@ -359,12 +444,19 @@ impl<'a> Test<'a> {
                 return false;
             }
         }
+        if !q.required_tags.iter().all(|t| a.tags.contains(t)) {
+            return false;
+        }
+        let excluded = match &self.excluded_set {
+            Some(set) => a.tags.iter().any(|t| set.contains(t.as_str())),
+            None => self.excluded.iter().any(|t| a.tags.contains(t)),
+        };
+        if excluded {
+            return false;
+        }
         if let Some(f) = self.more {
             let (w, h) = (a.entry.width, a.entry.height);
-            if (w as f64) < f.min_width
-                || (h as f64) < f.min_height
-                || f.omit_tags.iter().any(|t| a.tags.contains(t))
-            {
+            if (w as f64) < f.min_width || (h as f64) < f.min_height {
                 return false;
             }
             if !self.rules.is_empty() {
@@ -430,7 +522,7 @@ impl Library {
         if q.untagged {
             return Some(false);
         }
-        if !q.tags.is_empty() {
+        if !q.tags.is_empty() || !q.required_tags.is_empty() {
             return Some(true);
         }
         if q.smart.is_empty() {
@@ -488,14 +580,18 @@ impl Library {
         let base =
             Filters::deserialize(&parent.filters).map_err(|_| "无法读取原智能文件夹的条件。")?;
         let mut out = parent.filters.clone();
-        if !q.text.is_empty() {
-            if !base.text.is_empty()
-                && (base.text != q.text || !matches!(base.field.as_str(), "" | "all"))
-            {
-                return Err("原智能文件夹已有其他搜索条件，无法再叠加搜索词。");
+        base.refine_tags(q, &mut out)?;
+        if Expression::compile(&q.text).is_some() {
+            if Expression::compile(&base.text).is_some() {
+                if normalize(&base.text) != normalize(&q.text)
+                    || !matches!(base.field.as_str(), "" | "all")
+                {
+                    return Err("原智能文件夹已有其他搜索条件，无法再叠加搜索词。");
+                }
+            } else {
+                out["text"] = json!(q.text);
+                out["field"] = json!("all");
             }
-            out["text"] = json!(q.text);
-            out["field"] = json!("all");
         }
         for (field, old, new) in [
             ("shape", &base.shape, &q.shape),
@@ -520,7 +616,7 @@ impl Library {
         if f64::from(q.rating) > base.rating {
             out["rating"] = json!(q.rating);
         }
-        if let Some(present) = q.has_tags {
+        if let Some(rule) = q.tag_presence_rule() {
             if base.combine == "any" && base.rules.len() > 1 {
                 return Err("原智能文件夹包含多条“任一匹配”规则，无法再叠加保存标签状态。");
             }
@@ -533,7 +629,7 @@ impl Library {
             out["rules"]
                 .as_array_mut()
                 .ok_or("无法读取原智能文件夹的规则。")?
-                .push(tag_rule(present));
+                .push(rule);
             out["match"] = json!("all");
         }
         Ok(out)
@@ -571,6 +667,8 @@ impl Library {
                     .count();
                 return Ok(query.text.is_empty()
                     && query.tags.is_empty()
+                    && query.required_tags.is_empty()
+                    && query.excluded_tags.is_empty()
                     && !query.untagged
                     && query.has_tags.is_none()
                     && self.stable_after_edit(query));
@@ -1019,14 +1117,14 @@ mod tests {
     use std::{fs, path::PathBuf, sync::atomic::AtomicBool};
     use uuid::Uuid;
 
-    struct Temp(PathBuf);
+    pub(super) struct Temp(PathBuf);
     impl Drop for Temp {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
 
-    fn image_library() -> (Temp, Library) {
+    pub(super) fn image_library() -> (Temp, Library) {
         let temp = Temp(std::env::temp_dir().join(format!("qitu-query-{}", Uuid::new_v4())));
         fs::create_dir(&temp.0).unwrap();
         let mut library = Library::open_or_create(&temp.0).unwrap();
