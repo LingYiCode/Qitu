@@ -55,7 +55,7 @@ impl Viewer {
             palette: self.prefs.show_palette,
         };
         let count = self.catalog.visible.len();
-        if !self.layout.matches(count, width, options) {
+        if self.layout.needs_reflow(count, width, options) {
             if self.layout.width != width {
                 self.transition = None;
             }

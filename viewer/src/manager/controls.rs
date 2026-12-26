@@ -380,6 +380,7 @@ impl Viewer {
         }
         let previous = self.catalog.current();
         let rows = lib.query(&self.query);
+        self.layout.update_rows(&self.catalog.visible, &rows);
         self.catalog
             .replace_rows(rows, &mut self.selection, target, preserve);
         let current = self.catalog.current();
@@ -392,7 +393,6 @@ impl Viewer {
             self.info_scroll = ScrollHandle::new();
         }
         self.reveal = target.is_some() && !self.selection.is_empty();
-        self.layout = Layout::default();
         self.pin = None;
         self.transition = None;
         if current.is_none() {

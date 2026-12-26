@@ -62,7 +62,7 @@ impl LayoutOptions {
     }
 }
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Tile {
     pub x: f32,
     pub y: f32,
@@ -78,6 +78,7 @@ pub struct Layout {
     pub caption: f32,
     key: Option<LayoutOptions>,
     tallest: f32,
+    pending_reuse: bool,
 }
 
 impl Layout {
@@ -96,6 +97,27 @@ impl Layout {
         self.tiles.len() == count
             && self.width == width.max(1.)
             && self.key == Some(options.key(self.width))
+    }
+
+    // IDs and dimensions are stable within an open library. Opening or
+    // reloading starts with an empty previous slice, even for the same path.
+    pub fn update_rows(&mut self, previous: &[usize], next: &[usize]) {
+        if !previous.is_empty() && self.tiles.len() == next.len() && previous == next {
+            self.pending_reuse = true;
+        } else {
+            *self = Self::default();
+        }
+    }
+
+    // The viewport and display options are final only at measurement time.
+    // A rebuild used to discard all tiles: don't anchor to them if the layout
+    // also changed. An ordinary resize still needs the previous anchor.
+    pub fn needs_reflow(&mut self, count: usize, width: f32, options: LayoutOptions) -> bool {
+        let changed = !self.matches(count, width, options);
+        if std::mem::take(&mut self.pending_reuse) && changed {
+            *self = Self::default();
+        }
+        changed
     }
 
     pub fn reflow(
@@ -296,6 +318,145 @@ mod tests {
                     assert!(indices.contains(&i));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn unchanged_rows_preserve_geometry_until_a_regular_resize() {
+        let ids: Vec<_> = (0..128).collect();
+        for mode in MODES {
+            let style = options(mode, 12.);
+            let mut g = Layout::build(ids.len(), 814., style, |i| 0.4 + (i % 11) as f32 * 0.13);
+            let tiles = g.tiles.clone();
+            let top = tiles[64].y;
+            let anchor = g.anchor(top, 512., Some(64)).unwrap();
+            // Several edits may arrive before the next paint.
+            g.update_rows(&ids, &ids.clone());
+            g.update_rows(&ids, &ids);
+            assert!(!g.needs_reflow(ids.len(), 814., style));
+            assert_eq!(g.tiles, tiles);
+            assert_eq!(g.hit(tiles[64].x + 1., top + 1.), Some(64));
+            assert!(g.needs_reflow(ids.len(), 819., style));
+            assert_eq!(g.anchor(top, 512., Some(64)), Some(anchor));
+        }
+    }
+
+    #[test]
+    fn changed_order_count_or_library_release_old_geometry() {
+        let style = options(View::Masonry, 12.);
+        let ids = [0, 1, 2, 3, 4, 5];
+        let mut first = Layout::default();
+        first.update_rows(&ids, &ids);
+        assert!(first.needs_reflow(ids.len(), 814., style));
+        for (previous, next) in [
+            (&ids[..], &[0, 1, 3, 2, 4, 5][..]),
+            (&ids, &[0, 1, 2, 3, 4, 6]),
+            (&ids, &ids[..5]),
+            (&ids, &[0, 1, 2, 3, 4, 5, 6]),
+            (&ids, &[]),
+            (&[], &ids),
+        ] {
+            let mut g = Layout::build(ids.len(), 814., style, |_| 1.);
+            g.update_rows(&ids, &ids);
+            g.update_rows(previous, next);
+            assert!(g.tiles.is_empty());
+            assert!(g.needs_reflow(next.len(), 814., style));
+            assert!(g.anchor(12., 512., Some(0)).is_none());
+        }
+    }
+
+    #[test]
+    fn simultaneous_query_and_display_changes_do_not_reuse_an_old_anchor() {
+        let ids: Vec<_> = (0..128).collect();
+        let style = options(View::Masonry, 12.);
+        for (width, next) in [
+            (836., style),
+            (
+                814.,
+                LayoutOptions {
+                    mode: View::Grid,
+                    ..style
+                },
+            ),
+            (
+                814.,
+                LayoutOptions {
+                    density: 275.,
+                    ..style
+                },
+            ),
+            (814., LayoutOptions { gap: 8., ..style }),
+            (
+                814.,
+                LayoutOptions {
+                    captions: false,
+                    ..style
+                },
+            ),
+            (
+                814.,
+                LayoutOptions {
+                    palette: true,
+                    ..style
+                },
+            ),
+        ] {
+            let mut g = Layout::build(ids.len(), 814., style, |_| 1.);
+            g.update_rows(&ids, &ids);
+            assert!(g.needs_reflow(ids.len(), width, next));
+            assert!(g.anchor(128., 512., None).is_none());
+            g.reflow(ids.len(), width, next, |_| 1.);
+            assert!(g.matches(ids.len(), width, next));
+            assert!(g.anchor(128., 512., None).is_some());
+        }
+    }
+
+    #[test]
+    #[ignore = "cargo test --release --locked --bin Qitu benchmark_rebuild_layout -- --ignored --nocapture"]
+    fn benchmark_rebuild_layout() {
+        use std::{hint::black_box, time::Instant};
+        const COUNT: usize = 100_000;
+        let ids: Vec<_> = (0..COUNT).map(|i| i * 397 % COUNT).collect();
+        let next = ids.clone();
+        let sizes: Vec<_> = (0..COUNT as u32)
+            .map(|i| (300 + i * 997 % 4800, 280 + i * 41 % 3200))
+            .collect();
+        let aspect = |i: usize| {
+            let (w, h) = sizes[next[i]];
+            w.max(1) as f32 / h.max(1) as f32
+        };
+        for mode in MODES {
+            let style = options(mode, 12.);
+            let mut g = Layout::build(COUNT, 1024., style, aspect);
+            let expected = g.tiles.clone();
+            let mut samples = [Vec::new(), Vec::new()];
+            for turn in 0..21 {
+                for k in [turn % 2, 1 - turn % 2] {
+                    // Measure identical query results through the gallery layout
+                    // step. Exclude the search, rendering and equality oracle.
+                    let start = Instant::now();
+                    let reflow = if k == 0 {
+                        g = Layout::default();
+                        !g.matches(COUNT, 1024., style)
+                    } else {
+                        g.update_rows(black_box(&ids), black_box(&next));
+                        g.needs_reflow(COUNT, 1024., style)
+                    };
+                    if reflow {
+                        g.reflow(COUNT, 1024., style, aspect);
+                    }
+                    black_box(&g);
+                    samples[k].push(start.elapsed());
+                    assert!(g.tiles == expected);
+                }
+            }
+            for times in &mut samples {
+                times.sort_unstable();
+            }
+            println!(
+                "10 万项 {mode:?} 相同结果 · 21 轮交替布局中位数 重排 {:.2?} 复用 {:.2?}",
+                samples[0][10], samples[1][10]
+            );
         }
     }
 
