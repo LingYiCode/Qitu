@@ -2,7 +2,7 @@
 use super::*;
 use entry::Intent;
 use gpui::PathPromptOptions;
-use std::sync::Mutex;
+use std::{path::Path, sync::Mutex};
 
 #[derive(Default)]
 pub(super) struct PreferenceWriter {
@@ -40,6 +40,26 @@ pub(super) enum Destination {
     Personal,
     Existing(PathBuf),
     Create(PathBuf),
+}
+
+impl Destination {
+    fn load(
+        self,
+        active_demo: Option<&Path>,
+        cancel: &AtomicBool,
+    ) -> Result<(Library, Option<demo::DemoDir>), String> {
+        let root = match self {
+            Self::Demo => return demo::open(cancel).map(|(lib, dir)| (lib, Some(dir))),
+            Self::Personal => Library::default_path()?,
+            Self::Create(path) => path,
+            Self::Existing(path) => {
+                demo::check_destination(active_demo, &path)?;
+                return Ok((Library::reopen(&path)?, None));
+            }
+        };
+        demo::check_destination(active_demo, &root)?;
+        Ok((Library::open_or_create(&root)?, None))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -193,6 +213,12 @@ impl Viewer {
         self.gif.clear(cx);
         self.popup = None;
         self.notice = None;
+        let active_demo = self.demo.as_ref().map(demo::DemoDir::path);
+        let retry = if matches!(target, Destination::Create(_)) {
+            Picker::Create
+        } else {
+            Picker::Open
+        };
         let attempted = match &target {
             Destination::Existing(path) | Destination::Create(path) => Some(path.clone()),
             _ => None,
@@ -212,14 +238,7 @@ impl Viewer {
             let stopped = cancel.clone();
             let result = executor
                 .spawn(async move {
-                    let (lib, dir) = match target {
-                        Destination::Demo => {
-                            demo::open(&stopped).map(|(lib, dir)| (lib, Some(dir)))?
-                        }
-                        Destination::Personal => (Library::open_default()?, None),
-                        Destination::Create(root) => (Library::open_or_create(&root)?, None),
-                        Destination::Existing(root) => (Library::reopen(&root)?, None),
-                    };
+                    let (lib, dir) = target.load(active_demo.as_deref(), &stopped)?;
                     let counts = lib.counts();
                     let formats = formats(&lib);
                     let rows = quick::folder_rows(&lib.folders);
@@ -260,7 +279,7 @@ impl Viewer {
                             s.import(files, migration, cx);
                         }
                     }
-                    Err(error) => s.entry_error(attempted, error, Picker::Open, cx),
+                    Err(error) => s.entry_error(attempted, error, retry, cx),
                 }
                 cx.notify();
             });
@@ -406,6 +425,7 @@ impl Viewer {
         });
         let executor = cx.background_executor().clone();
         let folder = self.query.folder.clone();
+        let active_demo = self.demo.as_ref().map(demo::DemoDir::path);
         cx.spawn(async move |weak, cx| {
             let (progress, updates) = async_channel::bounded(1);
             let worker = executor.spawn(async move {
@@ -440,9 +460,11 @@ impl Viewer {
                             )
                         })
                     }
-                    Operation::Export(ids, path) => lib
-                        .export(&ids, &path, &cancel, report)
-                        .map(|n| format!("已导出 {n} 个原文件")),
+                    Operation::Export(ids, path) => {
+                        demo::check_destination(active_demo.as_deref(), &path)
+                            .and_then(|()| lib.export(&ids, &path, &cancel, report))
+                            .map(|n| format!("已导出 {n} 个原文件"))
+                    }
                     Operation::Undo => lib.undo().map(|_| "已撤销上一步".to_string()),
                     Operation::Move(id, parent) => lib
                         .move_folder(&id, &parent)
@@ -673,6 +695,61 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_demo_is_not_a_persistent_destination() {
+        use qitu_view::organizer::LibraryLocation;
+
+        let cancel = AtomicBool::new(false);
+        let (library, dir) = demo::open(&cancel).unwrap();
+        let outer = dir.path();
+        let active = Some(outer.as_path());
+        for path in [&outer, &library.root, &library.root.join("qitu.json")] {
+            let LibraryLocation::Qitu(root) = Library::detect(path).unwrap() else {
+                panic!("expected a library");
+            };
+            assert!(Destination::Existing(root).load(active, &cancel).is_err());
+        }
+        let thumbnails = library.root.join("thumbnails");
+        let missing = outer.join("尚未创建");
+        for path in [&outer, &library.root, &thumbnails, &missing] {
+            assert!(demo::check_destination(active, path).is_err());
+            assert!(
+                Destination::Create(path.to_owned())
+                    .load(active, &cancel)
+                    .is_err()
+            );
+        }
+        assert!(!missing.exists());
+        assert!(!thumbnails.join("Qitu.library").exists());
+        assert!(Library::reopen(&library.root).is_ok());
+        #[cfg(windows)]
+        {
+            let upper = outer.with_file_name(outer.file_name().unwrap().to_ascii_uppercase());
+            assert!(demo::check_destination(active, &upper.join("qitu.library")).is_err());
+        }
+    }
+
+    #[test]
+    fn copied_demo_and_same_named_user_folders_remain_available() {
+        let cancel = AtomicBool::new(false);
+        let (original, dir) = demo::open(&cancel).unwrap();
+        let outer = dir.path();
+        let active = Some(outer.as_path());
+        let (_, elsewhere) = demo::open(&cancel).unwrap();
+        let parent = elsewhere.path().join(outer.file_name().unwrap());
+        assert!(demo::check_destination(active, &elsewhere.path()).is_ok());
+        let (ordinary, _) = Destination::Create(parent).load(active, &cancel).unwrap();
+        assert!(ordinary.assets.is_empty());
+        for name in ["qitu.json", "index/full-0000000001.json"] {
+            std::fs::copy(original.root.join(name), ordinary.root.join(name)).unwrap();
+        }
+        let (opened, temporary) = Destination::Existing(ordinary.root)
+            .load(active, &cancel)
+            .unwrap();
+        assert!(temporary.is_none());
+        assert_eq!(opened.assets.len(), original.assets.len());
+    }
 
     #[test]
     fn export_picker_never_adopts_another_selection_or_reopened_library() {

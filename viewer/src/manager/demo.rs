@@ -16,10 +16,44 @@ const INDEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/sample-index.json
 // Constructed only after create_dir succeeds. A dropped/canceled task cannot
 // remove a pre-existing folder or the user's real library.
 pub struct DemoDir(PathBuf);
+impl DemoDir {
+    pub(super) fn path(&self) -> PathBuf {
+        self.0.clone()
+    }
+}
+
 impl Drop for DemoDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+// Run on the worker before creating anything. Compare the actual directory
+// we own, not the library ID or a filename pattern: copies are ordinary libraries.
+// Canonical paths are for comparison only. Pass the original paths through the
+// store's usual symlink and reparse-point checks.
+pub(super) fn check_destination(active: Option<&Path>, target: &Path) -> Result<(), String> {
+    let Some(active) = active else {
+        return Ok(());
+    };
+    let error = "无法核对所选位置，请检查目录权限后重试。";
+    let active = active.canonicalize().map_err(|_| error)?;
+    let target = std::path::absolute(target).map_err(|_| error)?;
+    // Creation can target a directory that does not exist yet.
+    for ancestor in target.ancestors() {
+        let existing = match ancestor.canonicalize() {
+            Ok(path) => path,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(error.into()),
+        };
+        if existing.ancestors().any(|p| {
+            p == active || cfg!(windows) && p.as_os_str().eq_ignore_ascii_case(active.as_os_str())
+        }) {
+            return Err("示例库的临时目录会在退出示例时清理，请选择其他位置。".into());
+        }
+        return Ok(());
+    }
+    Err(error.into())
 }
 
 fn write(root: &Path, path: &str, data: &[u8]) -> Result<(), String> {
