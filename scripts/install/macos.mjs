@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { releaseChannel } from '../verify-release.mjs';
+import { releaseChannel } from '../release-channel.mjs';
 
 const identifier = 'io.github.LingYiCode.Qitu';
 const minimum = '13.0';

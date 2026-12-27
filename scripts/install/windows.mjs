@@ -5,7 +5,7 @@ import { copyFile, lstat, mkdtemp, open, rename, rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
-import { releaseChannel } from '../verify-release.mjs';
+import { releaseChannel } from '../release-channel.mjs';
 
 const testUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const script = fileURLToPath(new URL('windows.nsi', import.meta.url));

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { chmod, lstat, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { releaseChannel } from '../verify-release.mjs';
+import { releaseChannel } from '../release-channel.mjs';
 
 const name = 'Qitu-Linux-x86_64';
 const files = [

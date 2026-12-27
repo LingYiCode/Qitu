@@ -5,17 +5,11 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { appendFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { checkArchive, installerHeader } from './install/linux.mjs';
+import { releaseChannel } from './release-channel.mjs';
 import { sources } from './sources.mjs';
 
-export function releaseChannel(tag) {
-  const number = '(?:0|[1-9][0-9]*)';
-  const item = `(?:${number}|[0-9]*[a-zA-Z-][a-zA-Z0-9-]*)`;
-  const pre = `(-${item}(?:\\.${item})*)?`;
-  const metadata = '(?:\\+[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)*)?';
-  const version = new RegExp(`^v${number}\\.${number}\\.${number}${pre}${metadata}$`).exec(tag);
-  if (!version) return 'none';
-  return version[1] ? 'prerelease' : 'stable';
-}
+export { releaseChannel };
 
 async function packageVersions() {
   // Ask Cargo for the value compiled into the About dialog. No dependency
@@ -124,7 +118,6 @@ async function checkWindows(dir, readme) {
 }
 
 async function checkLinux(dir, readme, version) {
-  const { checkArchive, installerHeader } = await import('./install/linux.mjs');
   const setup = await readFile(join(dir, 'Qitu-Linux-x86_64-Setup.run'));
   const start = setup.indexOf(Buffer.from([0x1f, 0x8b, 0x08]));
   assert(start > 0, '找不到 Linux 安装包内容');

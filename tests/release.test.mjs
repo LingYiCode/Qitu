@@ -1,11 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 import {
   checkWindowsImports,
   releaseChannel,
   verifyReleaseRef,
 } from '../scripts/verify-release.mjs';
+
+test('installer modules load independently of the release verifier', async () => {
+  const verifier = new URL('../scripts/verify-release.mjs', import.meta.url).href;
+  const hook = registerHooks({
+    resolve(specifier, context, next) {
+      const result = next(specifier, context);
+      assert.notEqual(result.url, verifier, 'installer depends on the release verifier');
+      return result;
+    },
+  });
+  try {
+    // Bypass the module cache even if the verifier already loaded the installer.
+    for (const platform of ['linux', 'macos', 'windows'])
+      await import(`../scripts/install/${platform}.mjs?standalone`);
+  } finally {
+    hook.deregister();
+  }
+});
 
 test('PE verification checks versioned VC runtime imports, ignoring unrelated text and system DLLs', () => {
   const system = [
