@@ -264,6 +264,8 @@ impl Render for Viewer {
             }
             self.workspace(window, cx).into_any_element()
         };
+        self.images
+            .load_requested(|id| self.catalog.entry(id), window, cx);
         let release =
             |s: &mut Viewer, e: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Viewer>| {
                 if s.panel_drag.is_some() {
@@ -283,6 +285,9 @@ impl Render for Viewer {
             .text_color(rgb(t.ink))
             .bg(rgb(t.bg))
             .track_focus(&self.focus)
+            // A slider press can land on the same integer as the last zoom.
+            .capture_any_mouse_down(cx.listener(|s, _, _, _| s.wheel_zoom = None))
+            .on_modifiers_changed(cx.listener(|s, _, _, _| s.wheel_zoom = None))
             .on_key_down(cx.listener(Self::key))
             .on_key_up(cx.listener(Self::key_up))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, w, cx| s.dropped(paths.paths(), w, cx)))

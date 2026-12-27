@@ -12,10 +12,7 @@ use gpui::{
 };
 use icons::{Icons, Theme, icon};
 use input::{Input, InputEvent};
-use qitu_view::{
-    decode::THUMB_EDGE,
-    organizer::{Asset, Counts, Edit, Item, Library, Preferences, Query, Sort},
-};
+use qitu_view::organizer::{Asset, Counts, Edit, Item, Library, Preferences, Query, Sort};
 use std::{
     collections::BTreeSet,
     path::PathBuf,
@@ -256,6 +253,7 @@ pub struct Viewer {
     reveal: bool,
     canvas: Bounds<f32>,
     scroll_drag: Option<f32>,
+    wheel_zoom: Option<gallery::WheelZoom>,
     pin: Option<(usize, f32, f32)>,
     slider: bool,
     transition: Option<gallery::Transition>,
@@ -347,6 +345,7 @@ impl Viewer {
             reveal: false,
             canvas: Bounds::default(),
             scroll_drag: None,
+            wheel_zoom: None,
             pin: None,
             slider: false,
             transition: None,
@@ -406,6 +405,7 @@ impl Viewer {
         });
         cx.observe_window_visibility(window, |s, visibility, _, cx| {
             if !visibility.is_visible() {
+                s.wheel_zoom = None;
                 s.gif.pause();
                 cx.notify();
             }
@@ -425,6 +425,7 @@ impl Viewer {
                 }
                 s.slider = false;
                 s.scroll_drag = None;
+                s.wheel_zoom = None;
             }
             cx.notify();
         })

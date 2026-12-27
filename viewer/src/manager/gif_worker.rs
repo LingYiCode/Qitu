@@ -65,15 +65,15 @@ impl GifWorker {
                         let Some((picture, delay)) = next else {
                             return Ok(None);
                         };
-                        let image =
-                            Frame::new(picture.bgra, true, &cancel).ok_or(Failure::Cancelled)?;
+                        let (image, width, height) = Frame::from_picture(picture, true, &cancel)
+                            .ok_or(Failure::Cancelled)?;
                         number += 1;
                         Ok(Some(GifFrame {
                             image,
                             delay,
                             number,
-                            width: picture.width,
-                            height: picture.height,
+                            width,
+                            height,
                         }))
                     });
                     let end = !matches!(next, Ok(Some(_)));

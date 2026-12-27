@@ -222,7 +222,6 @@ impl Viewer {
         let mut body=div().size_full().flex().flex_col().px(px(24.)).child(header)
             .child(div().text_color(rgb(t.muted)).text_size(px(12.)).mb(px(14.)).child("根据画面指纹、主色和宽高比列出候选。仅检查有分析数据的图片，不自动移除素材。"));
         if let Some(ids) = pair {
-            self.images.prioritize(&ids);
             let panels = ids.map(|id| {
                 let photo = self.thumbnail(id, width, height, false, window, cx);
                 let item = self.catalog.asset(id);

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+mod conversion;
+
 use super::extend;
 use crate::frame::{BORDER, Frame, TILE};
 use image::{Rgba, RgbaImage};

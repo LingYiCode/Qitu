@@ -3,7 +3,7 @@
 use gpui::{
     App, Bounds, ContentMask, Div, Pixels, RenderImage, Window, canvas, div, point, prelude::*, px,
 };
-use image::RgbaImage;
+use qitu_view::decode::Picture;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -49,20 +49,45 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn new(mut raw: RgbaImage, full: bool, cancel: &AtomicBool) -> Option<Arc<Self>> {
-        let (width, height) = raw.dimensions();
+    fn prepare(picture: &mut Picture, cancel: &AtomicBool) -> Option<()> {
         // The upload copy is still contiguous here, including across tile seams.
-        alpha::extend(&mut raw, || cancel.load(Ordering::Relaxed))?;
-        let parts = tiles::split(raw, full, cancel, |x, y, buffer| Piece {
+        if picture.needs_alpha_edges {
+            alpha::extend(&mut picture.bgra, || cancel.load(Ordering::Relaxed))
+        } else {
+            (!cancel.load(Ordering::Relaxed)).then_some(())
+        }
+    }
+
+    pub fn from_picture(
+        mut picture: Picture,
+        full: bool,
+        cancel: &AtomicBool,
+    ) -> Option<(Arc<Self>, u32, u32)> {
+        Self::prepare(&mut picture, cancel)?;
+        let (width, height) = picture.bgra.dimensions();
+        let parts = tiles::split(picture.bgra, full, cancel, |x, y, buffer| Piece {
             x,
             y,
             image: Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])),
         })?;
-        Some(Arc::new(Self {
+        let frame = Arc::new(Self {
             width,
             height,
             parts,
-        }))
+        });
+        Some((frame, picture.width, picture.height))
+    }
+
+    #[cfg(test)]
+    pub fn new(bgra: image::RgbaImage, full: bool, cancel: &AtomicBool) -> Option<Arc<Self>> {
+        let (width, height) = bgra.dimensions();
+        let picture = Picture {
+            bgra,
+            width,
+            height,
+            needs_alpha_edges: true,
+        };
+        Self::from_picture(picture, full, cancel).map(|(frame, _, _)| frame)
     }
 
     pub fn thumbnail(&self) -> Arc<RenderImage> {

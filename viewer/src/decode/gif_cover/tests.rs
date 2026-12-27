@@ -1,13 +1,114 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use crate::decode::{finish, load_bytes, tests::Input};
-use image::{GenericImageView, ImageFormat, metadata::Orientation};
+use crate::decode::{load_bytes, tests::Input};
+use image::{ImageFormat, imageops};
 use std::{
     borrow::Cow,
     io::{self, BufReader, Cursor},
     sync::Arc,
     time::Instant,
 };
+
+mod benchmark;
+
+fn indexed(
+    canvas: (u16, u16),
+    (left, top, width, height): (u16, u16, u16, u16),
+    transparent: Option<u8>,
+    indices: &[u8],
+) -> Vec<u8> {
+    let palette = [255, 255, 255, 26, 141, 181, 255, 0, 0, 0, 0, 0];
+    let mut data = Vec::new();
+    let mut encoder = gif::Encoder::new(&mut data, canvas.0, canvas.1, &palette).unwrap();
+    encoder
+        .write_frame(&gif::Frame {
+            left,
+            top,
+            width,
+            height,
+            transparent,
+            buffer: Cow::Borrowed(indices),
+            ..Default::default()
+        })
+        .unwrap();
+    drop(encoder);
+    data
+}
+
+#[test]
+fn white_edges_ignore_transparent_blue_and_the_clear_canvas() {
+    let cancel = AtomicBool::new(false);
+    for (left, row, transparent, old) in [
+        (0, &[0, 1][..], Some(1), [141, 198, 218, 128]),
+        (1, &[0][..], None, [128, 128, 128, 128]),
+    ] {
+        let data = indexed((2, 1), (left, 0, row.len() as u16, 1), transparent, row);
+        let src = image::load_from_memory_with_format(&data, ImageFormat::Gif)
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(imageops::thumbnail(&src, 1, 1)[(0, 0)].0, old);
+        let result = decode(data.as_slice(), 1, &cancel).unwrap();
+        assert_eq!(result.bgra[(0, 0)].0, [255, 255, 255, 128]);
+        assert_eq!(result.bgra, reference(&data, 1));
+    }
+}
+
+#[test]
+fn entirely_clear_cells_keep_hidden_rgb_while_mixed_cells_use_visible_colors() {
+    let cancel = AtomicBool::new(false);
+    for (left, row, expected) in [
+        (0, &[1, 1, 1, 1][..], [181, 141, 26, 0]),
+        (2, &[1, 1][..], [91, 71, 13, 0]),
+        (0, &[0, 1, 2, 1][..], [128, 128, 255, 128]),
+        (2, &[0, 2][..], [128, 128, 255, 128]),
+        (5, &[0, 2][..], [0; 4]),
+    ] {
+        let data = indexed((4, 1), (left, 0, row.len() as u16, 1), Some(1), row);
+        let result = decode(data.as_slice(), 1, &cancel).unwrap();
+        assert_eq!(result.bgra[(0, 0)].0, expected);
+        assert_eq!(result.bgra, reference(&data, 1));
+    }
+}
+
+#[test]
+fn opaque_covers_stay_byte_exact_and_weighted_gifs_match_equivalent_pngs() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let indices: Vec<_> = (0..(91 * 41)).map(|i| ((i + i / 11) % 4) as u8).collect();
+    for transparent in [None, Some(1)] {
+        let data = indexed((91, 41), (0, 0, 91, 41), transparent, &indices);
+        let src = image::load_from_memory_with_format(&data, ImageFormat::Gif)
+            .unwrap()
+            .into_rgba8();
+        let mut png = Cursor::new(Vec::new());
+        src.write_to(&mut png, ImageFormat::Png).unwrap();
+        for edge in [1, 3, 17, 45, 51, 89, 91] {
+            let gif = decode(data.as_slice(), edge, &cancel).unwrap();
+            let rgba = load_bytes(png.get_ref().clone(), edge, &cancel).unwrap();
+            assert_eq!(gif.bgra, reference(&data, edge));
+            assert_eq!(gif.bgra, rgba.bgra);
+            if transparent.is_none() {
+                let (w, h) = gif.bgra.dimensions();
+                let mut old = imageops::thumbnail(&src, w, h);
+                for p in old.pixels_mut() {
+                    p.0.swap(0, 2);
+                }
+                assert_eq!(gif.bgra, old);
+            }
+        }
+    }
+}
+
+#[test]
+fn single_cell_covers_do_not_overflow_at_twenty_megapixels() {
+    let pixels = 20_000_000u64;
+    let mut cell = Cell {
+        visible: pixels - 1,
+        color: [255 * (pixels - 1); 3],
+        ..Cell::default()
+    };
+    cell.add(Rgba([255; 4]));
+    assert_eq!(cell.average(pixels as u32), Rgba([255; 4]));
+}
 
 fn sample(
     canvas: (u16, u16),
@@ -48,19 +149,52 @@ fn sample(
     data
 }
 
-// Former full-canvas decoder. Keep this oracle out of the production binary.
-fn reference(data: &[u8], edge: u32) -> Picture {
-    let image = image::load_from_memory_with_format(data, ImageFormat::Gif).unwrap();
-    let dimensions = image.dimensions();
-    finish(
-        image,
-        dimensions,
-        Orientation::NoTransforms,
-        edge,
-        false,
-        &AtomicBool::new(false),
-    )
-    .unwrap()
+// Independent full-canvas oracle. Let image decode offsets, interlacing,
+// palette and alpha. Use its original thumbnail for coverage and hidden
+// color, and floating point source weights for visible RGB.
+fn reference(data: &[u8], edge: u32) -> RgbaImage {
+    let src = image::load_from_memory_with_format(data, ImageFormat::Gif)
+        .unwrap()
+        .into_rgba8();
+    let longest = src.width().max(src.height());
+    let fit = |v| {
+        (f64::from(v) * f64::from(edge) / f64::from(longest))
+            .round()
+            .max(1.) as u32
+    };
+    let mut result = if longest > edge {
+        let (w, h) = (fit(src.width()), fit(src.height()));
+        let dx = src.width() as f32 / w as f32;
+        let dy = src.height() as f32 / h as f32;
+        let mut result = imageops::thumbnail(&src, w, h);
+        for (x, y, p) in result.enumerate_pixels_mut() {
+            let left = x as f32 * dx;
+            let top = y as f32 * dy;
+            let mut sums = [0.; 3];
+            let mut weight = 0.;
+            for j in top.ceil() as u32..((top + dy).ceil() as u32).min(src.height()) {
+                for i in left.ceil() as u32..((left + dx).ceil() as u32).min(src.width()) {
+                    let rgba = src[(i, j)].0;
+                    weight += f64::from(rgba[3]);
+                    for (sum, value) in sums.iter_mut().zip(rgba) {
+                        *sum += f64::from(value) * f64::from(rgba[3]);
+                    }
+                }
+            }
+            if weight > 0. {
+                for (v, sum) in p.0.iter_mut().zip(sums) {
+                    *v = (sum / weight).round() as u8;
+                }
+            }
+        }
+        result
+    } else {
+        src
+    };
+    for p in result.pixels_mut() {
+        p.0.swap(0, 2);
+    }
+    result
 }
 
 #[test]
@@ -87,7 +221,7 @@ fn indexed_covers_match_image_for_transparency_local_colors_interlace_and_clippi
                     ] {
                         assert_eq!((actual.width, actual.height), (11, 13));
                         assert_eq!(
-                            actual.bgra, expected.bgra,
+                            actual.bgra, expected,
                             "{patch:?} {local} {interlaced} {edge}"
                         );
                     }
@@ -101,10 +235,10 @@ fn indexed_covers_match_image_for_transparency_local_colors_interlace_and_clippi
 fn clipped_cells_match_image_at_fractional_boundaries_and_interlaced_edges() {
     let cancel = AtomicBool::new(false);
     let boundary = sample((16, 16), (8, 8, 1, 1), false, false, &[]);
-    let expected = reference(&boundary, 14).bgra;
+    let expected = reference(&boundary, 14);
     // Both axes of output (6,6) include source coordinate 8. Rounding
     // shared integer boundaries would discard this pixel from that cell.
-    assert_eq!(expected[(6, 6)][3], 64);
+    assert_eq!(expected[(6, 6)].0, [61, 41, 21, 64]);
     assert_eq!(
         decode(boundary.as_slice(), 14, &cancel).unwrap().bgra,
         expected
@@ -117,7 +251,7 @@ fn clipped_cells_match_image_at_fractional_boundaries_and_interlaced_edges() {
             let actual = decode(data.as_slice(), edge, &cancel).unwrap();
             assert_eq!(
                 actual.bgra,
-                reference(&data, edge).bgra,
+                reference(&data, edge),
                 "{width}×{height} -> {edge}"
             );
         }
@@ -146,7 +280,9 @@ fn a_sparse_cover_keeps_the_logical_canvas_at_the_pixel_and_side_limits() {
             (picture.width, picture.height),
             (u32::from(width), u32::from(height))
         );
-        assert_eq!(picture.bgra[(0, 0)], Rgba([0; 4]));
+        // One visible pixel still determines RGB even if the final 8-bit
+        // alpha rounds down to zero, matching the RGBA8 downsampler.
+        assert_eq!(picture.bgra[(0, 0)], Rgba([61, 41, 21, 0]));
     }
 }
 
@@ -168,7 +304,7 @@ fn cover_skips_large_extensions_and_cancels_between_blocks() {
     );
     let cancel = AtomicBool::new(false);
     let actual = decode(Cursor::new(&data), 8, &cancel).unwrap();
-    assert_eq!(actual.bgra, reference(&data, 8).bgra);
+    assert_eq!(actual.bgra, reference(&data, 8));
     let interrupted = BufReader::new(CancelOnRead(&cancel, &data));
     assert_eq!(
         decode(interrupted, 8, &cancel).unwrap_err(),
@@ -219,13 +355,13 @@ fn benchmark_gif_cover() {
                     let cover = if k == 0 {
                         reference(&data, edge)
                     } else {
-                        decode(data.as_slice(), edge, &cancel).unwrap()
+                        decode(data.as_slice(), edge, &cancel).unwrap().bgra
                     };
                     samples[k].push(start.elapsed());
                     if let Some(previous) = &expected {
-                        assert_eq!(&cover.bgra, previous);
+                        assert_eq!(&cover, previous);
                     } else {
-                        expected = Some(cover.bgra);
+                        expected = Some(cover);
                     }
                 }
             }
@@ -234,7 +370,7 @@ fn benchmark_gif_cover() {
                 times[times.len() / 2]
             });
             eprintln!(
-                "GIF 4096², patch {width}×{height}, edge {edge}, 5 alternating rounds, median decode {before:?} -> {after:?}"
+                "GIF 4096², patch {width}×{height}, edge {edge}, 5 alternating rounds, full-canvas reference {before:?}, indexed decode {after:?}"
             );
         }
     }

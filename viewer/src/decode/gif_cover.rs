@@ -47,9 +47,48 @@ fn spans(input: u32, output: u32, origin: u32, extent: usize) -> impl Iterator<I
     })
 }
 
+// GIF alpha is binary. Count visible samples instead of multiplying each
+// channel by 255, and retain hidden color only for entirely clear cells.
+// The 20 MP → 1 px case needs more than 32 bits even for an 8-bit sum.
+#[derive(Default)]
+struct Cell {
+    visible: u64,
+    color: [u64; 3],
+    hidden: [u64; 3],
+}
+
+impl Cell {
+    fn add(&mut self, Rgba([b, g, r, a]): Rgba<u8>) {
+        let channels = if a == 0 {
+            &mut self.hidden
+        } else {
+            self.visible += 1;
+            &mut self.color
+        };
+        channels[0] += u64::from(b);
+        channels[1] += u64::from(g);
+        channels[2] += u64::from(r);
+    }
+
+    fn average(self, samples: u32) -> Rgba<u8> {
+        let count = u64::from(samples);
+        let (sums, weight) = if self.visible == 0 {
+            (self.hidden, count)
+        } else {
+            (self.color, self.visible)
+        };
+        let [b, g, r] = if weight.is_power_of_two() {
+            sums.map(|v| ((v + weight / 2) >> weight.trailing_zeros()) as u8)
+        } else {
+            sums.map(|v| ((v + weight / 2) / weight) as u8)
+        };
+        // Transparent margins outside the patch contribute to area only.
+        let a = ((255 * self.visible + count / 2) / count) as u8;
+        Rgba([b, g, r, a])
+    }
+}
+
 impl Cover {
-    // Skip whole transparent margins instead of visiting every logical
-    // pixel. The denominator still includes those zeroes at patch edges.
     fn thumbnail(&self, w: u32, h: u32, cancel: &AtomicBool) -> Result<RgbaImage, Failure> {
         let mut image = RgbaImage::new(w, h);
         let columns: Vec<_> = spans(self.size.0, w, self.left, self.stride).collect();
@@ -63,20 +102,17 @@ impl Cover {
                     *pixel = self.colors[self.indices[offsets[0] + col.patch.start] as usize];
                     continue;
                 }
-                let mut sums = [count / 2; 4];
-                for &offset in offsets {
+                let mut cell = Cell::default();
+                for (line_no, &offset) in offsets.iter().enumerate() {
+                    if offsets.len() >= 64 && line_no.is_multiple_of(64) {
+                        checked(cancel)?;
+                    }
                     let line = &self.indices[offset + col.patch.start..offset + col.patch.end];
                     for &index in line {
-                        for (sum, value) in sums.iter_mut().zip(self.colors[index as usize].0) {
-                            *sum += u32::from(value);
-                        }
+                        cell.add(self.colors[index as usize]);
                     }
                 }
-                pixel.0 = if count.is_power_of_two() {
-                    sums.map(|v| (v >> count.trailing_zeros()) as u8)
-                } else {
-                    sums.map(|v| (v / count) as u8)
-                };
+                *pixel = cell.average(count);
             }
         }
         Ok(image)
@@ -90,26 +126,6 @@ impl Cover {
             .iter()
             .take(self.size.1.saturating_sub(self.top) as usize)
             .map(move |&start| &self.indices[start..start + width])
-    }
-
-    // The image crate accumulates 8-bit thumbnail channels in u32. Only
-    // a single cell spanning the whole 20 MP canvas can overflow that sum.
-    fn one_pixel(&self, cancel: &AtomicBool) -> Result<RgbaImage, Failure> {
-        let count = u64::from(self.size.0) * u64::from(self.size.1);
-        let mut sums = [count / 2; 4];
-        for line in self.lines() {
-            checked(cancel)?;
-            for &index in line {
-                for (sum, value) in sums.iter_mut().zip(self.colors[index as usize].0) {
-                    *sum += u64::from(value);
-                }
-            }
-        }
-        Ok(RgbaImage::from_pixel(
-            1,
-            1,
-            Rgba(sums.map(|v| (v / count) as u8)),
-        ))
     }
 }
 
@@ -176,8 +192,7 @@ fn read_cover(input: impl BufRead, cancel: &AtomicBool) -> Result<Cover, Failure
         .ok_or(Failure::Corrupt)?;
     let mut colors = [Rgba([0; 4]); 256];
     for (i, rgb) in table.as_chunks::<3>().0.iter().enumerate() {
-        // Preserve the RGB channels even for transparent entries. The
-        // thumbnail sampler averages each stored channel separately.
+        // Unscaled pixels keep the original palette, including hidden RGB.
         let alpha = if frame.transparent == Some(i as u8) {
             0
         } else {
@@ -230,7 +245,6 @@ pub(crate) fn decode(
     checked(cancel)?;
     let (width, height) = cover.size;
     let bgra = match reduced_size(width, height, edge) {
-        Some((1, 1)) => cover.one_pixel(cancel)?,
         Some((w, h)) => cover.thumbnail(w, h, cancel)?,
         None => {
             let mut image = RgbaImage::new(width, height);
@@ -248,5 +262,8 @@ pub(crate) fn decode(
         bgra,
         width,
         height,
+        // The palette may omit transparency while an offset frame still
+        // leaves part of the logical screen clear. Keep the upload check.
+        needs_alpha_edges: true,
     })
 }

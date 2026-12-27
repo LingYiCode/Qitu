@@ -179,9 +179,9 @@ impl Viewer {
                 let result = executor
                     .spawn(async move {
                         match decode::load(&path, thumb.as_deref(), EDGE, &read) {
-                            Ok(picture) => Frame::new(picture.bgra, false, &read)
-                                .map_or(Load::Pending, |frame| {
-                                    Load::Ready(frame, picture.width, picture.height)
+                            Ok(picture) => Frame::from_picture(picture, false, &read)
+                                .map_or(Load::Pending, |(frame, width, height)| {
+                                    Load::Ready(frame, width, height)
                                 }),
                             Err(error) => Load::Failed(error),
                         }

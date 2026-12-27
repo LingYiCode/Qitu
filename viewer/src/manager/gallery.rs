@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::layout::{LayoutOptions, Tile};
-use gpui::{AnyElement, Div, FontWeight, ObjectFit, div, img, rgb, rgba};
+use gpui::{AnyElement, Div, FontWeight, ObjectFit, Size, div, img, rgb, rgba};
+use qitu_view::decode::thumbnail_edge;
 
 mod cards;
 mod drag;
 mod transition;
+mod wheel;
 pub(super) use drag::DragAssets;
 pub(super) use transition::Transition;
 use transition::{visible_tiles, zoom_pin};
+pub(super) use wheel::WheelZoom;
 
 const HEADROOM: f32 = 4.;
 const TAIL: f32 = 8.;
@@ -29,12 +32,14 @@ impl Viewer {
                 self.transition.as_ref(),
             )
         });
+        self.wheel_zoom = None;
         self.view = view;
         self.prefs.layout = view.key().into();
         self.persist(cx);
     }
 
     pub(super) fn set_density(&mut self, target: f32, pin: Option<(usize, f32, f32)>) {
+        self.wheel_zoom = None;
         let target = target.clamp(128., 328.).round() as u32;
         if target == self.prefs.zoom || self.view == View::List {
             return;
@@ -100,6 +105,20 @@ impl Viewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let area = size(w, h);
+        self.draw_thumbnail(id, area, area, cover, window, cx)
+    }
+
+    fn draw_thumbnail(
+        &mut self,
+        id: usize,
+        area: Size<f32>,
+        target: Size<f32>,
+        cover: bool,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Div {
+        let (w, h) = (area.width, area.height);
         let t = self.theme;
         let base = div()
             .w(px(w))
@@ -111,10 +130,16 @@ impl Viewer {
             .flex()
             .items_center()
             .justify_center();
-        match self
-            .images
-            .get(id, self.catalog.entry(id), THUMB_EDGE, false, window, cx)
-        {
+        let item = self.catalog.entry(id);
+        let edge = thumbnail_edge(
+            item.width,
+            item.height,
+            target.width,
+            target.height,
+            cover,
+            window.scale_factor(),
+        );
+        match self.images.request_thumbnail(id, edge) {
             Load::Ready(frame, ..) => {
                 let image = frame.thumbnail();
                 base.children(ImageBackground::selected(&self.prefs).thumbnail(&image, cover, 4.))
@@ -292,6 +317,7 @@ impl Viewer {
             );
         if self.catalog.visible.is_empty() {
             self.images.prioritize(&[]);
+            self.images.trim(window, cx);
             return surface.child(self.blank(cx)).into_any_element();
         }
         let scroll = self.scroll;
@@ -303,12 +329,6 @@ impl Viewer {
             }
         }
         let tiles = visible_tiles(&self.layout, scroll, height, self.transition.as_ref());
-        let mut wanted = Vec::with_capacity(tiles.len() + 4);
-        if self.sides(window.viewport_size().width.into()).1 > 0. {
-            wanted.extend(self.samples());
-        }
-        wanted.extend(tiles.iter().map(|&(i, _)| self.catalog.visible[i]));
-        self.images.prioritize(&wanted);
 
         let total = self.layout.height + HEADROOM + TAIL;
         let max_scroll = (total - height).max(0.);
@@ -351,26 +371,35 @@ impl Viewer {
             .on_scroll(cx.listener(move |s, e: &ScrollEvent, _, cx| {
                 cx.stop_propagation();
                 let delta = f32::from(e.delta.pixel_delta(px(36.)).y);
-                if delta == 0. {
-                    return;
-                }
-                s.peeking = false;
+                let mut carry = s.wheel_zoom.take();
                 if e.modifiers.alt || e.modifiers.control {
+                    if s.view == View::List || s.slider {
+                        return;
+                    }
                     let before = s.prefs.zoom;
-                    let cursor = point(
-                        f32::from(e.position.x) - origin.x,
-                        f32::from(e.position.y) - origin.y,
-                    );
-                    let pin = zoom_pin(&s.layout, scroll, cursor, painted.as_deref());
-                    s.set_density(before as f32 + delta.clamp(-20., 20.), pin);
-                    if s.prefs.zoom != before {
+                    let target = wheel::target(&mut carry, before, e, delta, Instant::now());
+                    if target != before {
+                        let cursor = point(
+                            f32::from(e.position.x) - origin.x,
+                            f32::from(e.position.y) - origin.y,
+                        );
+                        let pin = zoom_pin(&s.layout, scroll, cursor, painted.as_deref());
+                        s.set_density(target as f32, pin);
                         s.persist(cx);
                     }
+                    s.wheel_zoom = carry;
+                    if target == before && (!s.peeking || delta == 0.) {
+                        return;
+                    }
                 } else {
+                    if delta == 0. {
+                        return;
+                    }
                     s.pin = None;
                     s.scroll = (s.scroll - delta).max(0.);
                     s.transition = None;
                 }
+                s.peeking = false;
                 s.reveal = false;
                 cx.notify();
             }))

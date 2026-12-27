@@ -19,11 +19,13 @@ use zune_jpeg::{
     zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
 };
 
+mod alpha_scale;
 pub(crate) mod gif_cover;
 mod gif_stream;
 pub use gif_stream::GifStream;
 
 pub const THUMB_EDGE: u32 = 256;
+pub const LARGE_THUMB_EDGE: u32 = 512;
 pub const PREVIEW_EDGE: u32 = 4096;
 const FILE_LIMIT: u64 = 64 * 1024 * 1024;
 const PIXEL_LIMIT: u64 = 20_000_000;
@@ -34,6 +36,37 @@ pub struct Picture {
     pub bgra: RgbaImage,
     pub width: u32,
     pub height: u32,
+    /// False only when zero-alpha texels cannot border a visible texel.
+    pub needs_alpha_edges: bool,
+}
+
+fn swap_rb(pixels: &mut [[u8; 4]]) {
+    for p in pixels {
+        p.swap(0, 2);
+    }
+}
+
+impl Picture {
+    /// Convert the rendered image, retaining its original dimensions.
+    /// Detect mixed clear/visible pixels during the existing channel swap.
+    pub fn from_rgba(mut rgba: RgbaImage, width: u32, height: u32) -> Self {
+        const CLEAR: u32 = 1;
+        const VISIBLE: u32 = 2;
+        let mut seen = 0;
+        // Work on whole pixels so channel conversion and alpha classification
+        // can be vectorized together. RGBA → ABGR → BGRA in memory order.
+        for p in rgba.as_chunks_mut::<4>().0 {
+            let value = u32::from_le_bytes(*p);
+            seen |= if value >> 24 == 0 { CLEAR } else { VISIBLE };
+            *p = value.swap_bytes().rotate_right(8).to_le_bytes();
+        }
+        Self {
+            bgra: rgba,
+            width,
+            height,
+            needs_alpha_edges: seen == (CLEAR | VISIBLE),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -283,6 +316,14 @@ fn raster(
     let orientation = decoder.orientation().map_err(classify)?;
     checked(cancel)?;
     let image = DynamicImage::from_decoder(decoder).map_err(classify)?;
+    // Straight RGBA must be averaged by coverage before any upload edge
+    // treatment. Keep JPEG, indexed GIF and other pixel formats unchanged.
+    let image = match (image, reduced_size(w, h, edge)) {
+        (DynamicImage::ImageRgba8(src), Some((tw, th))) => {
+            DynamicImage::ImageRgba8(alpha_scale::thumbnail(src, tw, th, cancel)?)
+        }
+        (other, _) => other,
+    };
     finish(image, (w, h), orientation, edge, false, cancel)
 }
 
@@ -368,24 +409,72 @@ fn finish(
         | Orientation::Rotate270FlipH => (h, w),
         _ => (w, h),
     };
-    let mut bgra = image.into_rgba8();
-    if !native {
-        for pixel in bgra.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2)
+    let picture = if !native && image.has_alpha() {
+        Picture::from_rgba(image.into_rgba8(), width, height)
+    } else {
+        // Native YCbCr JPEG decoding fills A with 255. For all other
+        // alpha-less sources into_rgba8() supplies the same opaque channel.
+        let mut bgra = image.into_rgba8();
+        if !native {
+            swap_rb(bgra.as_chunks_mut::<4>().0);
         }
-    }
+        Picture {
+            bgra,
+            width,
+            height,
+            needs_alpha_edges: false,
+        }
+    };
     checked(cancel)?;
-    Ok(Picture {
-        bgra,
-        width,
-        height,
-    })
+    Ok(picture)
 }
 
 pub(crate) fn thumbnail_only(ext: &str) -> bool {
     ["svg", "avif", "mp4", "webm", "mov", "m4v"]
         .iter()
         .any(|format| ext.eq_ignore_ascii_case(format))
+}
+
+/// Pick a stable long-edge tier using the size actually painted by GPUI.
+/// Cover crops the longer axis, so the uncropped texture can exceed the box.
+pub fn thumbnail_edge(width: u32, height: u32, w: f32, h: f32, cover: bool, dpi: f32) -> u32 {
+    let longest = width.max(height);
+    if longest <= THUMB_EDGE || width.min(height) == 0 || w.min(h) <= 0. || w.max(h) * dpi <= 128. {
+        return THUMB_EDGE;
+    }
+    let (sx, sy) = (w / width as f32, h / height as f32);
+    let fit = if cover { sx.max(sy) } else { sx.min(sy) };
+    // Allow a few pixels of layout rounding near 256 before upgrading.
+    if fit * longest as f32 * dpi > THUMB_EDGE as f32 + 8. {
+        LARGE_THUMB_EDGE
+    } else {
+        THUMB_EDGE
+    }
+}
+
+fn poster_only(path: &Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(thumbnail_only)
+}
+
+/// Only the existing thumbnail is eligible for the larger gallery tier.
+/// A first request may fall back to a normal 256px decode. During an upgrade
+/// the caller already has a usable image and passes no fallback.
+pub fn large_thumbnail(
+    thumb: &Path,
+    fallback: Option<&Path>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<Picture, Failure> {
+    let result = load(thumb, None, LARGE_THUMB_EDGE, cancel);
+    if let Err(error) = &result
+        && *error != Failure::Cancelled
+        && let Some(path) = fallback
+        && !poster_only(path)
+    {
+        return load(path, None, THUMB_EDGE, cancel);
+    }
+    result
 }
 
 pub fn load(
@@ -401,10 +490,7 @@ pub fn load(
     // Legacy web libraries retain raster posters for video and images that
     // the native decoder cannot open. Never try to play or load that original.
     if let Some(thumb) = thumb
-        && path
-            .extension()
-            .and_then(|s| s.to_str())
-            .is_some_and(thumbnail_only)
+        && poster_only(path)
     {
         return decode(thumb, edge, cancel);
     }
@@ -515,6 +601,8 @@ mod tests {
             let output = Input::new(&source).load(edge).unwrap();
             assert_eq!((output.width, output.height), (257, 129));
             assert_eq!(output.bgra.dimensions(), expected);
+            assert!(!output.needs_alpha_edges);
+            assert!(output.bgra.pixels().all(|p| p[3] == 255));
             let [b, g, r, a] = output.bgra[(3, 3)].0;
             assert!(r > 215 && g < 55 && b < 35 && a == 255, "{r} {g} {b} {a}");
         }
@@ -551,7 +639,30 @@ mod tests {
         for edge in [4, 8, 16, 32] {
             let image = input.load(edge).unwrap();
             assert_eq!(image.bgra.dimensions(), (edge, edge));
+            assert!(!image.needs_alpha_edges);
             assert!(image.bgra.pixels().all(|p| p.0 == [128, 128, 128, 255]));
+        }
+    }
+
+    #[test]
+    fn edge_hint_follows_actual_png_and_webp_pixels_after_resizing() {
+        let pixels = RgbaImage::from_fn(4, 2, |x, _| {
+            Rgba([12, 91, 122, [0, 128, 1, 255][x as usize]])
+        });
+        for format in [ImageFormat::Png, ImageFormat::WebP] {
+            let mut bytes = Cursor::new(Vec::new());
+            pixels.write_to(&mut bytes, format).unwrap();
+            let source = Input::new(bytes.get_ref());
+            let image = source.load(THUMB_EDGE).unwrap();
+            assert!(image.needs_alpha_edges);
+            assert_eq!(image.bgra[(0, 0)][3], 0);
+            assert_eq!(image.bgra[(1, 0)].0, [122, 91, 12, 128]);
+            // Both output cells contain a visible texel. Varying nonzero
+            // alpha alone does not require edge extension.
+            let reduced = source.load(2).unwrap();
+            assert!(!reduced.needs_alpha_edges);
+            assert_eq!(reduced.bgra.dimensions(), (2, 1));
+            assert!(reduced.bgra.pixels().all(|p| p[3] > 0));
         }
     }
 
@@ -581,6 +692,62 @@ mod tests {
         assert_eq!(get(&bad, THUMB_EDGE).bgra[(0, 0)].0, [122, 91, 12, 155]);
         assert_eq!(get(&thumb, THUMB_EDGE).bgra[(0, 0)].0, [10, 0, 60, 255]);
         assert_eq!(get(&thumb, 1280).bgra.dimensions(), (7, 6));
+    }
+
+    #[test]
+    fn gallery_tiers_follow_painted_size_including_dpi_and_cover() {
+        let edge = |w, h, cover, dpi| thumbnail_edge(1200, 600, w, h, cover, dpi);
+        assert_eq!(edge(48., 48., true, 2.), THUMB_EDGE);
+        assert_eq!(edge(210., 140., false, 1.), THUMB_EDGE);
+        assert_eq!(edge(328., 328., true, 1.25), LARGE_THUMB_EDGE);
+        assert_eq!(edge(170., 150., false, 2.), LARGE_THUMB_EDGE);
+        assert_eq!(edge(220., 220., false, 1.), THUMB_EDGE);
+        assert_eq!(edge(220., 220., true, 1.), LARGE_THUMB_EDGE);
+        assert_eq!(edge(260., 140., false, 1.), THUMB_EDGE);
+        assert_eq!(thumbnail_edge(256, 128, 800., 640., true, 2.), THUMB_EDGE);
+        assert_eq!(thumbnail_edge(0, 320, 512., 512., true, 1.), THUMB_EDGE);
+        assert_eq!(thumbnail_edge(1500, 100, 48., 48., true, 2.), THUMB_EDGE);
+        assert_eq!(
+            thumbnail_edge(800, 1800, 256., 148., false, 1.25),
+            THUMB_EDGE
+        );
+    }
+
+    #[test]
+    fn large_gallery_reads_only_the_webp_and_falls_back_at_the_regular_tier() {
+        let mut data = Cursor::new(Vec::new());
+        let pixels = RgbaImage::from_fn(512, 320, |x, _| {
+            Rgba([if x.is_multiple_of(2) { 255 } else { 0 }, 64, 33, 255])
+        });
+        pixels.write_to(&mut data, ImageFormat::WebP).unwrap();
+        let thumb = Input::new(data.get_ref());
+        let missing = thumb.0.with_extension("jpg");
+        let bad = Input::new(b"corrupt");
+        let original = Input::new(&jpeg_bytes(1024, 768));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let high = large_thumbnail(&thumb.0, Some(&missing), &cancel).unwrap();
+        assert!(!high.needs_alpha_edges);
+        assert_eq!(high.bgra.dimensions(), (512, 320));
+        assert_eq!(high.bgra[(0, 0)].0, [33, 64, 255, 255]);
+        assert_eq!(high.bgra[(1, 0)].0, [33, 64, 0, 255]);
+        let low = load(&missing, Some(&thumb.0), THUMB_EDGE, &cancel).unwrap();
+        assert_eq!(low.bgra.dimensions(), (256, 160));
+        for path in [&missing, &bad.0] {
+            let fallback = large_thumbnail(path, Some(&original.0), &cancel).unwrap();
+            assert_eq!(fallback.bgra.dimensions(), (256, 192));
+            assert!(large_thumbnail(path, None, &cancel).is_err());
+        }
+        assert_eq!(
+            large_thumbnail(&bad.0, Some(&missing.with_extension("mp4")), &cancel).unwrap_err(),
+            Failure::Corrupt
+        );
+        let preview = load(&original.0, Some(&thumb.0), 1280, &cancel).unwrap();
+        assert_eq!(preview.bgra.dimensions(), (1024, 768));
+        cancel.store(true, Ordering::Relaxed);
+        assert_eq!(
+            large_thumbnail(&thumb.0, Some(&original.0), &cancel).unwrap_err(),
+            Failure::Cancelled
+        );
     }
 
     #[test]

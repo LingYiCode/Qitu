@@ -51,6 +51,7 @@ fn composite_local_frames_and_keep_transparency_timing_and_bgra() {
         assert_eq!((picture.width, picture.height), (2, 1));
         assert_eq!(picture.bgra[(0, 0)].0, left);
         assert_eq!(picture.bgra[(1, 0)].0, right);
+        assert_eq!(picture.needs_alpha_edges, left == clear || right == clear);
         assert_eq!(delay, Duration::from_millis(ms));
     }
     assert!(stream.next_frame().unwrap().is_none());

@@ -310,9 +310,10 @@ impl Reference {
                 .spawn(async move {
                     let _permit = permit;
                     let (pic, note) = source.picture(&token)?;
-                    let frame = crate::frame::Frame::new(pic.bgra, false, &token)
-                        .ok_or(Failure::Cancelled)?;
-                    Ok((Load::Ready(frame, pic.width, pic.height), note))
+                    let (frame, width, height) =
+                        crate::frame::Frame::from_picture(pic, false, &token)
+                            .ok_or(Failure::Cancelled)?;
+                    Ok((Load::Ready(frame, width, height), note))
                 })
                 .await;
             let _ = weak.update(cx, |s, cx| {

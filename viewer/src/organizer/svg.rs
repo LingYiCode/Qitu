@@ -125,16 +125,8 @@ pub(crate) fn render(data: &[u8], edge: u32, cancel: &AtomicBool) -> Result<Pict
     if cancel.load(Ordering::Relaxed) {
         return Err(Failure::Cancelled);
     }
-    let mut pixels = frame.take_demultiplied();
-    for p in pixels.as_chunks_mut::<4>().0 {
-        p.swap(0, 2);
-    }
-    let bgra = RgbaImage::from_raw(w, h, pixels).ok_or(Failure::Corrupt)?;
-    Ok(Picture {
-        bgra,
-        width,
-        height,
-    })
+    let rgba = RgbaImage::from_raw(w, h, frame.take_demultiplied()).ok_or(Failure::Corrupt)?;
+    Ok(Picture::from_rgba(rgba, width, height))
 }
 
 #[cfg(test)]
@@ -151,6 +143,7 @@ mod tests {
         );
         let p = render(&input, 100, &AtomicBool::new(false)).unwrap();
         assert_eq!((p.width, p.height), (200, 100));
+        assert!(p.needs_alpha_edges);
         assert_eq!(p.bgra.dimensions(), (100, 50));
         let [b, g, r, a] = p.bgra[(5, 5)].0;
         assert!(b == 0 && g.abs_diff(64) <= 1 && r == 255 && a.abs_diff(128) <= 1);

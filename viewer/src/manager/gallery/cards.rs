@@ -70,6 +70,23 @@ impl Columns {
     }
 }
 
+// Only the painting rectangle follows the transition. Choose the decode
+// resolution and the crop once for the destination photo, excluding text.
+fn photo_boxes(
+    tile: Tile,
+    destination: Option<Tile>,
+    caption: f32,
+    list: bool,
+) -> (Size<f32>, Size<f32>) {
+    if list {
+        let area = size(LIST_PHOTO, LIST_PHOTO);
+        return (area, area);
+    }
+    let photo = |tile: Tile| size(tile.w.max(1.), (tile.h - caption).max(1.));
+    let area = photo(tile);
+    (area, destination.map_or(area, photo))
+}
+
 fn stars(rating: u8, color: u32) -> Div {
     div()
         .flex_none()
@@ -259,15 +276,14 @@ impl Viewer {
         let current = selected && index == self.catalog.selected;
         let t = self.theme;
         let list = self.view == View::List;
-        let (w, h) = if list {
-            (LIST_PHOTO, LIST_PHOTO)
-        } else {
-            (tile.w.max(1.), (tile.h - self.layout.caption).max(1.))
-        };
+        let destination = self.transition.as_ref().map(|_| self.layout.tiles[index]);
+        let (area, target) = photo_boxes(tile, destination, self.layout.caption, list);
+        let (w, h) = (area.width, area.height);
         let source = &self.catalog.asset(id).entry;
-        let ratio = w / h * source.height.max(1) as f32 / source.width.max(1) as f32;
+        let ratio =
+            target.width / target.height * source.height.max(1) as f32 / source.width.max(1) as f32;
         let cover = !list && (self.view == View::Grid || (0.7..=1.43).contains(&ratio));
-        let photo = self.thumbnail(id, w, h, cover, window, cx);
+        let photo = self.draw_thumbnail(id, area, target, cover, window, cx);
         let item = self.catalog.asset(id);
         let mut card = div()
             .id(("tile", id))
@@ -439,6 +455,26 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumbnail_demand_is_stable_across_layout_frames_and_ignores_metadata() {
+        let tile = |w, h| Tile {
+            w,
+            h,
+            ..Default::default()
+        };
+        let caption = CAPTION + crate::layout::PALETTE;
+        let target = tile(160., 120. + caption);
+        for w in [348., 256., 180., 160.] {
+            let frame = tile(w, 120. + caption);
+            let (paint, request) = photo_boxes(frame, Some(target), caption, false);
+            assert_eq!(paint, size(w, 120.));
+            assert_eq!(request, size(160., 120.));
+        }
+        let (paint, request) = photo_boxes(tile(940., 68.), None, 0., true);
+        assert_eq!(paint, size(LIST_PHOTO, LIST_PHOTO));
+        assert_eq!(request, paint);
+    }
 
     #[test]
     fn common_thumbnail_actions_gain_hit_area_without_moving_the_icons() {
