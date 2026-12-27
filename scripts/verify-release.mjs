@@ -163,11 +163,63 @@ export function checkMacInstaller(xml, info, version) {
   assert.doesNotMatch(info, /<scripts?\b/);
 }
 
+// Inspect the outer XAR only. Autodetection can descend into Payload, and
+// libarchive 3.7.2 can concatenate a nested member's name with itself.
+export function checkMacEntries(list) {
+  const expected = new Map([
+    ['Distribution', 'file'],
+    ['Qitu.pkg', 'directory'],
+    ['Qitu.pkg/Bom', 'file'],
+    ['Qitu.pkg/Payload', 'file'],
+    ['Qitu.pkg/PackageInfo', 'file'],
+    ['Resources', 'directory'],
+    ['Resources/Welcome.html', 'file'],
+    ['Resources/License.txt', 'file'],
+    ['Resources/Finish.html', 'file'],
+  ]);
+  let toc = false;
+  for (const block of list.replaceAll('\r\n', '\n').split('\n\n')) {
+    if (!block) continue;
+    const fields = new Map();
+    for (const line of block.split('\n')) {
+      if (!line) continue;
+      const sep = line.indexOf(' = ');
+      const key = line.slice(0, sep);
+      assert(sep > 0 && !fields.has(key), '无法识别 macOS 安装包条目');
+      fields.set(key, line.slice(sep + 3));
+    }
+    const name = fields.get('Path');
+    const mode = fields.get('Mode');
+    const size = fields.get('Size');
+    assert(!fields.get('Symbolic Link') && !fields.get('Hard Link'), 'macOS 安装包不能包含链接');
+    const type = expected.get(name);
+    if (name === '[TOC].xml') {
+      // 7-Zip may expose its own in-memory XML table as an untyped entry.
+      assert(
+        !toc && !fields.get('Type') && !fields.get('ID') && !fields.get('Offset'),
+        'XAR 目录异常',
+      );
+      assert(mode === '' && fields.get('Method') === '' && size === fields.get('Packed Size'));
+      assert.match(size, /^[1-9]\d*$/);
+      toc = true;
+      continue;
+    }
+    assert(expected.delete(name), 'macOS 安装包条目异常 ' + name);
+    // Ubuntu 24.04 ships 7-Zip 23, which only reports Mode and Size.
+    if (fields.has('Type')) assert.equal(fields.get('Type'), type, name);
+    if (type === 'directory') assert(mode.startsWith('d') && size === '', name);
+    else {
+      assert(mode === '' || mode.startsWith('-'), name);
+      assert.match(size, /^[1-9]\d*$/, name);
+    }
+  }
+  assert.equal(expected.size, 0, 'macOS 安装包缺少 ' + [...expected.keys()].join(', '));
+}
+
 function checkMac(dir, version) {
   const installer = join(dir, 'Qitu-macOS-Universal.pkg');
-  const list = entries('bsdtar', ['-tf', installer]);
-  assert(list.includes('Qitu.pkg/Payload') && !list.some((p) => p.endsWith('/Scripts')));
-  const member = (name) => read('bsdtar', ['-xOf', installer, name]).toString();
+  checkMacEntries(read('7z', ['l', '-slt', '-ba', '-tXar', installer]).toString());
+  const member = (name) => read('7z', ['e', '-so', '-tXar', installer, name]).toString();
   checkMacInstaller(member('Distribution'), member('Qitu.pkg/PackageInfo'), version);
 }
 

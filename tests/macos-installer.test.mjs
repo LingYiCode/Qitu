@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { checkMacInstaller } from '../scripts/verify-release.mjs';
+import { checkMacEntries, checkMacInstaller } from '../scripts/verify-release.mjs';
 import { macOptions, targets } from '../scripts/build-macos.mjs';
 import { distribution, macIcon, macPackage } from '../scripts/install/macos.mjs';
 
@@ -72,6 +72,54 @@ test('Finder icon contains the original square PNG frames at 1x and 2x', async (
   const empty = Buffer.from(source);
   empty.writeUInt16LE(0, 4);
   assert.throws(() => macIcon(empty), /图标帧/);
+});
+
+test('XAR checks accept 7-Zip 23 and 26 listings and reject ambiguous installer entries', () => {
+  for (const typed of [false, true]) {
+    function row(path, type = 'file') {
+      const size = type === 'directory' ? '' : '1024';
+      const mode =
+        type === 'directory' ? 'drwx------' : path === 'Qitu.pkg/Payload' ? '-rw-r--r--' : '';
+      const fields = [
+        `Path = ${path}`,
+        `Size = ${size}`,
+        `Packed Size = ${size}`,
+        `Mode = ${mode}`,
+      ];
+      if (typed) fields.push(`Type = ${type}`, 'Symbolic Link = ');
+      fields.push(type === 'file' ? 'Method = zlib' : 'Method = ');
+      return fields.join('\n');
+    }
+    const base = [
+      row('Distribution'),
+      row('Resources', 'directory'),
+      row('Resources/License.txt'),
+      row('Resources/Welcome.html'),
+      row('Resources/Finish.html'),
+      row('Qitu.pkg', 'directory'),
+      row('Qitu.pkg/Bom'),
+      row('Qitu.pkg/PackageInfo'),
+      row('Qitu.pkg/Payload'),
+    ];
+    const toc = row('[TOC].xml', '');
+    const list = [...base, toc].join('\n\n');
+    checkMacEntries(list + '\n\n');
+    checkMacEntries(base.join('\n\n').replaceAll('\n', '\r\n'));
+    for (const changed of [
+      base.slice(0, -1).join('\n\n'),
+      list.replace('Qitu.pkg/Payload', 'Qitu.pkg/../Payload'),
+      list.replace('Qitu.pkg/Payload', 'Qitu.pkg/PayloadQitu.pkg/Payload'),
+      list.replace('drwx------', '-rw-------'),
+      list.replace('-rw-r--r--', 'lrwxrwxrwx'),
+      list.replace('Size = 1024', 'Size = 0'),
+      list.replace(toc, row('[TOC].xml')),
+      ...[base[0], base[7], base[8], toc, row('Qitu.pkg/Scripts')].map(
+        (entry) => list + '\n\n' + entry,
+      ),
+    ])
+      assert.throws(() => checkMacEntries(changed));
+    if (typed) assert.throws(() => checkMacEntries(list.replace('Type = file', 'Type = symlink')));
+  }
 });
 
 test('release checks reject system installs, scripts, wrong bundle and version', () => {
