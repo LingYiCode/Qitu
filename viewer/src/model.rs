@@ -273,19 +273,11 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     struct Directory(PathBuf);
     impl Directory {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!(
-                "栖图 速览-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
+            let root = std::env::temp_dir().join(format!("栖图 速览-{}", uuid::Uuid::new_v4()));
             fs::create_dir(&root).unwrap();
             Self(root)
         }
