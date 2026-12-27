@@ -207,6 +207,7 @@ impl Viewer {
         // Do not deliver a held mouse press to its replacement on mouse-up.
         self.stale_press = true;
         self.selection_summary.set(None);
+        self.assignments.clear();
         self.tag_suggestions.selection_changed();
         if let Some(lib) = &self.catalog.library {
             self.references.retain_live(&lib.assets, cx);
@@ -734,7 +735,7 @@ impl Viewer {
             return;
         }
         if let Some(popup) = &self.popup {
-            if !mods.modified() && popup.scroll_help(key) {
+            if !mods.modified() && popup.scroll_content(key) {
                 cx.stop_propagation();
                 cx.notify();
                 return;

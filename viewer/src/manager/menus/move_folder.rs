@@ -15,7 +15,7 @@ struct Choices {
     source: usize,
     id: String,
     allowed: FolderTargets,
-    parents: Vec<Option<usize>>,
+    paths: quick::FolderPaths,
     // None represents the library root, never a synthetic folder index.
     rows: Vec<Option<usize>>,
     cursor: usize,
@@ -26,16 +26,12 @@ impl Choices {
         let lib = catalog.library();
         let id = lib.folders[source].id.clone();
         let allowed = lib.folder_move_targets(&id)?;
-        let mut parents = vec![None; lib.folders.len()];
-        for row in &catalog.folders {
-            parents[row.index] = row.parent;
-        }
         let mut choices = Self {
             session: catalog.session,
             source,
             id,
             allowed,
-            parents,
+            paths: quick::FolderPaths::new(catalog),
             rows: Vec::new(),
             cursor: 0,
         };
@@ -68,23 +64,8 @@ impl Choices {
             .min(self.rows.len().saturating_sub(1));
     }
 
-    // Only materialize the breadcrumbs of visible destinations. A deeply
-    // nested import must not allocate a full path string per folder.
-    fn path(&self, folders: &[Folder], mut index: Option<usize>) -> String {
-        let mut parts = Vec::new();
-        while let Some(i) = index {
-            if parts.len() == 16 {
-                parts.push("…");
-                break;
-            }
-            parts.push(folders[i].name.as_str());
-            index = self.parents[i];
-        }
-        if parts.is_empty() {
-            return ROOT.to_owned();
-        }
-        parts.reverse();
-        parts.join(" / ")
+    fn path(&self, folders: &[Folder], index: Option<usize>) -> String {
+        index.map_or_else(|| ROOT.to_owned(), |i| self.paths.path(folders, i))
     }
 
     fn destination<'a>(&self, catalog: &'a Catalog, position: usize) -> Option<&'a str> {
@@ -268,21 +249,25 @@ impl FolderMove {
         let choices = &self.choices;
         let folders = &catalog.library.as_ref()?.folders;
         let target = *choices.rows.get(pos)?;
-        let (name, path, symbol) = match target {
-            Some(i) => (
-                folders[i].name.as_str(),
-                choices.path(folders, choices.parents[i]),
-                "folder-line",
+        let (name, path, full, symbol) = match target {
+            Some(i) => {
+                let label = choices.paths.label(folders, i, Some(ROOT));
+                (
+                    label.name,
+                    label.ancestors?,
+                    format!("移到 {}", label.full),
+                    "folder-line",
+                )
+            }
+            None => (
+                ROOT.into(),
+                "不设上级".to_owned(),
+                "移到根目录，不设上级".to_owned(),
+                "library-case",
             ),
-            None => (ROOT, "不设上级".to_owned(), "library-case"),
         };
         let expected = choices.destination(catalog, pos)?.to_owned();
         let active = pos == choices.cursor;
-        let full = if target.is_none() {
-            "移到根目录，不设上级".to_owned()
-        } else {
-            format!("移到 {path} / {name}")
-        };
         Some(
             div()
                 .id(("move-here", target.map_or(0, |i| i + 1)))
@@ -314,7 +299,7 @@ impl FolderMove {
                     }
                 }))
                 .child(icon(symbol, 16., if active { t.accent } else { t.muted }))
-                .child(div().min_w_0().flex_1().truncate().child(name.to_owned()))
+                .child(div().min_w_0().flex_1().truncate().child(name))
                 .child(
                     div()
                         .min_w_0()
@@ -376,10 +361,19 @@ impl FolderMove {
     ) -> gpui::Stateful<Div> {
         let t = viewer.theme;
         let folders = &viewer.catalog.library().folders;
-        let source = &folders[self.choices.source].name;
-        let parent = self
+        let source_label = self
             .choices
-            .path(folders, self.choices.parents[self.choices.source]);
+            .paths
+            .label(folders, self.choices.source, Some(ROOT));
+        let context = source_label.ancestors.as_deref().unwrap_or(ROOT);
+        let location = if self.choices.paths.numbered(self.choices.source) {
+            let parent = self
+                .choices
+                .path(folders, self.choices.paths.parent(self.choices.source));
+            format!("当前位置   {context}   {parent}")
+        } else {
+            format!("当前上级   {context}")
+        };
         let title = div()
             .flex_none()
             .flex()
@@ -401,15 +395,18 @@ impl FolderMove {
                     .mx(px(10.))
                     .text_size(px(15.))
                     .text_color(rgb(t.accent))
-                    .tooltip(shell::tip(t, source.clone()))
-                    .child(source.clone()),
+                    .tooltip(shell::tip(t, source_label.full.clone()))
+                    .child(source_label.name),
             )
             .child(viewer.tool("close", "取消移动文件夹", false, cx, |_, _, _| {}));
         div()
             .id("folder-move-dialog")
             .role(Role::Dialog)
             .aria_label("移动文件夹")
-            .aria_description(format!("将「{parent} / {source}」及其子文件夹移到所选位置"))
+            .aria_description(format!(
+                "将「{}」及其子文件夹移到所选位置",
+                source_label.full
+            ))
             .w_full()
             .h(px(height - 2.))
             .flex()
@@ -424,8 +421,8 @@ impl FolderMove {
                     .mb(px(12.))
                     .truncate()
                     .text_color(rgb(t.muted))
-                    .tooltip(shell::tip(t, parent.clone()))
-                    .child(format!("当前上级   {parent}")),
+                    .tooltip(shell::tip(t, source_label.full))
+                    .child(location),
             )
             .child(div().flex_none().child(self.search.clone()))
             .child(

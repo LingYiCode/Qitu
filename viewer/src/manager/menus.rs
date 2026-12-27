@@ -6,6 +6,7 @@ use gpui::{
 };
 
 mod filter;
+mod folder_target;
 mod main;
 mod move_folder;
 mod note;
@@ -14,6 +15,7 @@ mod tag_list;
 mod tag_paths;
 mod tag_scope;
 
+pub(super) use folder_target::FolderTarget;
 pub(super) use move_folder::FolderMove;
 pub(super) use tag_batch::TagBatch;
 pub(super) use tag_paths::TagPaths;
@@ -52,11 +54,16 @@ impl Popup {
             tag_scope: None,
             tag_paths: None,
             folder_move: None,
+            folder_target: None,
         }
     }
 
-    pub(super) fn scroll_help(&self, key: &str) -> bool {
-        let Some(scroll) = &self.help_scroll else {
+    pub(super) fn scroll_content(&self, key: &str) -> bool {
+        let Some(scroll) = self
+            .help_scroll
+            .clone()
+            .or_else(|| self.folder_target.as_ref()?.scroll())
+        else {
             return false;
         };
         let Some(y) = help_offset(
@@ -154,7 +161,15 @@ impl Viewer {
         self.navigation.main_index =
             (menu == Menu::Main && anchor == Point::default()).then_some(0);
         self.notice = None;
-        self.popup = Some(Popup::new(menu, anchor));
+        let mut popup = Popup::new(menu, anchor);
+        if let Menu::Manage(FolderRef::Folder(i)) | Menu::Remove(FolderRef::Folder(i)) = menu {
+            popup.folder_target = Some(Box::new(FolderTarget::new(
+                &self.catalog,
+                i,
+                matches!(menu, Menu::Remove(_)),
+            )));
+        }
+        self.popup = Some(popup);
         if matches!(
             menu,
             Menu::Quick
@@ -239,7 +254,8 @@ impl Viewer {
         .into_any_element()
     }
 
-    fn menu(&self, menu: Menu, cx: &mut Context<Self>) -> Div {
+    fn menu(&self, popup: &Popup, cx: &mut Context<Self>) -> Div {
+        let menu = popup.menu;
         let t = self.theme;
         let q = &self.query;
         let section = |label: &str| {
@@ -257,7 +273,12 @@ impl Viewer {
             Menu::Main => self.main_menu(cx),
             Menu::Manage(folder) => {
                 let (_, name) = folder.info(self.catalog.library());
-                let mut d = d.child(section(name));
+                let mut d = d.child(
+                    popup
+                        .folder_target
+                        .as_ref()
+                        .map_or_else(|| section(name), |target| target.heading(t)),
+                );
                 if let FolderRef::Folder(i) = folder {
                     d = d
                         .child(self.item(
@@ -466,6 +487,15 @@ impl Viewer {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
+            .when(matches!(menu, Menu::Quick | Menu::Assign), |d| {
+                d.child(
+                    div()
+                        .mr(px(10.))
+                        .text_size(px(12.))
+                        .text_color(rgb(t.muted))
+                        .child("可搜上级名称    ↑ ↓ 选择    Enter 确认"),
+                )
+            })
             .when(menu == Menu::Help && height < HELP_HEIGHT, |d| {
                 d.child(
                     div()
@@ -479,6 +509,8 @@ impl Viewer {
         let d = div().p(px(19.)).child(head);
         if let Menu::Remove(folder) = menu {
             let (_, name) = folder.info(self.catalog.library());
+            let target = popup.folder_target.as_deref();
+            let expected = target.map(FolderTarget::identity);
             let note = match folder {
                 FolderRef::Folder(_) => {
                     "会一并删除子文件夹和以它们为范围的智能文件夹。所有素材均会保留，可用 Ctrl+Z 撤销。"
@@ -488,12 +520,15 @@ impl Viewer {
                 }
             };
             return d
-                .child(
-                    div()
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(name.to_owned()),
-                )
+                .child(target.map_or_else(
+                    || {
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name.to_owned())
+                    },
+                    |target| target.confirm(t, cx),
+                ))
                 .child(div().mt(px(6.)).text_color(rgb(t.muted)).child(note))
                 .child(
                     div()
@@ -509,9 +544,18 @@ impl Viewer {
                                 .child("取消"),
                         )
                         .child(
-                            self.button("remove-folder", "确认删除", cx, move |s, _, _, cx| {
-                                s.remove_folder(folder, cx)
+                            self.button("remove-folder", "确认删除", cx, move |s, e, _, cx| {
+                                if e.click_count() <= 1
+                                    && folder_target::same_folder(
+                                        &s.catalog,
+                                        folder,
+                                        expected.as_ref(),
+                                    )
+                                {
+                                    s.remove_folder(folder, cx)
+                                }
                             })
+                            .when_some(target, |d, target| d.aria_description(target.context()))
                             .px(px(16.))
                             .h(px(33.))
                             .bg(rgb(t.red))
@@ -706,8 +750,22 @@ impl Viewer {
                 (196., 264.)
             }
             Menu::Context => (196., 230.),
+            Menu::Manage(_)
+                if p.folder_target
+                    .as_deref()
+                    .is_some_and(FolderTarget::nested_hint) =>
+            {
+                (208., 212.)
+            }
             Menu::Manage(FolderRef::Folder(_)) => (208., 188.),
             Menu::Manage(FolderRef::Smart(_)) => (208., 85.),
+            Menu::Remove(_)
+                if p.folder_target
+                    .as_deref()
+                    .is_some_and(FolderTarget::expanded) =>
+            {
+                (408., 354.)
+            }
             Menu::Remove(_) => (408., 242.),
             Menu::Help => (556., HELP_HEIGHT),
             Menu::Note => ((w - 40.).clamp(260., 630.), 480.),
@@ -771,7 +829,7 @@ impl Viewer {
                 .absolute()
                 .left(px(x))
                 .top(px(y))
-                .child(self.menu(p.menu, cx));
+                .child(self.menu(p, cx));
         }
         let layer = div()
             .absolute()
@@ -838,12 +896,12 @@ mod tests {
         let handle = help.help_scroll.as_ref().unwrap();
         handle.set_offset(point(px(0.), px(-42.)));
         for key in ["escape", "enter", "space", "c", "tab"] {
-            assert!(!help.scroll_help(key));
+            assert!(!help.scroll_content(key));
         }
         assert_eq!(handle.offset().y, px(-42.));
         assert_eq!(open(Menu::Help).help_scroll.unwrap().offset().y, px(0.));
         for menu in [Menu::Quick, Menu::Main, Menu::Assign, Menu::Filter] {
-            assert!(!open(menu).scroll_help("down"));
+            assert!(!open(menu).scroll_content("down"));
         }
     }
 }

@@ -208,6 +208,7 @@ struct Popup {
     tag_scope: Option<Box<menus::TagScope>>,
     tag_paths: Option<Box<menus::TagPaths>>,
     folder_move: Option<Box<menus::FolderMove>>,
+    folder_target: Option<Box<menus::FolderTarget>>,
 }
 
 pub struct Viewer {
@@ -240,6 +241,7 @@ pub struct Viewer {
     forward: Vec<Query>,
     selection: BTreeSet<usize>,
     selection_summary: std::cell::Cell<Option<details::Summary>>,
+    assignments: quick::Assignments,
     anchor: usize,
     sidebar: bool,
     details: bool,
@@ -337,6 +339,7 @@ impl Viewer {
             forward: Vec::new(),
             selection: BTreeSet::new(),
             selection_summary: Default::default(),
+            assignments: Default::default(),
             anchor: 0,
             info_scroll: ScrollHandle::new(),
             expanded_tags: false,

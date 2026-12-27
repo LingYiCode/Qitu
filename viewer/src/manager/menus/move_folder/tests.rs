@@ -127,3 +127,46 @@ fn large_tree_search_reaches_the_last_folder_and_rejects_non_folder_scopes() {
     choices.filter(&catalog, " album 19999 ");
     assert_eq!(choices.destination(&catalog, 0), Some("folder-19999"));
 }
+
+#[test]
+fn disallowed_targets_keep_the_remaining_namesakes_number_and_move_undo_updates_it() {
+    let (mut lib, _dir) = demo::open(&AtomicBool::new(false)).unwrap();
+    let root = lib.create_folder("拍摄主题", "").unwrap();
+    let mut leaves = Vec::new();
+    for branch in ["甲", "乙"] {
+        let mut parent = lib.create_folder(branch, &root).unwrap();
+        for _ in 0..20 {
+            parent = lib.create_folder("同名层", &parent).unwrap();
+        }
+        leaves.push(lib.create_folder("样片", &parent).unwrap());
+    }
+    let source = lib.folders.len();
+    let source_id = lib.create_folder("移动来源", &leaves[0]).unwrap();
+    let mut data = catalog(lib);
+    let destination = |data: &Catalog| {
+        let mut choices = Choices::new(data, source).unwrap();
+        choices.filter(data, "样片");
+        assert_eq!(choices.rows.len(), 1);
+        let index = choices.rows[0].unwrap();
+        let label = choices
+            .paths
+            .label(&data.library().folders, index, Some(ROOT));
+        (choices.destination(data, 0).unwrap().to_owned(), label)
+    };
+    let (second, label) = destination(&data);
+    assert_eq!(second, leaves[1]);
+    assert_eq!(label.ancestors.as_deref(), Some("同名 2 · 乙"));
+    assert!(label.full.contains("乙 / … / 同名层 / 样片"));
+    data.library
+        .as_mut()
+        .unwrap()
+        .move_folder(&source_id, &second)
+        .unwrap();
+    data.folders = quick::folder_rows(&data.library().folders);
+    let (first, label) = destination(&data);
+    assert_eq!(first, leaves[0]);
+    assert_eq!(label.ancestors.as_deref(), Some("同名 1 · 甲"));
+    data.library.as_mut().unwrap().undo().unwrap();
+    data.folders = quick::folder_rows(&data.library().folders);
+    assert_eq!(destination(&data).0, second);
+}

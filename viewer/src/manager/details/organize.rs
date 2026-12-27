@@ -3,9 +3,9 @@ use super::*;
 use gpui::{Role, SharedString, uniform_list};
 use std::ops::Range;
 
-// A second click may land on the next tag after reflow. Committing another
+// A second click may land on the next tag or folder after reflow. Committing another
 // editor can also change the selected asset before the button action runs.
-fn can_remove_tag(
+fn can_remove_entry(
     id: usize,
     current: Option<usize>,
     selected: &BTreeSet<usize>,
@@ -49,7 +49,7 @@ impl Viewer {
                     cx,
                     move |s, e, _, cx| {
                         if s.catalog.session == session
-                            && can_remove_tag(
+                            && can_remove_entry(
                                 id,
                                 s.catalog.current(),
                                 &s.selection,
@@ -419,16 +419,17 @@ impl Viewer {
         let Some(key) = self.catalog.asset(id).folders.get(i) else {
             return row;
         };
-        let Some(folder) = self.catalog.library().folders.iter().find(|f| &f.id == key) else {
+        let Some(label) = self.assignments.label(&self.catalog, key) else {
             return row;
         };
-        let key = folder.id.clone();
+        let key = key.clone();
         let remove = key.clone();
-        let name = folder.name.clone();
+        let session = self.catalog.session;
+        let remove_label = format!("移出文件夹 {}", label.full);
         row.child(
             self.button(
-                ("open-assigned", i),
-                format!("查看文件夹 {name}"),
+                ("open-assigned", label.index),
+                format!("查看文件夹 {}", label.full),
                 cx,
                 move |s, _, _, cx| {
                     s.browse(|q| q.folder = key.clone(), cx);
@@ -438,19 +439,36 @@ impl Viewer {
             .flex_1()
             .h(px(26.))
             .gap(px(6.))
-            .workspace_tip(self, name.clone())
+            .workspace_tip(self, label.full)
             .child(icon("folder-line", 15., t.muted))
-            .child(div().flex_1().min_w_0().truncate().child(name)),
+            .child(div().flex_1().min_w_0().truncate().child(label.name))
+            .when_some(label.hint, |d, hint| {
+                d.child(
+                    div()
+                        .max_w(px(76.))
+                        .min_w_0()
+                        .text_color(rgb(t.muted))
+                        .truncate()
+                        .child(hint),
+                )
+            }),
         )
         .child(
             self.button(
-                ("unfile", i),
-                format!("移出文件夹 {}", folder.name),
+                ("unfile", label.index),
+                remove_label.clone(),
                 cx,
-                move |s, _, _, cx| s.edit(Edit::RemoveFolder(remove.clone()), cx),
+                move |s, e, _, cx| {
+                    if s.catalog.session == session
+                        && can_remove_entry(id, s.catalog.current(), &s.selection, e.click_count())
+                        && s.catalog.asset(id).folders.get(i) == Some(&remove)
+                    {
+                        s.edit(Edit::RemoveFolder(remove.clone()), cx);
+                    }
+                },
             )
             .size(px(24.))
-            .workspace_tip(self, "从文件夹移出")
+            .workspace_tip(self, remove_label)
             .child(icon("close", 12., t.muted)),
         )
     }
@@ -513,17 +531,17 @@ impl Viewer {
 
 #[cfg(test)]
 mod tests {
-    use super::{BTreeSet, can_remove_tag};
+    use super::{BTreeSet, can_remove_entry};
 
     #[test]
     fn double_click_and_selection_changes_cannot_remove_a_second_tag() {
         let selected = BTreeSet::from([3]);
-        assert!(can_remove_tag(3, Some(3), &selected, 1));
-        assert!(!can_remove_tag(3, Some(3), &selected, 2));
-        assert!(!can_remove_tag(3, Some(3), &selected, 3));
-        assert!(!can_remove_tag(3, Some(4), &selected, 1));
-        assert!(!can_remove_tag(3, Some(3), &BTreeSet::from([4]), 1));
-        assert!(!can_remove_tag(3, Some(3), &BTreeSet::from([3, 4]), 1));
-        assert!(!can_remove_tag(3, None, &BTreeSet::new(), 1));
+        assert!(can_remove_entry(3, Some(3), &selected, 1));
+        assert!(!can_remove_entry(3, Some(3), &selected, 2));
+        assert!(!can_remove_entry(3, Some(3), &selected, 3));
+        assert!(!can_remove_entry(3, Some(4), &selected, 1));
+        assert!(!can_remove_entry(3, Some(3), &BTreeSet::from([4]), 1));
+        assert!(!can_remove_entry(3, Some(3), &BTreeSet::from([3, 4]), 1));
+        assert!(!can_remove_entry(3, None, &BTreeSet::new(), 1));
     }
 }
