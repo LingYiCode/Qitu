@@ -17,7 +17,22 @@ cleanup() {
   rm -rf "$sandbox"
 }
 trap cleanup EXIT
-pkgutil --expand "$pkg" "$sandbox/expanded"
+if [[ $# == 0 ]]; then
+  expected=dist/.build/macos/Qitu
+  pkgutil --expand "$pkg" "$sandbox/expanded"
+elif [[ $# == 1 && $1 == --artifact && $(uname -m) == arm64 ]]; then
+  # Recompute the exact release allowlist before unpacking the downloaded package.
+  (
+    cd dist
+    shasum -a 256 LICENSE Qitu-source.zip Qitu-macOS-Universal.pkg Qitu-macOS-THIRD-PARTY.txt |
+      cmp SHA256SUMS -
+  )
+  pkgutil --expand-full "$pkg" "$sandbox/expanded"
+  expected="$sandbox/expanded/Qitu.pkg/Payload/Qitu.app/Contents/MacOS/Qitu"
+else
+  exit 2
+fi
+[[ -f "$expected" && ! -L "$expected" ]]
 xml="$sandbox/expanded/Distribution"
 test "$(xmllint --xpath 'string(//domains/@enable_currentUserHome)' "$xml")" = true
 test "$(xmllint --xpath 'string(//domains/@enable_localSystem)' "$xml")" = false
@@ -33,7 +48,7 @@ for pass in install update; do
   codesign --verify --strict --all-architectures "$app"
   bin="$app/Contents/MacOS/Qitu"
   lipo "$bin" -verify_arch arm64 x86_64
-  cmp dist/.build/macos/Qitu "$bin"
+  cmp "$expected" "$bin"
   for f in LICENSE Qitu-source.zip Qitu-macOS-THIRD-PARTY.txt; do
     cmp "dist/$f" "$app/Contents/Resources/$f"
   done
