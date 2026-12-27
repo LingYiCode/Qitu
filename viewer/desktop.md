@@ -1,19 +1,32 @@
 # 栖图桌面版
 
-栖图在本机管理图片，无需登录、浏览器或 Node.js。下载压缩包时请完整解压，保留其中的使用说明、许可和对应源码。
+栖图在本机管理图片，无需登录、浏览器或 Node.js。从 [GitHub Releases](https://github.com/LingYiCode/Qitu/releases) 下载与系统匹配的文件。三个平台均可为当前用户安装，无需管理员权限。**升级前先退出栖图，再运行新版安装包。** 按下文卸载应用会保留个人素材库和偏好设置。
+
+Windows 安装包没有发布者证书签名，macOS 安装包未经 Apple 开发者 ID 签名或公证。请核对下载来源和同一版本的 `SHA256SUMS`。系统可能显示安全提示或阻止安装，请遵循设备的安全策略。
 
 ## Windows x64
 
-- **单文件版**可直接双击 `Qitu.exe`。将程序放在没有 `Qitu.portable` 标记的文件夹中，即可使用当前 Windows 用户的默认库和设置。
-- **便携版**请将 `Qitu-portable.zip` 完整解压到可写目录，双击 `Qitu` 文件夹内的 `Qitu.exe`。程序通过同目录下的 `Qitu.portable` 识别便携模式，将偏好设置保存到 `Data\settings.json`，默认个人库保存在 `Data\Qitu.library`。首次查看示例无需创建个人库。
+双击从发布页下载的 `Qitu.exe` 打开安装向导。程序安装到 `%LOCALAPPDATA%\Programs\Qitu`，自动添加开始菜单入口，可勾选桌面快捷方式。安装完成后从开始菜单打开「栖图」。若提示文件占用，请保存工作、退出栖图后重试。
 
-移动便携版时，先退出程序，再复制整个 `Qitu` 文件夹。下次启动会从新位置读取设置和默认库。手动选择的外部库会保留绝对路径，移动到另一台设备后如路径变化，请重新打开该库。升级前先备份 `Data`，再把新版本解压到空目录，退出程序后将备份复制到新程序旁。请勿用一个库覆盖另一个库。
+卸载时先退出栖图，在 Windows 设置的应用列表中找到「栖图」，选择「卸载」。旧版单文件程序和安装版默认共用 `%LOCALAPPDATA%\Qitu` 下的数据。若提示 Direct3D 11 初始化失败，请检查显卡和驱动。
 
-若标记损坏或数据目录是链接，程序会提示错误。请保留原有 `Data`，从原版压缩包恢复标记，并确认使用的是真实目录。若提示 Direct3D 11 初始化失败，请检查显卡和驱动。
+## macOS
+
+支持 macOS 13 及以上版本。Apple 芯片和 Intel Mac 使用同一个 `Qitu-macOS-Universal.pkg`。双击按提示安装，程序只放在当前用户的 `~/Applications/Qitu.app`。在访达按 `Shift+Command+G`，输入 `~/Applications`，打开 Qitu。
+
+卸载时退出栖图，将上述 `Qitu.app` 移到废纸篓。个人数据位于 `~/Library/Application Support/Qitu`。
 
 ## Linux x86_64
 
-在 X11 或 Wayland 桌面中解压 `Qitu-Linux-x86_64.tar.gz`，打开 `Qitu` 文件夹，运行其中的 `Qitu`。若解压工具丢失执行权限，可在文件属性的「权限」中允许作为程序执行。请把程序放在允许执行文件的本地磁盘上。
+在下载目录打开终端，以当前用户运行以下命令。
+
+```sh
+sh Qitu-Linux-x86_64-Setup.run
+```
+
+桌面有 Zenity 或 KDialog 时会弹出确认窗口，也可追加 `--console` 在终端确认。安装后在应用菜单搜索「栖图」。默认程序目录为 `~/.local/share/qitu-desktop`，设置过 `XDG_DATA_HOME` 时为 `$XDG_DATA_HOME/qitu-desktop`。
+
+卸载时先退出应用。支持快捷操作的桌面可以右键应用图标选「卸载栖图」。也可以在程序目录运行 `sh uninstall.sh`，或在下载目录运行 `sh Qitu-Linux-x86_64-Setup.run --uninstall`。
 
 发布包在 Ubuntu 24.04 上构建。其他发行版需要兼容的 glibc、图形库和桌面服务。在 Ubuntu 上可按症状检查以下组件。
 
@@ -23,22 +36,21 @@
 | 看不到中文               | 安装 [fonts-noto-cjk](https://packages.ubuntu.com/noble/amd64/fonts/fonts-noto-cjk)，然后重新启动栖图                                                                                                                   |
 | 文件选择窗口未出现       | 检查桌面会话的 D-Bus、`xdg-desktop-portal` 和当前桌面对应的后端，例如 `xdg-desktop-portal-gtk`。也可以直接把图片或目录拖到窗口                                                                                          |
 
-**可选的应用菜单入口。** 如果希望从应用列表启动栖图，可在已解压的 `Qitu` 目录中执行以下命令，仅复制程序、图标和桌面入口到当前用户目录。更新时先退出程序，再从新版本目录重复这一步。
+## Windows 和 Linux 便携版
 
-```bash
-data="${XDG_DATA_HOME:-$HOME/.local/share}"
-install -Dm755 Qitu "$HOME/.local/bin/Qitu"
-install -Dm644 Qitu.svg "$data/icons/hicolor/scalable/apps/Qitu.svg"
-install -Dm644 Qitu.desktop "$data/applications/Qitu.desktop"
-```
+将 `Qitu-portable.zip` 或 `Qitu-Linux-x86_64-portable.tar.gz` 完整解压到可写的本地目录。在解压后的 `Qitu` 文件夹里，Windows 双击 `Qitu.exe`，Linux 运行 `./Qitu`。若 Linux 解压工具丢失执行权限，可在文件属性的「权限」中允许作为程序执行。
 
-桌面入口按 [Desktop Entry 规范](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html) 从桌面会话的 `PATH` 查找 `Qitu`。请确保其中包含 `$HOME/.local/bin`。如果刚创建该目录，可重新登录后再搜索「栖图」。直接打开解压目录中的程序无需安装菜单入口。
+新版便携程序通过同目录的 `Qitu.portable` 标记识别便携模式。默认个人库保存在 `Data/Qitu.library`，偏好设置保存在 `Data/settings.json`。若标记损坏或数据目录是链接，请保留原有 `Data`，从对应版本的压缩包恢复标记，并确认使用的是真实目录。旧 Linux 便携包如含 `Qitu-bin`，请用随包的 `Qitu` 启动。
+
+移动时先退出，复制整个 `Qitu` 文件夹。升级时先备份 `Data`，将新版解压到空目录，再把备份放到新程序旁。便携版和数据在同一个目录，移除程序前请先保管好 `Data`。手动选择的外部库需单独备份。换电脑或移动后若提示位置变化，请重新打开原库。
 
 ## 开始整理
 
-- 首次打开可浏览 16 张示例图。点击底部「返回我的素材库」即可开始整理自己的图片。切换素材库或退出时会丢弃示例编辑。下次启动会优先打开上次使用的个人库。
-- 拖入图片或文件夹，栖图会复制原件并按内容去重。在示例库导入时会先切换到个人库。若想指定存放位置，请先点击左上角库名，新建或打开文件夹库。
-- 已有的 `Qitu.library` 目录可以直接拖到窗口中打开。也可以按 `F10` 选择「打开已有素材库…」。
+首次打开可浏览 16 张临时示例图。切换素材库或退出时会丢弃示例编辑。
+
+- **已有素材库**可点底部「打开已有库」，或按 `F10` 选「打开已有素材库…」。选择包含 `qitu.json` 和 `index` 的库文件夹。若库名是 `Qitu.library`，也可以选直接包含它的上一级目录。
+- **第一次建库**可点「使用个人库」，栖图会打开默认位置的 `Qitu.library`，缺少时新建。有记录后，按钮显示「返回我的素材库」，下次启动也会优先打开上次使用的库。要另选磁盘，可点左上角库名 →「新建素材库…」。
+- **拖放**时请单独拖入栖图库文件夹或其根目录的 `qitu.json`。拖入普通图片或文件夹会复制原件并按内容去重。在示例库导入时会先切换到个人库。拖入 Eagle 库会先显示[迁入确认](#从-eagle-迁入)。
 
 ## 工作区与偏好设置
 
@@ -105,10 +117,11 @@ install -Dm644 Qitu.desktop "$data/applications/Qitu.desktop"
 
 鼠标移到缩略图上，点左上角的勾选框即可逐张加入或移出选择。列表视图的勾选框在每行左侧。
 
-- **单图预览**可双击缩略图或按空格打开。用底部箭头或左右方向键翻页，`F5` 切换全屏，`C` 用于区域标注。适应窗口时双击图中细节可放大至两倍，再次双击还原。按 `1` 查看原图像素，预览长边上限为 4,096 像素。
+- **单图预览**可双击缩略图或按空格打开。用底部箭头或左右方向键翻页，`C` 用于区域标注。适应窗口时双击图中细节可放大至两倍，再次双击还原。按 `1` 查看原图像素，预览长边上限为 4,096 像素。
+- **单图全屏**可按 `F5` 切换。工具栏隐藏后，将指针移至顶部显示缩放工具，移至底部显示翻页和播放控件。按 `Esc` 先退出全屏，再按一次返回图库。正在写标注时请先保存或取消。
 - **并排对比**需要在图库中恰好选中两张图，再按 `C` 或点检查器中的「并排对比」。两图各自适应窗格时显示 `1.00×`，共用缩放倍率。放大后拖动任一张可同步平移，按住 `Shift` 再拖动只移动其中一张。点「交换左右」可保留各图的查看位置。每侧预览长边最多 1,600 像素。
 
-两种视图的缩放工具都在顶部中央。把指针移到图中细节上，用滚轮围绕该位置缩放。也可按 `+` 或 `=` 放大、`-` 缩小、`0` 恢复适应窗口。点左上角返回按钮或按 `Esc` 返回上一层。全屏时按 `Esc` 会先退出全屏。
+单图与并排对比的缩放工具都在顶部中央。把指针移到图中细节上，用滚轮围绕该位置缩放。也可按 `+` 或 `=` 放大、`-` 缩小、`0` 恢复适应窗口。点左上角返回按钮或按 `Esc` 返回上一层。
 
 ### 图片底色与 GIF
 
@@ -156,7 +169,10 @@ install -Dm644 Qitu.desktop "$data/applications/Qitu.desktop"
 
 ## 从 Eagle 迁入
 
-先备份源库并打开目标个人库。点「导入」旁的箭头 →「从 Eagle 资源库迁入…」，选择含 `metadata.json` 和 `images/*.info/` 的根目录。也可把该目录拖到窗口。
+先备份源库，确认磁盘空间足够。Eagle 库的根目录同时包含 `metadata.json` 和 `images`。请选这个目录，避开内部的 `images` 或 `*.info` 文件夹。目标栖图库和 Eagle 源库不能互相包含。
+
+- 点「打开已有库」选 Eagle 根目录，或单独拖入该目录或根目录的 `metadata.json`。核对弹窗中的来源和目标，再点「确认迁入」。在示例库中，目标是上次使用的库或默认个人库。按 `Esc` 取消。
+- 已打开目标栖图库时，也可点「导入」旁的箭头 →「从 Eagle 资源库迁入…」。这个专用命令选定源目录后直接开始迁入。
 
 栖图只读源库，将支持的图片、名称、标签、文件夹归属、评分、备注和来源网址复制到目标库。相同内容只补充标签和文件夹归属，保留已有名称、评分、备注和来源。回收站里的同一图片会恢复。请抽查结果并保留源库，区域标注等内容不会迁入，后续修改也不会同步。
 
@@ -168,11 +184,18 @@ install -Dm644 Qitu.desktop "$data/applications/Qitu.desktop"
 
 ## 存储与迁移
 
-Windows 单文件版的默认数据目录是 `%LOCALAPPDATA%\Qitu`，便携版使用程序旁的 `Data`。Linux 默认使用 `~/.local/share/Qitu`，已设置 `XDG_DATA_HOME` 时使用 `$XDG_DATA_HOME/Qitu`。各版本均将默认个人库 `Qitu.library` 和偏好设置 `settings.json` 保存在对应数据目录下。
+默认个人库 `Qitu.library` 和偏好设置 `settings.json` 位于以下数据目录。
 
-如已设置环境变量 `QITU_DATA_DIR`，程序会优先使用这个绝对路径，包括 Windows 便携版。切换数据目录不会移动已有库或设置。自行选择的其他库请以实际位置为准。
+| 版本                    | 默认数据目录                                                           |
+| ----------------------- | ---------------------------------------------------------------------- |
+| Windows 安装版          | `%LOCALAPPDATA%\Qitu`                                                  |
+| macOS                   | `~/Library/Application Support/Qitu`                                   |
+| Linux 安装版            | `~/.local/share/Qitu`，设有 `XDG_DATA_HOME` 时为 `$XDG_DATA_HOME/Qitu` |
+| Windows 和 Linux 便携版 | 程序旁的 `Data`                                                        |
 
-备份时请退出栖图并复制整个 `Qitu.library`。避免多个程序同时修改同一个库。
+如已设置环境变量 `QITU_DATA_DIR`，程序会优先使用这个绝对路径，包括便携版。切换数据目录不会移动已有库或设置。自行选择的其他库请以实际位置为准。
+
+**换电脑时先退出栖图，复制整个 `.library` 文件夹。** 保留 `qitu.json`、`index`、`originals` 和 `thumbnails` 等全部内容。若使用压缩包传输，先完整解压到可写的本地目录。打开新位置的库，抽查原件、分类和标注。若仍提示找不到上次的库，点「重新选择」定位到新位置。避免多个程序同时修改同一个库。
 
 已有文件夹库可直接打开。若旧数据仅保存在浏览器的 IndexedDB 或 OPFS 中，桌面版无法直接读取。请在原环境中用旧版本的「复制素材库到文件夹」导出，等复制完成后关闭旧版本，再打开导出的 `Qitu.library`。确认原件、标签与标注完整后再清理旧数据。
 
@@ -180,4 +203,4 @@ Windows 单文件版的默认数据目录是 `%LOCALAPPDATA%\Qitu`，便携版�
 
 按 `F10` 选「关于栖图」，也可点偏好设置左下角的「关于栖图」。在这里能查看版本和开源许可。点「复制源码链接」会把对应版本的 GitHub 下载地址复制到剪贴板。
 
-栖图使用 AGPL-3.0-only 许可。分发包内的 `LICENSE` 和 `Qitu-source.zip` 提供许可证和对应源码。第三方声明在 Windows 包中为 `Qitu-THIRD-PARTY.txt`，在 Linux 包中为 `Qitu-Linux-THIRD-PARTY.txt`。构建步骤见源码根目录的 `README.md`。
+栖图使用 AGPL-3.0-only 许可。`LICENSE` 和 `Qitu-source.zip` 提供许可证和对应源码。第三方声明分别为 `Qitu-THIRD-PARTY.txt`、`Qitu-Linux-THIRD-PARTY.txt` 和 `Qitu-macOS-THIRD-PARTY.txt`。这些文件位于程序目录，macOS 上请在访达打开 Qitu 的包内容，查看 `Contents/Resources`。构建步骤见源码根目录的 `README.md`。

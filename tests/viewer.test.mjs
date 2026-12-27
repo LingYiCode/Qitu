@@ -138,6 +138,7 @@ test('viewer notices cover resolved packages, preserve texts and omit machine pa
     crate('harfrust', '0.5.2', 'MIT'),
     crate('zed-xim-ctext', '0.3.0', 'MIT'),
     crate('zed-xim-parser', '0.3.0', 'MIT'),
+    { ...crate('objc2', '0.6.5', 'MIT'), repository: 'https://github.com/madsmtm/objc2' },
   ];
   const root = packages[0].id;
   const nodes = packages.filter((pkg) => pkg.name !== 'ignored').map(({ id }) => ({ id }));

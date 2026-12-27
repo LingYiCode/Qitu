@@ -60,7 +60,7 @@ pub fn run() -> anyhow::Result<()> {
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             let extent = size(px(1440.), px(900.));
-            #[cfg(target_os = "linux")]
+            #[cfg(not(windows))]
             let extent = cx.primary_display().map_or(extent, |display| {
                 let work = display.visible_bounds().size;
                 size(

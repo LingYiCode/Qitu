@@ -31,7 +31,12 @@ fn write(root: &Path, path: &str, data: &[u8]) -> Result<(), String> {
 }
 
 pub fn open(cancel: &AtomicBool) -> Result<(Library, DemoDir), String> {
-    let path = std::env::temp_dir().join(format!("Qitu-demo-{}", Uuid::new_v4()));
+    // macOS presents the system temporary directory through /var → /private/var.
+    // Resolve that system path before creating our own exclusive demo directory.
+    let tmp = std::env::temp_dir();
+    #[cfg(target_os = "macos")]
+    let tmp = tmp.canonicalize().map_err(|_| "无法定位系统临时目录")?;
+    let path = tmp.join(format!("Qitu-demo-{}", Uuid::new_v4()));
     fs::create_dir(&path).map_err(|_| "无法创建示例库，请检查临时目录")?;
     let dir = DemoDir(path);
     let root = dir.0.join("Qitu.library");

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFile, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { appendFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sources } from './sources.mjs';
 
@@ -60,23 +62,138 @@ export function checkWindowsImports(headers) {
   assert(!extra.length, 'Qitu.exe 依赖额外的 Visual C++ 运行库 ' + extra.join(', '));
 }
 
-// Read only named entries on the Ubuntu verifier. Never execute a downloaded
-// binary or extract a package into the checkout, even for a pull request.
+// Inspect the exact allowlist. Do not run a downloaded installer or use
+// unchecked filenames from a checksum manifest as local input paths.
+async function verifyHashes(dir, files) {
+  const assets = ['LICENSE', 'Qitu-source.zip', ...files];
+  assert.deepEqual((await readdir(dir)).sort(), [...assets, 'SHA256SUMS'].sort());
+  const sums = (await readFile(join(dir, 'SHA256SUMS'), 'utf8')).trimEnd().split(/\r?\n/);
+  assert.equal(sums.length, assets.length);
+  for (const name of assets) {
+    const bytes = await readFile(join(dir, name));
+    assert(bytes.length, name);
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    assert(sums.includes(hash + '  ' + name) || sums.includes(hash + ' *' + name), name);
+  }
+}
+
+function read(cmd, args) {
+  return execFileSync(cmd, args, {
+    maxBuffer: 256 * 1024 * 1024,
+    env: { ...process.env, LC_ALL: 'C' },
+  });
+}
+function entries(cmd, args) {
+  return read(cmd, args).toString().trimEnd().split('\n').sort();
+}
+const marker = Buffer.from('Qitu portable v1\n', 'ascii');
+
+async function checkWindows(dir, readme) {
+  const notice = 'Qitu-THIRD-PARTY.txt';
+  const archive = join(dir, 'Qitu-portable.zip');
+  const setup = join(dir, 'Qitu.exe');
+  const files = ['LICENSE', 'Qitu-source.zip', notice, 'Qitu.exe'];
+  const packed = (name) => read('unzip', ['-p', archive, 'Qitu/' + name]);
+  assert.deepEqual(
+    entries('unzip', ['-Z1', archive]),
+    [...files, 'Qitu.portable', 'README.md'].map((name) => 'Qitu/' + name).sort(),
+  );
+  assert(packed('README.md').equals(readme));
+  assert(packed('Qitu.portable').equals(marker), 'Windows 便携标记损坏');
+  const wizard = await readFile(setup);
+  assert(
+    wizard.includes('asInvoker') &&
+      !wizard.includes('requireAdministrator') &&
+      wizard.includes(Buffer.from('栖图安装向导', 'utf16le')),
+    '缺少当前用户安装向导',
+  );
+  for (const name of files) {
+    const file = packed(name);
+    const installed = read('7z', ['e', '-so', setup, '.qitu-setup/' + name]);
+    assert(file.length && file.equals(installed), '安装版和便携版不一致 ' + name);
+    if (name !== 'Qitu.exe') assert(file.equals(await readFile(join(dir, name))), name);
+  }
+  const tmp = await mkdtemp(join(tmpdir(), 'qitu-imports-'));
+  try {
+    const exe = join(tmp, 'Qitu.exe');
+    await writeFile(exe, packed('Qitu.exe'));
+    checkWindowsImports(read('objdump', ['-p', exe]).toString());
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+}
+
+async function checkLinux(dir, readme, version) {
+  const { checkArchive, installerHeader } = await import('./install/linux.mjs');
+  const setup = await readFile(join(dir, 'Qitu-Linux-x86_64-Setup.run'));
+  const start = setup.indexOf(Buffer.from([0x1f, 0x8b, 0x08]));
+  assert(start > 0, '找不到 Linux 安装包内容');
+  const payload = setup.subarray(start);
+  assert(
+    setup.subarray(0, start).equals(await installerHeader(payload, version)),
+    'Linux 安装器或内置校验值不匹配',
+  );
+  const members = checkArchive(payload);
+  const archive = join(dir, 'Qitu-Linux-x86_64-portable.tar.gz');
+  assert.deepEqual(
+    entries('tar', ['-tzf', archive]),
+    ['', 'Qitu.portable', ...members.keys()].map((f) => 'Qitu/' + f).sort(),
+  );
+  assert.match(read('tar', ['-tvzf', archive, 'Qitu/Qitu']).toString(), /^-rwxr-xr-x /);
+  const packed = (name) => read('tar', ['-xOzf', archive, 'Qitu/' + name]);
+  assert(packed('Qitu.portable').equals(marker), 'Linux 便携标记损坏');
+  for (const [name, content] of members) {
+    assert(packed(name).equals(content), '安装版和便携版不一致 ' + name);
+    if (['LICENSE', 'Qitu-source.zip', 'Qitu-Linux-THIRD-PARTY.txt'].includes(name))
+      assert(content.equals(await readFile(join(dir, name))), name);
+  }
+  assert(members.get('README.md').equals(readme));
+}
+
+export function checkMacInstaller(xml, info, version) {
+  const domains = xml.match(/<domains\b[^>]*>/g);
+  assert.equal(domains?.length, 1, 'macOS 必须只有一个安装域');
+  assert.match(domains[0], /\benable_currentUserHome="true"/);
+  assert.match(domains[0], /\benable_anywhere="false"/);
+  assert.match(domains[0], /\benable_localSystem="false"/);
+  assert.match(xml, /<options\b[^>]*\brequire-scripts="false"/);
+  assert.match(xml, /<options\b[^>]*\bhostArchitectures="arm64,x86_64"/);
+  assert.match(xml, /<os-version\b[^>]*\bmin="13\.0"/);
+  assert.doesNotMatch(xml, /\bcustomLocation\s*=|<script\b/);
+  const pkg = info.match(/<pkg-info\b[^>]*>/g);
+  assert.equal(pkg?.length, 1);
+  assert.match(pkg[0], /\bidentifier="io\.github\.LingYiCode\.Qitu"/);
+  assert.match(pkg[0], /\binstall-location="\/Applications"/);
+  assert.match(pkg[0], /\brelocatable="false"/);
+  assert(pkg[0].includes(' version="' + version + '"'), 'macOS 安装包版本不匹配');
+  assert.match(info, /<bundle\b[^>]*\bpath="\.\/Qitu\.app"/);
+  assert.doesNotMatch(info, /<scripts?\b/);
+}
+
+function checkMac(dir, version) {
+  const installer = join(dir, 'Qitu-macOS-Universal.pkg');
+  const list = entries('bsdtar', ['-tf', installer]);
+  assert(list.includes('Qitu.pkg/Payload') && !list.some((p) => p.endsWith('/Scripts')));
+  const member = (name) => read('bsdtar', ['-xOf', installer, name]).toString();
+  checkMacInstaller(member('Distribution'), member('Qitu.pkg/PackageInfo'), version);
+}
+
 export async function verifyPackages(root) {
   const windows = join(root, 'Qitu-Windows-x86_64');
   const linux = join(root, 'Qitu-Linux-x86_64');
-  const read = (cmd, args) =>
-    execFileSync(cmd, args, { maxBuffer: 256 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } });
-  const entries = (cmd, args) => read(cmd, args).toString().trimEnd().split('\n').sort();
+  const mac = join(root, 'Qitu-macOS-Universal');
   const license = await readFile('LICENSE');
   const readme = await readFile('viewer/desktop.md');
   const paths = await sources();
 
-  for (const dir of [windows, linux]) {
-    execFileSync('sha256sum', ['--check', '--strict', 'SHA256SUMS'], {
-      cwd: dir,
-      stdio: 'inherit',
-    });
+  await verifyHashes(windows, ['Qitu.exe', 'Qitu-portable.zip', 'Qitu-THIRD-PARTY.txt']);
+  await verifyHashes(linux, [
+    'Qitu-Linux-x86_64-Setup.run',
+    'Qitu-Linux-x86_64-portable.tar.gz',
+    'Qitu-Linux-THIRD-PARTY.txt',
+  ]);
+  await verifyHashes(mac, ['Qitu-macOS-Universal.pkg', 'Qitu-macOS-THIRD-PARTY.txt']);
+  for (const dir of [windows, linux, mac]) {
     const source = join(dir, 'Qitu-source.zip');
     assert((await readFile(join(dir, 'LICENSE'))).equals(license), '许可文件与仓库不一致');
     assert.deepEqual(
@@ -85,29 +202,13 @@ export async function verifyPackages(root) {
     );
     for (const file of paths) {
       const packed = read('unzip', ['-p', source, 'Qitu/' + file]);
-      assert(packed.equals(await readFile(file)), `${source} 中的 ${file} 与仓库不一致`);
-    }
-    const win = dir === windows;
-    const archive = join(dir, win ? 'Qitu-portable.zip' : 'Qitu-Linux-x86_64.tar.gz');
-    const notice = win ? 'Qitu-THIRD-PARTY.txt' : 'Qitu-Linux-THIRD-PARTY.txt';
-    const shared = ['LICENSE', 'README.md', 'Qitu-source.zip', notice];
-    const extra = win ? ['Qitu.exe', 'Qitu.portable'] : ['', 'Qitu', 'Qitu.desktop', 'Qitu.svg'];
-    const names = win ? entries('unzip', ['-Z1', archive]) : entries('tar', ['-tzf', archive]);
-    assert.deepEqual(names, [...shared, ...extra].map((file) => 'Qitu/' + file).sort());
-    if (win) {
-      checkWindowsImports(read('objdump', ['-p', join(windows, 'Qitu.exe')]).toString());
-      const marker = read('unzip', ['-p', archive, 'Qitu/Qitu.portable']);
-      assert(marker.equals(Buffer.from('Qitu portable v1\n', 'ascii')), 'Windows 便携模式标记无效');
-      shared.push('Qitu.exe');
-    } else assert.match(read('tar', ['-tvzf', archive, 'Qitu/Qitu']).toString(), /^-rwxr-xr-x /);
-    for (const file of shared) {
-      const packed = win
-        ? read('unzip', ['-p', archive, 'Qitu/' + file])
-        : read('tar', ['-xOzf', archive, 'Qitu/' + file]);
-      const expected = file === 'README.md' ? readme : await readFile(join(dir, file));
-      assert(packed.length && packed.equals(expected), `${archive} 中的 ${file} 不一致`);
+      assert(packed.equals(await readFile(file)), source + ' 中的 ' + file + ' 与仓库不一致');
     }
   }
+  await checkWindows(windows, readme);
+  const { viewer } = await packageVersions();
+  await checkLinux(linux, readme, viewer);
+  checkMac(mac, viewer);
 }
 
 if (import.meta.main) {

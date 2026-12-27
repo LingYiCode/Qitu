@@ -163,6 +163,36 @@ pub(super) struct Profile {
     marker: Option<PathBuf>,
 }
 
+// Pre-native Linux portable releases stored absolute paths. The launcher
+// bound settings to this inode, directory and exact JSON on a clean exit.
+#[cfg(target_os = "linux")]
+fn legacy_moved(dir: &Path, bytes: &[u8]) -> Result<bool, String> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::MetadataExt;
+
+    let stamp = dir.join(".qitu-location");
+    if store::regular(&stamp)?.is_none() {
+        return Ok(false);
+    }
+    #[derive(Deserialize)]
+    struct Binding {
+        #[serde(default)]
+        portable_external: bool,
+    }
+    let binding: Binding = serde_json::from_slice(bytes).map_err(|_| "无法读取便携库选择。")?;
+    if binding.portable_external {
+        return Ok(false);
+    }
+    let meta = fs::metadata(dir).map_err(|_| "无法检查便携版数据目录。")?;
+    let mut hash = Sha256::new();
+    hash.update(format!("{}:{}\n", meta.dev(), meta.ino()));
+    hash.update(dir.as_os_str().as_encoded_bytes());
+    // sha256sum reading stdin includes two spaces followed by a hyphen.
+    hash.update(format!("\n{:x}  -\n", Sha256::digest(bytes)));
+    let expected = format!("Qitu location v1 {:x}\n", hash.finalize());
+    Ok(portable_file(&stamp, expected.len() as u64).as_deref() != Ok(expected.as_bytes()))
+}
+
 impl Profile {
     pub(super) fn select(
         override_dir: Option<PathBuf>,
@@ -197,27 +227,29 @@ impl Profile {
 
     fn current() -> Result<&'static Self, String> {
         // Lock the choice for this process. Removing or corrupting a marker
-        // while running must never redirect a pending save to LOCALAPPDATA.
+        // while running must never redirect a pending save to the user profile.
         static PROFILE: OnceLock<Result<Profile, String>> = OnceLock::new();
         PROFILE
             .get_or_init(|| {
                 let explicit = env::var_os("QITU_DATA_DIR").map(PathBuf::from);
-                #[cfg(windows)]
-                let (exe, base) = {
-                    let exe = if explicit.is_none() {
-                        Some(env::current_exe().map_err(|_| "无法确定栖图程序所在目录。")?)
-                    } else {
-                        None
-                    };
-                    (exe, env::var_os("LOCALAPPDATA").map(PathBuf::from))
+                #[cfg(not(target_os = "macos"))]
+                let exe = if cfg!(any(windows, target_os = "linux")) && explicit.is_none() {
+                    Some(env::current_exe().map_err(|_| "无法确定栖图程序所在目录。")?)
+                } else {
+                    None
                 };
-                #[cfg(not(windows))]
+                #[cfg(windows)]
+                let base = env::var_os("LOCALAPPDATA").map(PathBuf::from);
+                #[cfg(target_os = "macos")]
                 let (exe, base) = (
                     None::<PathBuf>,
-                    env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| {
-                        env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share"))
-                    }),
+                    env::var_os("HOME")
+                        .map(|p| PathBuf::from(p).join("Library/Application Support")),
                 );
+                #[cfg(not(any(windows, target_os = "macos")))]
+                let base = env::var_os("XDG_DATA_HOME")
+                    .map(PathBuf::from)
+                    .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")));
                 Self::select(explicit, exe.as_deref(), base)
             })
             .as_ref()
@@ -238,15 +270,41 @@ impl Profile {
     }
 
     pub(super) fn read(&self) -> Result<Preferences, String> {
+        let (prefs, notice) = self.read_for_startup()?;
+        match notice {
+            Some(reason) => Err(reason),
+            None => Ok(prefs),
+        }
+    }
+
+    pub(super) fn read_for_startup(&self) -> Result<(Preferences, Option<String>), String> {
         let dir = self.checked_dir()?;
         let path = dir.join("settings.json");
         if store::regular(&path)?.is_none() {
-            return Ok(Preferences::default());
+            return Ok((Preferences::default(), None));
         }
         const INVALID: &str = "无法读取偏好设置，请检查 settings.json。";
         let mut value: Preferences = if self.marker.is_some() {
             let bytes = portable_file(&path, 1024 * 1024).map_err(|_| INVALID)?;
-            serde_json::from_slice(&bytes).map_err(|_| INVALID)?
+            let value: Preferences = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+            #[cfg(target_os = "linux")]
+            if value
+                .root
+                .as_deref()
+                .is_some_and(|p| safe_absolute(p) && p != dir.join(DEFAULT_LIBRARY))
+                && legacy_moved(dir, &bytes)?
+            {
+                const RESELECT: &str =
+                    "便携资料位置已变。请在窗口底部或主菜单（F10）重新选择素材库。";
+                // Only the old root is ambiguous. Discard it before validation
+                // to avoid probing another copy, but keep the user's interface.
+                let prefs = Preferences {
+                    root: None,
+                    ..value
+                };
+                return Ok((prefs.validated(true)?, Some(RESELECT.into())));
+            }
+            value
         } else {
             store::read_json(&path, 1024 * 1024).map_err(|_| INVALID)?
         };
@@ -260,7 +318,7 @@ impl Profile {
         {
             value.root = Some(dir.join(DEFAULT_LIBRARY));
         }
-        value.validated(self.marker.is_some())
+        Ok((value.validated(self.marker.is_some())?, None))
     }
 
     pub(super) fn write(&self, prefs: &Preferences) -> Result<(), String> {
@@ -270,9 +328,36 @@ impl Profile {
             value.root = Some(DEFAULT_LIBRARY.into());
         }
         store::directory(dir, true)?;
-        self.read()?;
+        if let Some(reason) = self.read_for_startup()?.1 {
+            // A theme or layout change alone cannot confirm a new library.
+            let Some(opened) = prefs.root.as_deref() else {
+                return Err(reason);
+            };
+            if store::regular(&opened.join("qitu.json"))?.is_none() {
+                return Err(reason);
+            }
+        }
         let mut temp = store::Pending::new(dir.join("settings.json"))?;
-        temp.write_json(&value)?;
+        if cfg!(target_os = "linux")
+            && self.marker.is_some()
+            && value.root.as_deref().is_some_and(Path::is_absolute)
+            && store::regular(&dir.join(".qitu-location"))?.is_some()
+        {
+            // Confirm an external choice atomically with the settings. Leave
+            // the previous launcher's location stamp untouched.
+            #[derive(Serialize)]
+            struct Confirmed<'a> {
+                #[serde(flatten)]
+                prefs: &'a Preferences,
+                portable_external: bool,
+            }
+            temp.write_json(&Confirmed {
+                prefs: &value,
+                portable_external: true,
+            })?;
+        } else {
+            temp.write_json(&value)?;
+        }
         // Replace only the application's validated settings, never media.
         fs::rename(&temp.temp, &temp.dest).map_err(|e| format!("保存设置失败，{e}"))
     }
@@ -339,8 +424,14 @@ impl Preferences {
         Profile::current()?.read()
     }
 
+    pub fn load_for_startup() -> (Self, Option<String>) {
+        Profile::current()
+            .and_then(Profile::read_for_startup)
+            .unwrap_or_else(|error| (Self::default(), Some(error)))
+    }
+
     pub fn load() -> Self {
-        Self::try_load().unwrap_or_default()
+        Self::load_for_startup().0
     }
 
     #[cfg(test)]

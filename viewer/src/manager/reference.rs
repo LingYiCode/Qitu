@@ -118,7 +118,7 @@ impl Viewer {
                         let _ = handle.update(cx, |_, w, _| {
                             #[cfg(windows)]
                             crate::platform::activate_reference(w);
-                            #[cfg(target_os = "linux")]
+                            #[cfg(not(windows))]
                             w.activate_window();
                         });
                     });

@@ -4,6 +4,8 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
+import { buildWindowsInstaller } from './install/windows.mjs';
+import { publishDesktop, version } from './desktop-output.mjs';
 import { syncUI } from './native-ui.mjs';
 import { sources } from './sources.mjs';
 import { zip } from './zip.mjs';
@@ -145,6 +147,10 @@ export async function viewerNotices(metadata, target, binary = 'QituView') {
     if (!references.length) {
       let file = pkg.license === 'MIT' && fallback.get(label);
       if (/^(?:MIT OR |MIT\/)?Apache-2\.0$/.test(pkg.license)) file = 'Apache-2.0.txt';
+      if (pkg.repository === 'https://github.com/madsmtm/objc2') {
+        if (pkg.license === 'MIT') file = 'objc2-MIT.txt';
+        if (pkg.license === 'Zlib OR Apache-2.0 OR MIT') file = 'Apache-2.0.txt';
+      }
       if (!file) throw new Error('缺少许可正文 ' + label);
       references.push(await reference('viewer/licenses/' + file));
     }
@@ -236,17 +242,39 @@ async function buildViewer() {
   const readme = await readFile(binary === 'Qitu' ? 'viewer/desktop.md' : 'viewer/README.md');
   const license = await readFile('LICENSE');
   const portable = nativeArchive(binary, { exe, readme, license, notices, source });
-  const output = 'dist/' + binary;
-  await mkdir('dist', { recursive: true });
+  // Keep the developer executable out of the download directory. The public
+  // Qitu.exe URL now delivers a wizard. The manager is also in the portable ZIP.
+  const dir = binary === 'Qitu' ? resolve('dist/.build/windows') : 'dist';
+  const output = join(dir, binary);
+  await mkdir(dir, { recursive: true });
   await Promise.all([
-    writeFile('dist/Qitu-source.zip', source),
-    writeFile('dist/LICENSE', license),
+    writeFile(join(dir, 'Qitu-source.zip'), source),
+    writeFile(join(dir, 'LICENSE'), license),
     writeFile(output + '.exe', exe),
     writeFile(output + '-THIRD-PARTY.txt', notices),
     writeFile(output + '-portable.zip', portable),
   ]);
+  if (binary === 'Qitu') {
+    await buildWindowsInstaller({
+      dir,
+      version: await version(),
+      arm64: target.startsWith('aarch64'),
+    });
+    await publishDesktop(dir, {
+      'Qitu.exe': 'Qitu-Setup.exe',
+      'Qitu-portable.zip': 'Qitu-portable.zip',
+      'Qitu-THIRD-PARTY.txt': 'Qitu-THIRD-PARTY.txt',
+    });
+    console.log('dist/Qitu.exe · Windows 当前用户安装向导');
+  }
   console.log(
-    output + '-portable.zip · ' + target + ' · ' + Math.round(portable.length / 1024) + ' KiB',
+    'dist/' +
+      binary +
+      '-portable.zip · ' +
+      target +
+      ' · ' +
+      Math.round(portable.length / 1024) +
+      ' KiB',
   );
 }
 

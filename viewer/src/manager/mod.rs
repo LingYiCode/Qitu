@@ -280,10 +280,7 @@ pub struct Viewer {
 
 impl Viewer {
     fn new(args: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (mut prefs, load_error) = match Preferences::try_load() {
-            Ok(prefs) => (prefs, None),
-            Err(error) => (Preferences::default(), Some(error)),
-        };
+        let (mut prefs, load_error) = Preferences::load_for_startup();
         settings::sync_system_theme(&mut prefs, window.appearance());
         appearance(window, prefs.dark);
         let focus = cx.focus_handle();

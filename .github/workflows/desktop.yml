@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   build:
-    name: ${{ matrix.platform }} x86_64
+    name: ${{ matrix.platform }} ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -25,11 +25,17 @@ jobs:
       matrix:
         include:
           - platform: Windows
+            arch: x86_64
             runner: windows-2025
             target: x86_64-pc-windows-msvc
           - platform: Linux
+            arch: x86_64
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
+          - platform: macOS
+            arch: Universal
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
     env:
       RUSTUP_TOOLCHAIN: 1.101.0
       CARGO_INCREMENTAL: '0'
@@ -48,8 +54,18 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run lint
+      - name: 准备 Windows 安装包编译器
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path -LiteralPath $nsis)) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw '未能准备 NSIS' }
+          }
+          & $nsis /VERSION
+          "MAKENSIS=$nsis" >> $env:GITHUB_ENV
       - run: npm test
-
       - name: 查找 Windows SDK 的 D3D11 着色器编译器
         if: runner.os == 'Windows'
         shell: pwsh
@@ -77,6 +93,13 @@ jobs:
           rustc -vV
           cargo fmt --manifest-path rust/Cargo.toml --check
           cargo fmt --manifest-path viewer/Cargo.toml --check
+      - name: 准备 macOS 通用程序和 Metal 工具
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin
+          xcrun metal -v || xcodebuild -downloadComponent MetalToolchain
+          echo "MACOSX_DEPLOYMENT_TARGET=13.0" >> "$GITHUB_ENV"
+          echo "TMPDIR=$(cd "$RUNNER_TEMP" && pwd -P)" >> "$GITHUB_ENV"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -85,10 +108,18 @@ jobs:
             viewer/target
           key: cargo-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('rust/Cargo.lock', 'viewer/Cargo.lock') }}
       - run: cargo test --locked --manifest-path rust/Cargo.toml
-      - name: 构建 Windows GUI 和便携包
+      - name: 构建 Windows 用户安装向导和便携版
         if: runner.os == 'Windows'
         run: npm run build -- --target x86_64-pc-windows-msvc
-      - name: 构建 Linux 桌面包
+      - name: 在独立的 Windows 标准用户下检查安装、重复安装和卸载
+        if: runner.os == 'Windows'
+        run: pwsh -NoProfile -File scripts/install/test-windows.ps1
+      - name: 构建 macOS 通用安装包并在用户目录安装和启动
+        if: runner.os == 'macOS'
+        run: |
+          npm run build:macos
+          bash scripts/install/test-macos.sh
+      - name: 构建 Linux 当前用户安装包和便携版
         if: runner.os == 'Linux'
         run: npm run build:linux
       - name: 启动 Linux 分发包并验证偏好设置窗口
@@ -97,9 +128,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cmp dist/Qitu-Linux-x86_64-Setup.run dist/.build/linux/Qitu-Linux-x86_64-Setup.run
+          sh scripts/install/test-linux.sh "$PWD/dist/.build/linux"
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          tar -xzf dist/Qitu-Linux-x86_64.tar.gz -C "$work" Qitu/Qitu
+          tar -xzf dist/Qitu-Linux-x86_64-portable.tar.gz -C "$work"
           cd "$work"
           unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME
           export HOME="$work" XDG_RUNTIME_DIR="$work" TMPDIR="$work" QITU_DATA_DIR="$work/data"
@@ -155,15 +188,21 @@ jobs:
           files=(LICENSE Qitu-source.zip)
           if [[ "$RUNNER_OS" == Windows ]]; then
             files+=(Qitu.exe Qitu-portable.zip Qitu-THIRD-PARTY.txt)
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            files+=(Qitu-Linux-x86_64-Setup.run Qitu-Linux-x86_64-portable.tar.gz Qitu-Linux-THIRD-PARTY.txt)
           else
-            files+=(Qitu-Linux-x86_64.tar.gz Qitu-Linux-THIRD-PARTY.txt)
+            files+=(Qitu-macOS-Universal.pkg Qitu-macOS-THIRD-PARTY.txt)
           fi
           mkdir ../package
           cp "${files[@]}" ../package/
-          sha256sum "${files[@]}" > ../package/SHA256SUMS
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            shasum -a 256 "${files[@]}" > ../package/SHA256SUMS
+          else
+            sha256sum "${files[@]}" > ../package/SHA256SUMS
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Qitu-${{ matrix.platform }}-x86_64
+          name: Qitu-${{ matrix.platform }}-${{ matrix.arch }}
           path: package/
           if-no-files-found: error
           retention-days: 14
@@ -185,8 +224,12 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: Qitu-*-x86_64
+          pattern: Qitu-*-*
           path: packages
+      - name: 准备只读检查工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libarchive-tools 7zip
       - id: check
         run: node scripts/verify-release.mjs
 
@@ -203,7 +246,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: Qitu-*-x86_64
+          pattern: Qitu-*-*
       - name: 仅为当前提交的现有标签创建新版本
         shell: bash
         env:
@@ -219,16 +262,37 @@ jobs:
             echo '该标签已有发布记录，停止以保留原有资产。'
             exit 1
           fi
-          (cd Qitu-Windows-x86_64 && sha256sum --check SHA256SUMS)
-          (cd Qitu-Linux-x86_64 && sha256sum --check SHA256SUMS)
+          for dir in Qitu-Windows-x86_64 Qitu-Linux-x86_64 Qitu-macOS-Universal; do
+            (cd "$dir" && sha256sum --strict --check SHA256SUMS)
+          done
           cd Qitu-Windows-x86_64
-          cp ../Qitu-Linux-x86_64/{Qitu-Linux-x86_64.tar.gz,Qitu-Linux-THIRD-PARTY.txt} .
-          assets=(Qitu.exe Qitu-portable.zip Qitu-Linux-x86_64.tar.gz Qitu-source.zip
-                  LICENSE Qitu-THIRD-PARTY.txt Qitu-Linux-THIRD-PARTY.txt)
+          cp ../Qitu-Linux-x86_64/{Qitu-Linux-x86_64-Setup.run,Qitu-Linux-x86_64-portable.tar.gz,Qitu-Linux-THIRD-PARTY.txt} .
+          cp ../Qitu-macOS-Universal/{Qitu-macOS-Universal.pkg,Qitu-macOS-THIRD-PARTY.txt} .
+          assets=(Qitu.exe Qitu-Linux-x86_64-Setup.run Qitu-macOS-Universal.pkg
+                  Qitu-portable.zip Qitu-Linux-x86_64-portable.tar.gz Qitu-source.zip LICENSE
+                  Qitu-THIRD-PARTY.txt Qitu-Linux-THIRD-PARTY.txt Qitu-macOS-THIRD-PARTY.txt)
           sha256sum "${assets[@]}" > SHA256SUMS
           flags=()
           if [[ "$CHANNEL" == prerelease ]]; then flags+=(--prerelease); fi
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          三端均为当前用户安装，无需管理员权限。升级前请退出栖图。卸载会保留偏好设置和素材库。
+
+          | 系统 | 下载安装包 | 使用方式 |
+          | --- | --- | --- |
+          | Windows x64 | [Qitu.exe](__DOWNLOAD__/Qitu.exe) | 双击打开中文安装向导，完成后从开始菜单启动 |
+          | macOS 13 及以上 · Apple 芯片和 Intel | [Qitu-macOS-Universal.pkg](__DOWNLOAD__/Qitu-macOS-Universal.pkg) | 双击安装，在访达打开 `~/Applications/Qitu.app` |
+          | Linux x86_64 | [Qitu-Linux-x86_64-Setup.run](__DOWNLOAD__/Qitu-Linux-x86_64-Setup.run) | 在下载目录运行 `sh Qitu-Linux-x86_64-Setup.run` |
+
+          **便携版**需完整解压到可写目录，再运行其中的程序。可下载 [Windows 便携版](__DOWNLOAD__/Qitu-portable.zip) 或 [Linux 便携版](__DOWNLOAD__/Qitu-Linux-x86_64-portable.tar.gz)。
+
+          **换电脑时**，先退出栖图，复制整个 `.library` 文件夹。在示例库底部点「打开已有库」，选择包含 `qitu.json` 和 `index` 的目录。选中包含 `metadata.json` 和 `images` 的 Eagle 库时，栖图会先请你确认迁入。
+
+          Windows 安装包没有发布者签名，macOS 安装包未经 Apple 公证。设备可能提示确认或限制安装，请核对来源和 [SHA256SUMS](__DOWNLOAD__/SHA256SUMS)。[下载对应源码](__DOWNLOAD__/Qitu-source.zip)。
+          NOTES
+          sed -i "s|__DOWNLOAD__|$GITHUB_SERVER_URL/$repo/releases/download/$tag|g" "$RUNNER_TEMP/notes.md"
           gh release create "$tag" --repo "$repo" --verify-tag "${flags[@]}" \
-            --title "栖图 Qitu $tag" --generate-notes \
-            --notes 'Windows x64 可直接运行 Qitu.exe，或下载 Qitu-portable.zip 后解压运行。Linux x86_64 请解压 Qitu-Linux-x86_64.tar.gz 后运行 Qitu/Qitu。对应源码见 Qitu-source.zip，校验值见 SHA256SUMS。' \
-            "${assets[@]}" SHA256SUMS
+            --title "栖图 Qitu $tag" --generate-notes --notes-file "$RUNNER_TEMP/notes.md" \
+            "Qitu.exe#Qitu.exe · Windows x64 安装版" \
+            "Qitu-Linux-x86_64-Setup.run#Qitu-Linux-x86_64-Setup.run · Linux x86_64 安装版" \
+            "Qitu-macOS-Universal.pkg#Qitu-macOS-Universal.pkg · macOS 通用安装版" \
+            "${assets[@]:3}" SHA256SUMS

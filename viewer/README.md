@@ -1,6 +1,6 @@
 # 栖图速览
 
-栖图速览是独立的只读看图工具。Windows 上运行 `QituView.exe`，Linux 上运行 `QituView`。打开后选择位置，或将图片、文件夹、`Qitu.library` 拖到窗口中。需要导入和整理图片时请用栖图桌面版。主程序的分发包不包含只读速览。
+栖图速览是独立的只读看图工具，需单独构建。Windows 上运行 `QituView.exe`，macOS 和 Linux 上运行 `QituView`。打开后选择位置，或将图片、文件夹、`Qitu.library` 拖到窗口中。需要导入和整理图片时请用[栖图桌面版](desktop.md)。主程序的安装包和便携包均不包含速览。
 
 ## 浏览与预览
 
@@ -28,9 +28,9 @@
 
 ## 从源码构建
 
-如果你使用 Windows 便携包，请先解压包内的 `Qitu-source.zip`，再进入源码中的 `Qitu/viewer` 目录。本文中的相对链接以该目录为准。
+如果使用发布包中的 `Qitu-source.zip`，请先解压，再进入源码中的 `Qitu/viewer` 目录。本文中的相对链接以该目录为准。
 
-在 Windows x64 上使用稳定版 Rust、[MSVC C++ 构建工具](https://rust-lang.github.io/rustup/installation/windows-msvc.html)和包含 `fxc.exe` 的 Windows SDK。Linux x86_64 的依赖见[主程序构建说明](../README.md#linux)。两个平台都可在本目录执行以下命令。
+请使用稳定版 Rust。Windows x64 需要 [MSVC C++ 构建工具](https://rust-lang.github.io/rustup/installation/windows-msvc.html)和包含 `fxc.exe` 的 Windows SDK。macOS 需要 Xcode 与 Metal 工具链，Linux x86_64 的依赖见[主程序构建说明](../README.md#linux)。三个平台均可在本目录执行以下命令。
 
 ```powershell
 cargo test --locked
@@ -39,7 +39,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo build --release --locked --bin QituView
 ```
 
-首次构建需取得锁文件中的依赖。缓存齐全后可加 `--offline`。Linux 默认输出为 `target/release/QituView`，请在 [X11 或 Wayland 桌面](desktop.md#linux-x86_64)中运行。
+首次构建需取得锁文件中的依赖。缓存齐全后可加 `--offline`。macOS 和 Linux 默认输出为 `target/release/QituView`。Linux 请在 [X11 或 Wayland 桌面](desktop.md#linux-x86_64)中运行。
 
 Windows 默认输出为 `target\release\QituView.exe`。窗口和程序图标使用同一个线条标识，矢量源为 `src/logo.svg`，多尺寸图标 `src/QituView.ico` 随程序嵌入。若找不到着色器编译器，将 `GPUI_FXC_PATH` 设为 SDK 内 `fxc.exe` 的完整路径。
 

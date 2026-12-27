@@ -25,6 +25,7 @@ const roots = [
   'viewer/src/QituView.rc',
   'viewer/licenses/README.md',
   'viewer/licenses/Apache-2.0.txt',
+  'viewer/licenses/objc2-MIT.txt',
   'viewer/licenses/GPL-3.0.txt',
   'viewer/licenses/gcc-runtime-exception.txt',
   'viewer/licenses/harfrust-MIT.txt',
@@ -62,7 +63,7 @@ export async function sources() {
     }
   }
   await include('src', /\.(?:tsx?|css)$/);
-  await include('scripts', /\.mjs$/);
+  await include('scripts', /\.(?:mjs|nsi|sh|ps1)$/);
   await include('tests', /\.test\.mjs$/);
   for (const dir of ['rust/src', 'viewer/src', 'viewer/tests']) await include(dir, /\.rs$/);
   await include('docs', /\.md$/);

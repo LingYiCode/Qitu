@@ -5,7 +5,7 @@ mod art;
 mod visual;
 fn main() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
-    if matches!(target_os.as_str(), "windows" | "linux") {
+    if matches!(target_os.as_str(), "windows" | "linux" | "macos") {
         art::build();
     }
     if target_os == "windows" {

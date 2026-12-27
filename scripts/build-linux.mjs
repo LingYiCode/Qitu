@@ -2,12 +2,15 @@
 import { execFile } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
+import { buildLinuxInstaller } from './install/linux.mjs';
+import { publishDesktop, version } from './desktop-output.mjs';
 import { compileViewer, sourceArchive } from './build-viewer.mjs';
 
 const target = 'x86_64-unknown-linux-gnu';
 const archiveName = 'Qitu-Linux-x86_64.tar.gz';
+const portableName = 'Qitu-Linux-x86_64-portable.tar.gz';
 const noticesName = 'Qitu-Linux-THIRD-PARTY.txt';
 const desktop = `[Desktop Entry]
 Type=Application
@@ -73,7 +76,10 @@ export function checkLinuxExecutable(exe) {
 }
 
 // Stage only the named files. Do not pick up other builds or user files in dist.
-export async function linuxArchive({ exe, readme, license, notices, source }) {
+export async function linuxArchive(
+  { exe, readme, license, notices, source },
+  { portable = false } = {},
+) {
   checkLinuxExecutable(exe);
   const logo = await readFile('viewer/src/logo.svg', 'utf8');
   const icon = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 40 40">
@@ -89,6 +95,8 @@ export async function linuxArchive({ exe, readme, license, notices, source }) {
     'Qitu-source.zip': source,
     'Qitu.desktop': desktop,
     'Qitu.svg': icon,
+    // Only the portable distribution opts into the executable's local Data directory.
+    ...(portable ? { 'Qitu.portable': 'Qitu portable v1\n' } : {}),
   };
   const stage = await mkdtemp(join(tmpdir(), 'qitu-linux-'));
   try {
@@ -127,9 +135,10 @@ export async function linuxArchive({ exe, readme, license, notices, source }) {
 }
 
 export async function writeLinuxBuild(output, files) {
-  const portable = await linuxArchive(files);
+  const payload = await linuxArchive(files);
   const artifacts = {
-    [archiveName]: portable,
+    [archiveName]: payload,
+    [portableName]: await linuxArchive(files, { portable: true }),
     [noticesName]: files.notices,
     LICENSE: files.license,
     'Qitu-source.zip': files.source,
@@ -149,7 +158,7 @@ export async function writeLinuxBuild(output, files) {
   } finally {
     await rm(stage, { recursive: true, force: true });
   }
-  return portable.length;
+  return payload.length;
 }
 
 async function buildLinux() {
@@ -159,8 +168,15 @@ async function buildLinux() {
   const readme = await readFile('viewer/desktop.md');
   const license = await readFile('LICENSE');
   const source = await sourceArchive();
-  const bytes = await writeLinuxBuild('dist', { exe, readme, license, notices, source });
-  console.log(archiveName + ' · ' + target + ' · ' + Math.round(bytes / 1024) + ' KiB');
+  const dir = resolve('dist/.build/linux');
+  await writeLinuxBuild(dir, { exe, readme, license, notices, source });
+  await buildLinuxInstaller({ dir, version: await version() });
+  await publishDesktop(dir, {
+    'Qitu-Linux-x86_64-Setup.run': 'Qitu-Linux-x86_64-Setup.run',
+    [portableName]: portableName,
+    [noticesName]: noticesName,
+  });
+  console.log('dist/Qitu-Linux-x86_64-Setup.run · Linux 当前用户安装向导');
 }
 
 if (import.meta.main) await buildLinux();

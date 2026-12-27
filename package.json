@@ -1,7 +1,7 @@
 {
   "name": "qitu-library",
   "version": "0.4.0",
-  "description": "栖图 Qitu · Windows 和 Linux 原生素材管理器构建工具",
+  "description": "栖图 Qitu · Windows、macOS 和 Linux 原生素材管理器构建工具",
   "license": "AGPL-3.0-only",
   "type": "module",
   "engines": {
@@ -11,6 +11,7 @@
     "build": "node scripts/build-viewer.mjs --desktop",
     "build:desktop": "node scripts/build-viewer.mjs --desktop",
     "build:linux": "node scripts/build-linux.mjs",
+    "build:macos": "node scripts/build-macos.mjs",
     "build:viewer": "node scripts/build-viewer.mjs",
     "start": "node scripts/start.mjs",
     "ui": "node scripts/native-ui.mjs",

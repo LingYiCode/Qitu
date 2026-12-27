@@ -12,6 +12,7 @@ import {
   writeLinuxBuild,
 } from '../scripts/build-linux.mjs';
 import { sourceArchive } from '../scripts/build-viewer.mjs';
+import { buildLinuxInstaller } from '../scripts/install/linux.mjs';
 
 test('Linux builds the native manager and collects notices with the same locked target', async () => {
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
@@ -79,7 +80,7 @@ test('Linux package checks the ELF architecture and executable entry', () => {
 });
 
 test(
-  'Linux tarball is reproducible and carries the executable, launcher and matching source',
+  'Linux installer and portable package share a reproducible native build and matching source',
   {
     skip: process.platform !== 'linux',
   },
@@ -97,6 +98,7 @@ test(
     await mkdir(out);
     await writeFile(join(out, 'Qitu.exe'), 'Windows');
     await writeFile(join(out, 'Qitu'), 'old', { mode: 0o600 });
+    await writeFile(join(out, 'Qitu.portable'), 'do not copy or overwrite');
     await writeLinuxBuild(out, files);
     const tar = await readFile(join(out, 'Qitu-Linux-x86_64.tar.gz'));
     assert.deepEqual(tar, await linuxArchive(files));
@@ -108,6 +110,7 @@ test(
     assert.deepEqual(await readFile(join(out, 'Qitu')), await readFile(join(root, 'Qitu')));
     assert.equal((await stat(join(out, 'Qitu'))).mode & 0o777, 0o755);
     assert.equal(await readFile(join(out, 'Qitu.exe'), 'utf8'), 'Windows');
+    assert.equal(await readFile(join(out, 'Qitu.portable'), 'utf8'), 'do not copy or overwrite');
     const expected = {
       LICENSE: files.license,
       Qitu: files.exe,
@@ -129,8 +132,30 @@ test(
     assert.match(desktop, /^Terminal=false$/m);
     const icon = await readFile(join(root, 'Qitu.svg'), 'utf8');
     assert(icon.includes((await readFile('viewer/src/logo.svg', 'utf8')).trim()));
+    const setup = await buildLinuxInstaller({ dir: out, version: '0.4.0' });
+    assert.deepEqual((await readFile(setup)).subarray(-tar.length), tar);
+
+    const portable = await readFile(join(out, 'Qitu-Linux-x86_64-portable.tar.gz'));
+    assert.deepEqual(portable, await linuxArchive(files, { portable: true }));
+    const folder = join(dir, '便携版');
+    await mkdir(folder);
+    execFileSync('tar', ['--extract', '--gzip', '--same-permissions', '--directory', folder], {
+      input: portable,
+    });
+    assert.deepEqual(await readdir(folder), ['Qitu']);
+    const local = join(folder, 'Qitu');
+    assert.deepEqual((await readdir(local)).sort(), [...names, 'Qitu.portable'].sort());
+    for (const name of names) {
+      const path = join(local, name);
+      assert.deepEqual(await readFile(path), await readFile(join(root, name)));
+      assert.equal((await stat(path)).mode & 0o777, name === 'Qitu' ? 0o755 : 0o644);
+    }
+    const marker = join(local, 'Qitu.portable');
+    assert.equal(await readFile(marker, 'utf8'), 'Qitu portable v1\n');
+    assert.equal((await stat(marker)).mode & 0o777, 0o644);
     await assert.rejects(writeLinuxBuild(out, { ...files, exe: Buffer.from('MZ') }), /ELF/);
     assert.deepEqual(await readFile(join(out, 'Qitu')), files.exe);
+    assert.deepEqual(await readFile(join(out, 'Qitu-Linux-x86_64-portable.tar.gz')), portable);
   },
 );
 
@@ -151,8 +176,9 @@ test(
     const missing = start();
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /npm run build:linux/);
-    const app = join(cwd, 'dist', 'Qitu');
-    await mkdir(join(cwd, 'dist'));
+    const dev = join(cwd, 'dist', '.build', 'linux');
+    const app = join(dev, 'Qitu');
+    await mkdir(dev, { recursive: true });
     await writeFile(
       app,
       `#!/bin/sh
