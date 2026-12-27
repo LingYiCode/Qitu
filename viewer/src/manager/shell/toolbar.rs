@@ -14,6 +14,23 @@ const TOOL_SIZE: f32 = 28.;
 const TOOL_GAP: f32 = 8.;
 const VIEWS_WIDTH: f32 = TOOL_SIZE * 4. + 4.;
 const FIELD_WIDTH: f32 = 80.;
+const DEMO_OPEN: &str = "打开已有库";
+const RETURN_PERSONAL: &str = "返回我的素材库";
+const DEMO_ROOMY: f32 = 560.;
+
+fn demo_labels(width: f32, linked: bool) -> (&'static str, &'static str) {
+    let notice = if width >= DEMO_ROOMY {
+        "示例库中的改动不会保存"
+    } else {
+        "示例改动不保存"
+    };
+    let personal = if linked {
+        RETURN_PERSONAL
+    } else {
+        "使用个人库"
+    };
+    (notice, personal)
+}
 
 struct GalleryTools {
     field_width: f32,
@@ -867,6 +884,59 @@ impl Viewer {
             .child(modes)
     }
 
+    fn demo_actions(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let roomy = width >= DEMO_ROOMY;
+        let linked = self.prefs.root.is_some();
+        let (notice, personal) = demo_labels(width, linked);
+        let open_hint = "打开已有的栖图素材库。选择 Eagle 库后会先询问是否迁入。";
+        let personal_hint = if linked {
+            "回到上次使用的素材库，示例改动不会带入。"
+        } else {
+            "打开默认数据目录中的 Qitu.library。若尚无个人库，会在此新建。"
+        };
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(if roomy { 8. } else { 4. }))
+            .when(roomy, |d| d.child(icon("info", 14., t.muted)))
+            .child(div().min_w_0().truncate().child(notice))
+            .child(
+                self.button(
+                    "demo-open",
+                    "从示例库打开已有库",
+                    cx,
+                    |s, _, _, cx| s.choose(Picker::Open, cx),
+                )
+                .aria_description(open_hint)
+                .workspace_tip(self, open_hint)
+                .h(px(24.))
+                .px(px(6.))
+                .gap(px(4.))
+                .rounded(px(5.))
+                .bg(rgb(t.active))
+                .text_color(rgb(t.accent))
+                .child(icon("folder-open", 14., t.accent))
+                .child(DEMO_OPEN),
+            )
+            .child(
+                self.button("personal", RETURN_PERSONAL, cx, |s, _, _, cx| {
+                    s.personal(Vec::new(), cx)
+                })
+                .aria_description(personal_hint)
+                .workspace_tip(self, personal_hint)
+                .h(px(24.))
+                .px(px(4.))
+                .gap(px(4.))
+                .rounded(px(5.))
+                .text_color(rgb(t.ink))
+                .child(personal)
+                .when(roomy, |d| d.child(icon("next", 12., t.muted))),
+            )
+    }
+
     pub(super) fn bottom(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let lib = self.catalog.library();
@@ -893,38 +963,21 @@ impl Viewer {
             .px(px(INSET))
             .text_size(px(12.))
             .text_color(rgb(t.muted))
-            .when(sample, |d| {
-                d.child(icon("info", 14., t.muted))
-                    .child(div().min_w_0().truncate().child(if width < 560. {
-                        "示例库，仅本次有效"
-                    } else {
-                        "示例库，编辑仅在本次体验中生效"
-                    }))
-                    .child(
-                        self.button("personal", "返回我的素材库", cx, |s, _, _, cx| {
-                            s.personal(Vec::new(), cx)
-                        })
-                        .h(px(24.))
-                        .px(px(4.))
-                        .gap(px(3.))
-                        .text_color(rgb(t.accent))
-                        .child("返回我的素材库")
-                        .child(icon("next", 12., t.accent)),
-                    )
-            })
+            .when(sample, |d| d.child(self.demo_actions(width, cx)))
             .when(!sample, |d| {
-                d.child(icon("done", 14., t.green)).child(
-                    self.button("status-library", "管理素材库", cx, |s, e, w, cx| {
-                        s.pointer_menu(Menu::Library, e.position(), w, cx)
-                    })
-                    .workspace_tip(self, lib.root.display().to_string())
-                    .h(px(24.))
-                    .max_w(px(width * 0.45))
-                    .px(px(4.))
-                    .child(div().min_w_0().truncate().child(lib.name.clone())),
-                )
+                d.child(icon("done", 14., t.green))
+                    .child(
+                        self.button("status-library", "管理素材库", cx, |s, e, w, cx| {
+                            s.pointer_menu(Menu::Library, e.position(), w, cx)
+                        })
+                        .workspace_tip(self, lib.root.display().to_string())
+                        .h(px(24.))
+                        .max_w(px(width * 0.45))
+                        .px(px(4.))
+                        .child(div().min_w_0().truncate().child(lib.name.clone())),
+                    )
+                    .child(div().flex_1())
             })
-            .child(div().flex_1())
             .when(lib.can_undo(), |d| {
                 d.child(
                     self.tool("undo", "撤销上一步", false, cx, |s, _, cx| s.undo(cx))
@@ -939,6 +992,26 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn demo_footer_keeps_both_destinations_beside_undo_and_selection() {
+        // Allow 104 logical pixels for the 16-item demo's "已选 16 / 16 项".
+        let fixed = INSET * 2. + 2. * 8. + 24. + 104.;
+        let text = |s: &str| s.chars().count() as f32 * 12.;
+        for width in [456., 500., 559., 560., 720., 1140.] {
+            for linked in [false, true] {
+                let (notice, personal) = demo_labels(width, linked);
+                assert_eq!(personal == RETURN_PERSONAL, linked);
+                let buttons = 12. + 14. + 4. + text(DEMO_OPEN) + 8. + text(personal);
+                let extras = if width >= DEMO_ROOMY {
+                    14. + 3. * 8. + 12. + 4.
+                } else {
+                    2. * 4.
+                };
+                assert!(fixed + text(notice) + buttons + extras <= width);
+            }
+        }
+    }
 
     #[test]
     fn gallery_controls_leave_room_for_scope_and_six_digit_count() {

@@ -326,7 +326,8 @@ impl Viewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        !(self.stale_press && matches!(event, ClickEvent::Mouse(_)))
+        self.entry.is_none()
+            && !(self.stale_press && matches!(event, ClickEvent::Mouse(_)))
             && self.commit_input(window, cx)
     }
 
@@ -646,6 +647,11 @@ impl Viewer {
             if key == "escape" {
                 self.cancel(cx);
             }
+            return;
+        }
+        if self.entry.is_some() {
+            self.entry_key(event, window, cx);
+            cx.stop_propagation();
             return;
         }
         if self.catalog.library.is_none() {

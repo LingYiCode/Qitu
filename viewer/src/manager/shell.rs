@@ -85,9 +85,10 @@ pub(super) trait WorkspaceTip {
 
 impl WorkspaceTip for Stateful<Div> {
     fn workspace_tip(self, viewer: &Viewer, label: impl Into<SharedString>) -> Self {
-        self.when(viewer.popup.is_none() && viewer.panel_drag.is_none(), |d| {
-            d.tooltip(tip(viewer.theme, label.into()))
-        })
+        self.when(
+            viewer.popup.is_none() && viewer.entry.is_none() && viewer.panel_drag.is_none(),
+            |d| d.tooltip(tip(viewer.theme, label.into())),
+        )
     }
 }
 
@@ -202,11 +203,10 @@ impl Viewer {
                     .child("栖图"),
             )
             .child(
-                div().max_w(px(550.)).text_color(rgb(t.muted)).child(
-                    self.problem
-                        .clone()
-                        .unwrap_or_else(|| "打开已有素材库，或创建一个新库。".into()),
-                ),
+                div()
+                    .max_w(px(550.))
+                    .text_color(rgb(t.muted))
+                    .child("打开已有素材库，或创建一个新库。"),
             )
             .child(
                 div()
@@ -356,6 +356,9 @@ impl Render for Viewer {
                     .justify_center()
                     .child(toast),
             );
+        }
+        if self.entry.is_some() {
+            body = body.child(self.entry_panel(window, cx));
         }
         #[cfg(target_os = "linux")]
         let body = crate::platform::decorate(

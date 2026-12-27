@@ -12,6 +12,9 @@ use std::{
 };
 use uuid::Uuid;
 
+mod detect;
+pub use detect::LibraryLocation;
+
 const INVALID: &str = "素材库索引损坏或不完整。请保留原目录，从备份恢复。";
 const UNSAFE: &str = "素材库路径包含链接、重解析点或不安全的文件名。";
 const CONFLICT: &str = "素材库已在其他窗口更新，请重新打开后再编辑。";
@@ -443,7 +446,7 @@ fn locate(input: &Path, create: bool) -> Result<PathBuf, String> {
         .to_string_lossy()
         .to_ascii_lowercase();
     if !create {
-        return Err("找不到上次的素材库，请重新选择原目录。".into());
+        return Err("上次的素材库目录缺少 qitu.json，请重新选择完整的库文件夹。".into());
     }
     let root = if name == "qitu.library" {
         input

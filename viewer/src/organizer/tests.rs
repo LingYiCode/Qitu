@@ -9,6 +9,7 @@ use std::{
 };
 use uuid::Uuid;
 
+mod detect;
 mod folder_moves;
 
 struct Temp(PathBuf);

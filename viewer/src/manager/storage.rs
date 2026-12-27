@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
+use entry::Intent;
 use gpui::PathPromptOptions;
 use std::sync::Mutex;
 
@@ -72,7 +73,7 @@ pub(super) struct Work {
 }
 
 enum Operation {
-    Import(Vec<PathBuf>),
+    Import(Vec<PathBuf>, bool),
     Export(Vec<usize>, PathBuf),
     Apply(Vec<usize>, Edit),
     Undo,
@@ -88,16 +89,6 @@ pub(super) enum EditResult {
     // Return the original target list so the editor can check the refreshed
     // selection without taking a second snapshot, even for a bulk edit.
     Applied(Vec<usize>),
-}
-
-fn library_path(paths: &[PathBuf]) -> bool {
-    let [path] = paths else { return false };
-    if path.join("metadata.json").is_file() && path.join("images").is_dir() {
-        return false;
-    }
-    path.extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("library"))
-        || path.join("qitu.json").is_file()
 }
 
 fn formats(lib: &Library) -> Vec<String> {
@@ -157,23 +148,24 @@ impl Viewer {
             [flag] if flag.as_os_str() == "--demo" => Destination::Demo,
             [flag] if flag.as_os_str() == "--personal" => Destination::Personal,
             [flag, path] if flag.as_os_str() == "--library" => Destination::Create(path.clone()),
-            [path] if library_path(&args) => open(path),
             _ => {
-                self.import(args, cx);
+                self.inspect_entry(args, Intent::Drop, cx);
                 return;
             }
         };
         self.open(target, Vec::new(), cx);
     }
 
-    pub(super) fn personal(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let target = self
-            .prefs
+    fn personal_destination(&self) -> Destination {
+        self.prefs
             .root
             .clone()
             .map(Destination::Existing)
-            .unwrap_or(Destination::Personal);
-        self.open(target, files, cx);
+            .unwrap_or(Destination::Personal)
+    }
+
+    pub(super) fn personal(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.open(self.personal_destination(), files, cx);
     }
 
     pub(super) fn open(
@@ -182,13 +174,29 @@ impl Viewer {
         files: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        if self.work.is_some() || self.save_input(cx) != controls::Commit::Ready {
+        self.open_then(target, files, false, cx);
+    }
+
+    fn open_then(
+        &mut self,
+        target: Destination,
+        files: Vec<PathBuf>,
+        migration: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.work.is_some()
+            || self.entry.is_some()
+            || self.save_input(cx) != controls::Commit::Ready
+        {
             return;
         }
         self.gif.clear(cx);
         self.popup = None;
         self.notice = None;
-        self.problem = None;
+        let attempted = match &target {
+            Destination::Existing(path) | Destination::Create(path) => Some(path.clone()),
+            _ => None,
+        };
         let cancel = Arc::new(AtomicBool::new(false));
         self.work = Some(Work {
             title: if matches!(target, Destination::Demo) {
@@ -249,16 +257,10 @@ impl Viewer {
                         s.catalog.library = Some(lib);
                         s.rebuild(None, false, cx);
                         if !files.is_empty() {
-                            s.import(files, cx);
+                            s.import(files, migration, cx);
                         }
                     }
-                    Err(error) => {
-                        if s.catalog.library.is_none() {
-                            s.problem = Some(error);
-                        } else {
-                            s.message(error, cx);
-                        }
-                    }
+                    Err(error) => s.entry_error(attempted, error, Picker::Open, cx),
                 }
                 cx.notify();
             });
@@ -268,7 +270,7 @@ impl Viewer {
     }
 
     pub(super) fn choose(&mut self, kind: Picker, cx: &mut Context<Self>) {
-        if self.work.is_some() {
+        if self.work.is_some() || self.entry.is_some() || self.pending_pickers > 0 {
             return;
         }
         self.gif.pause();
@@ -304,6 +306,8 @@ impl Viewer {
             let _ = weak.update(cx, |s, cx| {
                 s.pending_pickers -= 1;
                 if s.work.is_some()
+                    || s.entry.is_some()
+                    || s.popup.is_some()
                     || s.draft.is_some()
                     || !kind.targets_match(&s.catalog, &s.selection, session, current, &ids)
                 {
@@ -319,21 +323,11 @@ impl Viewer {
                 }
                 match selected {
                     Ok(Ok(Some(paths))) if !paths.is_empty() => match kind {
-                        Picker::Open => s.open(Destination::Existing(paths[0].clone()), vec![], cx),
+                        Picker::Open => s.inspect_entry(paths, Intent::Open, cx),
                         Picker::Create => s.open(Destination::Create(paths[0].clone()), vec![], cx),
-                        Picker::Files | Picker::Folder => s.import(paths, cx),
-                        Picker::Eagle => {
-                            if paths[0].join("metadata.json").is_file()
-                                && paths[0].join("images").is_dir()
-                            {
-                                s.import(paths, cx);
-                            } else {
-                                s.message(
-                                    "请选择含 metadata.json 和 images 的 Eagle 资源库根目录。",
-                                    cx,
-                                );
-                            }
-                        }
+                        Picker::Files => s.import(paths, false, cx),
+                        Picker::Folder => s.inspect_entry(paths, Intent::Folder, cx),
+                        Picker::Eagle => s.inspect_entry(paths, Intent::Eagle, cx),
                         Picker::Export => s.run_work(Operation::Export(ids, paths[0].clone()), cx),
                     },
                     Ok(Ok(_)) => {}
@@ -350,28 +344,32 @@ impl Viewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.protect_annotation(Some(window), cx) || !self.commit_input(window, cx) {
+        if paths.is_empty()
+            || self.work.is_some()
+            || self.entry.is_some()
+            || self.popup.is_some()
+            || self.pending_pickers > 0
+            || self.protect_annotation(Some(window), cx)
+            || !self.commit_input(window, cx)
+        {
             return;
         }
         self.close_compare(cx);
         self.duplicates = None;
         self.peeking = false;
-        if library_path(paths) {
-            self.open(Destination::Existing(paths[0].clone()), Vec::new(), cx);
-        } else {
-            self.import(paths.to_vec(), cx);
-        }
+        self.focus.focus(window, cx);
+        self.inspect_entry(paths.to_vec(), Intent::Drop, cx);
     }
 
-    fn import(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    pub(super) fn import(&mut self, paths: Vec<PathBuf>, migration: bool, cx: &mut Context<Self>) {
         if paths.is_empty() || self.work.is_some() {
             return;
         }
         // Imported files must never land in a temporary sample directory.
         if self.catalog.library.is_none() || self.demo.is_some() {
-            self.personal(paths, cx);
+            self.open_then(self.personal_destination(), paths, migration, cx);
         } else {
-            self.run_work(Operation::Import(paths), cx);
+            self.run_work(Operation::Import(paths, migration), cx);
         }
     }
 
@@ -385,8 +383,13 @@ impl Viewer {
         };
         self.popup = None;
         self.notice = None;
+        let migration = match &task {
+            Operation::Import(paths, true) => paths.first().cloned(),
+            _ => None,
+        };
         let (title, interruptible) = match task {
-            Operation::Import(_) => ("正在导入素材…", true),
+            Operation::Import(_, true) => ("正在迁入 Eagle 资源库…", true),
+            Operation::Import(_, false) => ("正在导入素材…", true),
             Operation::Export(..) => ("正在导出原文件…", true),
             Operation::Undo => ("正在撤销上一步…", false),
             Operation::Create(..)
@@ -420,7 +423,7 @@ impl Viewer {
                 let mut created = None;
                 let mut added = None;
                 let result = match task {
-                    Operation::Import(paths) => {
+                    Operation::Import(paths, _) => {
                         lib.import_into(&paths, &folder, &cancel, report).map(|r| {
                             added = r.first;
                             format!(
@@ -534,6 +537,8 @@ impl Viewer {
                 }
                 if saved_draft {
                     s.message("更改已保存，请确认所选素材后再操作。", cx);
+                } else if let (Err(error), Some(source)) = (&result, migration) {
+                    s.entry_error(Some(source), error.clone(), Picker::Eagle, cx);
                 } else {
                     s.message(result.unwrap_or_else(|e| e), cx);
                 }

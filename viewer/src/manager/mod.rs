@@ -29,6 +29,7 @@ mod controls;
 mod demo;
 mod details;
 mod duplicates;
+mod entry;
 mod fullscreen;
 mod gallery;
 mod gif;
@@ -234,7 +235,7 @@ pub struct Viewer {
     demo: Option<demo::DemoDir>,
     work: Option<Work>,
     pending_pickers: usize,
-    problem: Option<String>,
+    entry: Option<Box<entry::Dialog>>,
     notice: Option<String>,
     notice_key: usize,
     popup: Option<Popup>,
@@ -333,7 +334,7 @@ impl Viewer {
             demo: None,
             work: None,
             pending_pickers: 0,
-            problem: None,
+            entry: None,
             notice: None,
             notice_key: 0,
             popup: None,

@@ -27,6 +27,7 @@ pub use edit::{Edit, FolderTargets};
 pub use import::ImportReport;
 pub use prefs::Preferences;
 pub use query::{Counts, Query, Sort, TagPath};
+pub use store::LibraryLocation;
 pub use visual::rgb as lab;
 
 // Trim the spare capacity of common short lists while the allocator
@@ -192,9 +193,14 @@ impl Library {
         }
     }
 
+    /// Resolve the default personal destination without creating any directories.
+    pub fn default_path() -> Result<PathBuf, String> {
+        Ok(prefs::directory()?.join("Qitu.library"))
+    }
+
     /// Opening the personal library is explicit. Sample libraries never update it.
     pub fn open_default() -> Result<Self, String> {
-        Self::open_or_create(&prefs::directory()?.join("Qitu.library"))
+        Self::open_or_create(&Self::default_path()?)
     }
     pub fn open_or_create(path: &Path) -> Result<Self, String> {
         store::open(path, true)
