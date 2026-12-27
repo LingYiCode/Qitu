@@ -71,10 +71,10 @@ struct Segment {
 /// Segment units survive resizes. Only the canvas advances the displayed
 /// position, so a second click between frames starts exactly where we painted.
 #[derive(Clone, Default)]
-pub(super) struct Indicator(Rc<Cell<Segment>>);
+pub(in crate::app) struct Indicator(Rc<Cell<Segment>>);
 
 impl Indicator {
-    pub(super) fn select(&self, index: usize, animate: bool, now: Instant) {
+    pub(in crate::app) fn select(&self, index: usize, animate: bool, now: Instant) {
         let to = index as f32;
         let current = self.0.get();
         if animate && current.to == to {
@@ -89,7 +89,7 @@ impl Indicator {
         });
     }
 
-    pub(super) fn paint(&self, now: Instant) -> (f32, bool) {
+    pub(in crate::app) fn paint(&self, now: Instant) -> (f32, bool) {
         let mut segment = self.0.get();
         if let Some(start) = segment.start {
             let elapsed = now.saturating_duration_since(start);

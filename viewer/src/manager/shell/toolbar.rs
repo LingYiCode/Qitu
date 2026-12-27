@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
-const SLIDER_BUTTON: f32 = 26.;
+const SLIDER_BUTTON: f32 = 28.;
 const THUMB_RADIUS: f32 = 6.;
+const TRACK_MIN: f32 = 44.;
+const SEARCH_MIN: f32 = 108.;
+const TOP_BUTTON: f32 = 32.;
+const HISTORY_SIZE: f32 = 30.;
+const HISTORY: f32 = 2. * HISTORY_SIZE + 2. * TOOL_GAP;
+const END_INSET: f32 = 12.;
+const IMPORT_ARROW: f32 = 28.;
 const TOOL_SIZE: f32 = 28.;
 const TOOL_GAP: f32 = 8.;
 const VIEWS_WIDTH: f32 = TOOL_SIZE * 4. + 4.;
@@ -57,29 +64,35 @@ struct TopLayout {
 impl TopLayout {
     // All positions are in logical window pixels. Drawing and dragging use the
     // same track, including when a narrow window swaps one panel for another.
-    fn new(width: f32, left: f32, right: f32) -> Self {
+    fn new(width: f32, left: f32) -> Self {
         let brand = if left > 0. { left } else { 126. };
         let available = width - brand;
-        let compact = available < 652.;
-        let track = if compact {
-            66.
-        } else if available < 900. {
-            108.
+        let filter = if width >= 900. && available >= 628. {
+            64.
         } else {
-            144.
+            TOP_BUTTON
         };
-        let filter = if compact { 30. } else { 62. };
-        let import = if compact { 58. } else { 92. };
-        // The compact row needs 356 px for history, slider, buttons and gaps.
-        let search = (available * 0.28)
-            .clamp(120., 292.)
-            .min((available - 356.).max(100.));
-        // Filter, search, import and inspector, with three gutters and an end inset.
-        let tools = width - filter - search - import - 30. - 3. * 8. - 12.;
+        let import = if width >= 800. && available >= 576. {
+            96.
+        } else {
+            64.
+        };
+        let fixed = filter + import + TOP_BUTTON + 3. * TOOL_GAP + END_INSET;
+        // Aim at the same point as the preview. The inspector width does not
+        // affect this row. Compact the track before moving it past history.
+        let center = width * 0.5;
+        let min = brand + HISTORY;
+        let reserve = (SEARCH_MIN + (width - 720.) * 0.13)
+            .round()
+            .clamp(SEARCH_MIN, 144.);
+        let half = (center - min).min(center - fixed - reserve - TOOL_GAP);
+        let preferred = (72. + (width - 720.) * 0.16).round().clamp(72., 144.);
+        let track = (2. * (half - SLIDER_BUTTON)).clamp(TRACK_MIN, preferred);
         let span = track + SLIDER_BUTTON * 2.;
-        let min = brand + 76.;
-        let max = tools - 8. - span;
-        let slider = (left + (width - left - right - span) / 2.).clamp(min, max.max(min));
+        let slider = (center - span * 0.5).max(min);
+        let budget = width - fixed - slider - span - TOOL_GAP;
+        let search = (width * 0.23).round().min(budget).clamp(SEARCH_MIN, 292.);
+        let tools = width - fixed - search;
         Self {
             brand,
             slider,
@@ -95,6 +108,10 @@ impl TopLayout {
         let start = self.slider + SLIDER_BUTTON + THUMB_RADIUS;
         let progress = ((x - start) / (self.track - 2. * THUMB_RADIUS)).clamp(0., 1.);
         128. + progress * 200.
+    }
+
+    fn import_end(self) -> f32 {
+        self.tools + self.filter + self.search + self.import + 2. * TOOL_GAP
     }
 
     fn knob(self, value: u32) -> f32 {
@@ -260,9 +277,12 @@ impl Viewer {
             )
             .child(div().flex_1())
             .child(
-                self.tool("left-panel", "侧栏", false, cx, |s, w, cx| {
+                self.tool("left-panel", "侧栏", sidebar, cx, |s, w, cx| {
                     s.toggle_sidebar(w, cx)
                 })
+                .size(px(TOP_BUTTON))
+                .rounded(px(6.))
+                .when(sidebar, |d| d.bg(rgb(t.soft)))
                 .aria_expanded(sidebar)
                 .workspace_tip(
                     self,
@@ -284,7 +304,7 @@ impl Viewer {
         };
         if !available {
             return div()
-                .size(px(28.))
+                .size(px(HISTORY_SIZE))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -295,7 +315,7 @@ impl Viewer {
         self.tool(symbol, label, false, cx, move |s, _, cx| {
             s.history(forward, cx)
         })
-        .size(px(28.))
+        .size(px(HISTORY_SIZE))
         .aria_keyshortcuts(shortcut)
         .workspace_tip(
             self,
@@ -310,8 +330,7 @@ impl Viewer {
 
     pub(super) fn zoom_at(&mut self, x: Pixels, window: &Window, cx: &mut Context<Self>) {
         let width = f32::from(window.viewport_size().width);
-        let (left, right) = self.sides(width);
-        let value = TopLayout::new(width, left, right).density(x.into());
+        let value = TopLayout::new(width, self.sides(width).0).density(x.into());
         if value.round() as u32 != self.prefs.zoom {
             self.set_density(value, None);
             cx.notify();
@@ -343,6 +362,7 @@ impl Viewer {
                 }
             })
             .size(px(SLIDER_BUTTON))
+            .aria_keyshortcuts(shortcut)
             .workspace_tip(self, format!("{label}    {shortcut}"))
         };
         let track = div()
@@ -358,14 +378,14 @@ impl Viewer {
             .relative()
             .flex_none()
             .w(px(layout.track))
-            .h(px(30.))
+            .h(px(TOP_BUTTON))
             .cursor_pointer()
             .child(
                 div()
                     .absolute()
                     .top(px(14.))
                     .w_full()
-                    .h(px(3.))
+                    .h(px(4.))
                     .rounded(px(2.))
                     .bg(rgb(t.edge))
                     .child(
@@ -379,7 +399,17 @@ impl Viewer {
             .child(
                 div()
                     .absolute()
-                    .top(px(9.))
+                    .top(px(6.))
+                    .left(px(knob - 4.))
+                    .size(px(20.))
+                    .rounded_full()
+                    .when(self.slider, |s| s.bg(rgba((t.accent << 8) | 0x36)))
+                    .group_hover("density", |s| s.bg(rgba((t.accent << 8) | 0x26))),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(10.))
                     .left(px(knob))
                     .size(px(2. * THUMB_RADIUS))
                     .rounded_full()
@@ -402,10 +432,10 @@ impl Viewer {
         div()
             .absolute()
             .left(px(layout.slider))
-            .top(px(9.))
+            .top(px(8.))
             .flex()
             .items_center()
-            .h(px(30.))
+            .h(px(TOP_BUTTON))
             .child(step(-1., cx))
             .child(track)
             .child(step(1., cx))
@@ -414,69 +444,83 @@ impl Viewer {
     fn search(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let focused = self.field(Field::Search).read(cx).is_focused(window);
+        let empty = self.query.text.is_empty();
         div()
             .id("search-box")
             .flex_none()
             .w(px(width))
-            .h(px(32.))
+            .h(px(TOP_BUTTON))
             .flex()
             .items_center()
-            .pl(px(9.))
-            .pr(px(5.))
+            .px(px(3.))
             .rounded(px(6.))
             .bg(rgb(t.bg))
             .border_1()
-            .border_color(rgb(if focused { t.accent } else { t.line }))
-            .gap(px(7.))
+            .border_color(rgb(if focused {
+                t.accent
+            } else if empty {
+                t.line
+            } else {
+                t.edge
+            }))
+            .when(!focused, |d| d.hover(move |s| s.border_color(rgb(t.edge))))
+            .gap(px(4.))
             .child(
                 self.button("search-focus", "搜索素材", cx, |s, _, w, cx| {
                     s.focus_input(Field::Search, w, cx)
                 })
-                .size(px(17.))
+                .size(px(24.))
+                .rounded(px(4.))
                 .aria_keyshortcuts("Control+K")
                 .workspace_tip(self, "搜索名称、标签、备注    Ctrl+K")
                 .child(icon(
                     "search",
                     16.,
-                    if focused { t.accent } else { t.muted },
+                    if focused || !empty { t.accent } else { t.muted },
                 )),
             )
             .child(div().flex_1().min_w_0().child(self.field(Field::Search)))
-            .when(
-                self.query.text.is_empty() && !focused && width >= 244.,
-                |d| {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .pr(px(3.))
-                            .text_size(px(12.))
-                            .text_color(rgb(t.muted))
-                            .child("Ctrl+K"),
-                    )
-                },
-            )
-            .when(!self.query.text.is_empty(), |d| {
+            .when(empty && !focused && width >= 244., |d| {
                 d.child(
-                    self.tool("close", "清空搜索", false, cx, |s, _, cx| {
+                    div()
+                        .flex_none()
+                        .px(px(5.))
+                        .h(px(20.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(4.))
+                        .bg(rgb(t.soft))
+                        .text_size(px(12.))
+                        .text_color(rgb(t.muted))
+                        .child("Ctrl+K"),
+                )
+            })
+            .when(!empty, |d| {
+                d.child(
+                    self.tool("close", "清空搜索", false, cx, |s, w, cx| {
                         s.query.text.clear();
                         s.rebuild(None, false, cx);
+                        s.focus_input(Field::Search, w, cx);
                     })
-                    .size(px(22.))
+                    .size(px(24.))
+                    .rounded(px(4.))
                     .workspace_tip(self, "清空搜索    Esc"),
                 )
             })
     }
 
-    fn import_button(&self, layout: TopLayout, width: f32, cx: &mut Context<Self>) -> Div {
+    fn import_button(&self, layout: TopLayout, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let expanded = self.menu_open(Menu::Import);
-        let anchor = point(px(width - 50.), px(TOP - 4.));
+        let anchor = point(px(layout.import_end()), px(TOP - 4.));
         div()
             .flex_none()
-            .h(px(32.))
+            .h(px(TOP_BUTTON))
             .w(px(layout.import))
             .flex()
+            .items_center()
             .rounded(px(6.))
+            .overflow_hidden()
             .bg(rgb(t.primary))
             .text_color(rgb(0xffffff))
             .child(
@@ -486,25 +530,28 @@ impl Viewer {
                 .aria_keyshortcuts("Control+O")
                 .workspace_tip(self, "导入文件    Ctrl+O")
                 .h_full()
-                .w(px(layout.import - 27.))
+                .w(px(layout.import - IMPORT_ARROW - 1.))
                 .gap(px(5.))
-                .rounded(px(6.))
-                .hover(|s| s.bg(rgba(0xffffff12)))
-                .active(|s| s.bg(rgba(0x00000025)))
+                .rounded(px(0.))
+                .rounded_l(px(6.))
+                .hover(|s| s.bg(rgba(0xffffff1a)))
+                .active(|s| s.bg(rgba(0x00000030)))
                 .child(icon("import", 16., 0xffffff))
-                .when(layout.import > 60., |d| d.child("导入")),
+                .when(layout.import > 64., |d| d.child("导入")),
             )
-            .child(div().w(px(1.)).bg(rgba(0xffffff42)))
+            .child(div().flex_none().w(px(1.)).h(px(18.)).bg(rgba(0xffffff66)))
             .child(
                 self.button_base("imports", "更多导入选项", cx, move |s, _, w, cx| {
                     s.show_menu(Menu::Import, anchor, w, cx)
                 })
                 .h_full()
-                .w(px(26.))
+                .w(px(IMPORT_ARROW))
+                .rounded(px(0.))
+                .rounded_r(px(6.))
                 .aria_expanded(expanded)
                 .workspace_tip(self, "导入文件夹或 Eagle 资源库")
-                .hover(|s| s.bg(rgba(0xffffff12)))
-                .active(|s| s.bg(rgba(0x00000025)))
+                .hover(|s| s.bg(rgba(0xffffff1a)))
+                .active(|s| s.bg(rgba(0x00000030)))
                 .when(expanded, |s| s.bg(rgba(0x00000025)))
                 .child(icon(if expanded { "up" } else { "down" }, 13., 0xffffff)),
             )
@@ -512,8 +559,7 @@ impl Viewer {
 
     pub(in crate::app) fn show_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let width = f32::from(window.viewport_size().width);
-        let (left, right) = self.sides(width);
-        let layout = TopLayout::new(width, left, right);
+        let layout = TopLayout::new(width, self.sides(width).0);
         self.show_menu(
             Menu::Filter,
             point(px(layout.tools), px(TOP - 4.)),
@@ -525,24 +571,42 @@ impl Viewer {
     pub(super) fn top(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let (left, right) = self.sides(width);
-        let layout = TopLayout::new(width, left, right);
+        let layout = TopLayout::new(width, left);
         let expanded = self.menu_open(Menu::Filter);
         let active = self.query.has_media_filters();
-        let fg = if active { t.accent } else { t.muted };
+        let fg = if active {
+            t.accent
+        } else if expanded {
+            t.ink
+        } else {
+            t.muted
+        };
         let filter = self
             .button("filter", "筛选", cx, |s, _, w, cx| s.show_filter(w, cx))
             .aria_keyshortcuts("Control+Shift+F")
-            .h(px(30.))
+            .h(px(TOP_BUTTON))
             .w(px(layout.filter))
             .gap(px(5.))
-            .rounded(px(5.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(rgba(0))
             .aria_expanded(expanded)
-            .workspace_tip(self, "按标签、方向、评分、颜色或格式筛选    Ctrl+Shift+F")
+            .aria_selected(active)
+            .workspace_tip(
+                self,
+                if active {
+                    "筛选已生效，点击调整条件    Ctrl+Shift+F"
+                } else {
+                    "按标签、方向、评分、颜色或格式筛选    Ctrl+Shift+F"
+                },
+            )
             .text_color(rgb(fg))
-            .when(expanded, |d| d.bg(rgb(t.hover)))
-            .when(active, |d| d.bg(rgb(t.active)))
+            .when(expanded, |d| d.bg(rgb(t.hover)).border_color(rgb(t.edge)))
+            .when(active, |d| {
+                d.bg(rgb(t.active)).aria_description("筛选已生效")
+            })
             .child(icon("funnel", 16., fg))
-            .when(layout.filter > 30., |d| d.child("筛选"));
+            .when(layout.filter > TOP_BUTTON, |d| d.child("筛选"));
         div()
             .relative()
             .flex_none()
@@ -557,7 +621,7 @@ impl Viewer {
             .child(
                 div()
                     .flex()
-                    .pl(px(10.))
+                    .pl(px(TOOL_GAP))
                     .child(self.history_button(false, cx))
                     .child(self.history_button(true, cx)),
             )
@@ -571,14 +635,17 @@ impl Viewer {
                     .left(px(layout.tools))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(TOOL_GAP))
                     .child(filter)
                     .child(self.search(layout.search, window, cx))
-                    .child(self.import_button(layout, width, cx))
+                    .child(self.import_button(layout, cx))
                     .child(
                         self.tool("right-panel", "显示详情", right > 0., cx, |s, _, cx| {
                             s.toggle_details(cx)
                         })
+                        .size(px(TOP_BUTTON))
+                        .rounded(px(6.))
+                        .when(right > 0., |d| d.bg(rgb(t.soft)))
                         .aria_expanded(right > 0.)
                         .aria_keyshortcuts("I")
                         .workspace_tip(
@@ -676,7 +743,33 @@ impl Viewer {
             (View::Masonry, "瀑布流"),
             (View::List, "列表"),
         ];
+        // The canvas owns the visual position only. Keyboard shortcuts and
+        // changes from the settings window always update it immediately.
+        let indicator = self.navigation.layout_indicator.clone();
+        let selected = views
+            .iter()
+            .position(|(v, _)| *v == self.view)
+            .unwrap_or_default();
+        if !self.motion || self.navigation.layout_target != Some(self.view) {
+            self.navigation.layout_target = None;
+            indicator.select(selected, false, Instant::now());
+        }
+        let highlight = gpui::canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let (position, moving) = indicator.paint(Instant::now());
+                let origin = bounds.origin + point(px(2. + position * TOOL_SIZE), px(2.));
+                let tile = Bounds::new(origin, size(px(TOOL_SIZE), px(TOOL_SIZE)));
+                window.paint_quad(gpui::fill(tile, rgb(t.active)).corner_radii(px(5.)));
+                if moving {
+                    window.request_animation_frame();
+                }
+            },
+        )
+        .absolute()
+        .inset_0();
         let modes = div()
+            .relative()
             .flex_none()
             .flex()
             .p(px(2.))
@@ -684,16 +777,28 @@ impl Viewer {
             .bg(rgb(t.bar))
             .w(px(VIEWS_WIDTH))
             .items_center()
-            .children(views.map(|(mode, label)| {
+            .child(highlight)
+            .children(views.into_iter().enumerate().map(|(index, (mode, label))| {
                 let active = self.view == mode;
-                self.button(mode.key(), label, cx, move |s, _, _, cx| {
+                self.button_base(mode.key(), label, cx, move |s, event, _, cx| {
+                    if s.view == mode {
+                        return;
+                    }
+                    let animate = s.motion && !matches!(event, ClickEvent::Keyboard(_));
+                    s.navigation.layout_target = animate.then_some(mode);
+                    s.navigation
+                        .layout_indicator
+                        .select(index, animate, Instant::now());
                     s.set_view(mode, cx)
                 })
                 .aria_selected(active)
                 .workspace_tip(self, label)
                 .size(px(TOOL_SIZE))
                 .rounded(px(5.))
-                .when(active, |d| d.bg(rgb(t.active)))
+                .when(!active, |d| {
+                    d.hover(move |d| d.bg(rgba((t.hover << 8) | 0x88)))
+                })
+                .active(|d| d.opacity(0.72))
                 .child(icon(
                     mode.key(),
                     16.,
@@ -859,26 +964,43 @@ mod tests {
     }
 
     #[test]
-    fn toolbar_controls_never_overlap_and_slider_matches_pointer() {
-        for width in 720..=1600 {
+    fn toolbar_keeps_window_center_until_history_needs_the_space() {
+        for width in 720..=2048 {
             let width = width as f32;
-            for (left, right) in [(420., 0.), (420., 480.), (188., 228.), (0., 480.)] {
-                let (left, right) = super::super::panels::fit(width, left, right);
-                let g = TopLayout::new(width, left, right);
-                assert!(g.search >= 100.);
-                assert!(g.slider >= g.brand + 76.);
-                assert!(g.slider + 2. * SLIDER_BUTTON + g.track + 4. <= g.tools);
+            for (left, right) in [
+                (0., 0.),
+                (SIDEBAR, 0.),
+                (0., DETAILS),
+                (SIDEBAR, DETAILS),
+                (420., 0.),
+                (420., 480.),
+                (188., 228.),
+                (0., 480.),
+            ] {
+                let (left, _) = super::super::panels::fit(width, left, right);
+                let g = TopLayout::new(width, left);
+                assert!(g.search >= SEARCH_MIN);
+                assert!(g.track >= TRACK_MIN);
+                assert!(g.slider >= g.brand + HISTORY);
+                assert!(g.slider + 2. * SLIDER_BUTTON + g.track + TOOL_GAP <= g.tools);
+                assert_eq!(g.import_end() + TOOL_GAP + TOP_BUTTON + END_INSET, width);
+                let first = g.brand + HISTORY + SLIDER_BUTTON + TRACK_MIN / 2.;
+                let middle = g.slider + SLIDER_BUTTON + g.track / 2.;
+                assert_eq!(
+                    middle,
+                    (width / 2.).max(first),
+                    "width {width}, left {left}"
+                );
             }
         }
+    }
+
+    #[test]
+    fn slider_matches_pointer_at_every_density_and_panel_width() {
         for width in [720., 840., 860., 900., 1024., 1120., 1360., 1920.] {
-            for (left, right) in [(0., 0.), (SIDEBAR, 0.), (0., DETAILS), (SIDEBAR, DETAILS)] {
-                if width < 900. && left > 0. && right > 0. {
-                    continue;
-                }
-                let g = TopLayout::new(width, left, right);
-                assert!(g.slider >= g.brand + 66.);
-                assert!(g.slider + 2. * SLIDER_BUTTON + g.track + 4. <= g.tools);
-                assert!((width - g.tools - g.filter - g.search - g.import - 66.).abs() < 0.01);
+            for left in [0., SIDEBAR, 420.] {
+                let (left, _) = super::super::panels::fit(width, left, 0.);
+                let g = TopLayout::new(width, left);
                 for value in 128..=328 {
                     let x = g.slider + SLIDER_BUTTON + g.knob(value) + THUMB_RADIUS;
                     assert_eq!(g.density(x).round() as u32, value);

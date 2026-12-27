@@ -6,6 +6,25 @@ use std::ops::Range;
 
 const ROW: f32 = 30.;
 const SCOPES: usize = 7;
+const TREE_INSET: f32 = 25.;
+const ACTION_SIZE: f32 = 32.;
+
+fn selected_item(row: Stateful<Div>, theme: Theme) -> Stateful<Div> {
+    row.relative()
+        .bg(rgb(theme.active))
+        .text_color(rgb(theme.accent))
+        .font_weight(FontWeight::MEDIUM)
+        .child(
+            div()
+                .absolute()
+                .top(px((ROW - 14.) / 2.))
+                .left(px(2.))
+                .w(px(2.))
+                .h(px(14.))
+                .rounded_full()
+                .bg(rgb(theme.accent)),
+        )
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
@@ -27,6 +46,8 @@ pub(in crate::app) struct Navigation {
     folder_index: Option<usize>,
     parent_index: Option<usize>,
     scroll: UniformListScrollHandle,
+    pub(super) layout_indicator: settings::interaction::Indicator,
+    pub(super) layout_target: Option<View>,
     pub(in crate::app) main_index: Option<usize>,
 }
 
@@ -106,6 +127,7 @@ impl Navigation {
         if self.root != lib.root {
             *self = Self {
                 root: lib.root.clone(),
+                layout_indicator: self.layout_indicator.clone(),
                 ..Default::default()
             };
         }
@@ -209,8 +231,8 @@ impl Viewer {
         .w_full()
         .rounded(px(5.))
         .px(px(10.))
-        .gap(px(9.))
-        .when(selected, |d| d.bg(rgb(t.active)).text_color(rgb(t.accent)))
+        .gap(px(8.))
+        .when(selected, |d| selected_item(d, t))
         .child(icon(symbol, 16., if selected { t.accent } else { t.muted }))
         .child(div().flex_1().child(label))
         .when(i != 5 && self.prefs.show_counts, |d| {
@@ -238,6 +260,17 @@ impl Viewer {
             ),
         };
         let folded = self.navigation.folded[section as usize];
+        let hint = if count == 0 {
+            if section == Section::Tags {
+                "快速切换文件夹或标签    J"
+            } else {
+                add
+            }
+        } else if folded {
+            "展开分区"
+        } else {
+            "折叠分区"
+        };
         let title = self
             .button(
                 ("section", section as usize),
@@ -252,28 +285,32 @@ impl Viewer {
                 },
             )
             .when(count > 0, |d| d.aria_expanded(!folded))
+            .workspace_tip(self, hint)
             .flex_1()
+            .justify_start()
             .h(px(26.))
             .rounded(px(4.))
-            .px(px(4.))
+            .pl(px(7.))
+            .pr(px(4.))
             .gap(px(6.))
             .text_size(px(12.))
             .text_color(rgb(t.muted))
-            .child(icon(
-                if folded {
-                    "chevron-right"
-                } else {
-                    "chevron-down"
-                },
-                12.,
-                t.muted,
-            ))
+            .child(div().flex_none().size(px(12.)).when(count > 0, |d| {
+                d.child(icon(
+                    if folded {
+                        "chevron-right"
+                    } else {
+                        "chevron-down"
+                    },
+                    12.,
+                    t.muted,
+                ))
+            }))
             .child(
                 div()
-                    .flex_1()
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(name),
             )
             .when(self.prefs.show_counts, |d| {
@@ -351,10 +388,10 @@ impl Viewer {
         .h(px(ROW))
         .w_full()
         .rounded(px(5.))
-        .pl(px(18.))
+        .pl(px(TREE_INSET))
         .gap(px(8.))
         .pr(px(10.))
-        .when(active, |d| d.bg(rgb(t.active)).text_color(rgb(t.accent)))
+        .when(active, |d| selected_item(d, t))
         .child(icon("smart", 16., t.accent))
         .child(div().flex_1().min_w_0().truncate().child(f.name.clone()))
         .into_any_element()
@@ -403,10 +440,10 @@ impl Viewer {
             .workspace_tip(self, f.name.clone())
             .flex_1()
             .min_w_0()
-            .h(px(ROW))
+            .h_full()
             .rounded(px(5.))
             .gap(px(8.))
-            .pr(px(10.))
+            .pr(px(9.))
             .when(active, |d| d.text_color(rgb(t.accent)))
             .child(icon(
                 if parent && !folded {
@@ -428,15 +465,13 @@ impl Viewer {
             .w_full()
             .h(px(ROW))
             .rounded(px(5.))
+            .border_1()
+            .border_color(rgba(0))
             .pl(px(
-                (12. * row.depth.min(6) as f32).min((width - 148.).max(0.))
+                (12. * row.depth.min(6) as f32).min((width - 160.).max(0.))
             ))
-            .when(active, |d| d.bg(rgb(t.active)))
             .drag_over::<gallery::DragAssets>(move |style, _, _, _| {
-                style
-                    .bg(rgb(t.active))
-                    .border_1()
-                    .border_color(rgb(t.accent))
+                style.bg(rgb(t.active)).border_color(rgb(t.accent))
             })
             .on_drop(
                 cx.listener(move |s, drag: &gallery::DragAssets, window, cx| {
@@ -453,7 +488,9 @@ impl Viewer {
                     }
                 }),
             )
-            .when(!parent, |d| d.child(div().flex_none().w(px(18.))))
+            .when(!parent, |d| {
+                d.child(div().flex_none().w(px(TREE_INSET - 1.)))
+            })
             .when(parent, |d| {
                 d.child(
                     self.button(
@@ -470,7 +507,7 @@ impl Viewer {
                     )
                     .aria_expanded(!folded)
                     .h(px(26.))
-                    .w(px(18.))
+                    .w(px(TREE_INSET - 1.))
                     .rounded(px(4.))
                     .child(icon(
                         if folded {
@@ -484,6 +521,7 @@ impl Viewer {
                 )
             })
             .child(button)
+            .when(active, |d| selected_item(d, t))
             .into_any_element()
     }
 
@@ -499,11 +537,11 @@ impl Viewer {
         .h(px(ROW))
         .w_full()
         .rounded(px(5.))
-        .pl(px(18.))
+        .pl(px(TREE_INSET))
         .gap(px(8.))
         .pr(px(10.))
-        .when(active, |d| d.bg(rgb(t.active)).text_color(rgb(t.accent)))
-        .child(icon("tag", 15., if active { t.accent } else { t.muted }))
+        .when(active, |d| selected_item(d, t))
+        .child(icon("tag", 16., if active { t.accent } else { t.muted }))
         .child(div().min_w_0().flex_1().truncate().child(tag.to_owned()))
         .when(self.prefs.show_counts, |d| {
             d.child(self.nav_count(count, active))
@@ -551,6 +589,8 @@ impl Viewer {
             .navigation
             .prepare(&self.catalog, counts, &self.query.folder);
         let expanded = self.menu_open(Menu::Library);
+        let jumping = self.menu_open(Menu::Quick);
+        let helping = self.menu_open(Menu::Help);
         let theme_tip = match (self.prefs.follow_system, self.prefs.dark) {
             (true, true) => "切换到浅色并停止跟随系统",
             (true, false) => "切换到深色并停止跟随系统",
@@ -569,12 +609,12 @@ impl Viewer {
                     lib.root.display().to_string()
                 },
             )
-            .h(px(32.))
+            .h(px(ACTION_SIZE))
             .aria_expanded(expanded)
             .when(expanded, |d| d.bg(rgb(t.hover)))
             .flex_1()
             .min_w_0()
-            .px(px(8.))
+            .px(px(9.))
             .gap(px(7.))
             .justify_start()
             .rounded(px(5.))
@@ -587,20 +627,21 @@ impl Viewer {
                 s.show_menu(Menu::Quick, e.position(), w, cx)
             })
             .aria_keyshortcuts("J")
-            .aria_expanded(self.menu_open(Menu::Quick))
+            .aria_expanded(jumping)
             .workspace_tip(self, "快速切换文件夹或标签    J")
-            .h(px(30.))
-            .px(px(7.))
+            .h(px(ACTION_SIZE))
+            .px(px(8.))
             .gap(px(5.))
             .rounded(px(5.))
-            .child(icon("quick", 16., t.muted))
+            .when(jumping, |d| d.bg(rgb(t.active)))
+            .child(icon("quick", 16., if jumping { t.accent } else { t.muted }))
             .when(width >= 208., |d| {
                 d.child(
                     div()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .size(px(17.))
+                        .size(px(18.))
                         .rounded(px(4.))
                         .bg(rgb(t.soft))
                         .text_size(px(12.))
@@ -616,21 +657,22 @@ impl Viewer {
         .track_scroll(&self.navigation.scroll)
         .size_full();
         let tools = div()
-            .h(px(42.))
+            .h(px(TOOLBAR))
             .flex_none()
             .flex()
             .items_center()
             .border_t_1()
             .border_color(rgb(t.line))
-            .gap(px(3.))
+            .gap(px(4.))
             .child(
                 self.button("settings", "偏好设置", cx, |s, _, w, cx| {
                     s.open_settings(w, cx)
                 })
                 .aria_keyshortcuts("Control+,")
                 .workspace_tip(self, "偏好设置    Ctrl+,")
-                .h(px(30.))
-                .px(px(9.))
+                .h(px(ACTION_SIZE))
+                .rounded(px(5.))
+                .px(px(8.))
                 .gap(px(8.))
                 .child(icon("settings", 16., t.muted))
                 .child("偏好设置"),
@@ -644,6 +686,8 @@ impl Viewer {
                     cx,
                     |s, w, cx| s.toggle_theme(w, cx),
                 )
+                .size(px(ACTION_SIZE))
+                .rounded(px(5.))
                 .aria_description(theme_tip)
                 .workspace_tip(self, theme_tip),
             )
@@ -651,10 +695,16 @@ impl Viewer {
                 self.button("help", "快捷键帮助", cx, |s, e, w, cx| {
                     s.show_menu(Menu::Help, e.position(), w, cx)
                 })
-                .size(px(30.))
+                .h(px(ACTION_SIZE))
+                .px(px(8.))
+                .gap(px(5.))
+                .rounded(px(5.))
+                .aria_expanded(helping)
                 .aria_keyshortcuts("F1")
                 .workspace_tip(self, "快捷键帮助    F1")
-                .child(icon("help", 16., t.muted)),
+                .when(helping, |d| d.bg(rgb(t.active)).text_color(rgb(t.accent)))
+                .child(icon("help", 16., if helping { t.accent } else { t.muted }))
+                .when(width >= 216., |d| d.child("帮助")),
             );
         div()
             .w(px(width))

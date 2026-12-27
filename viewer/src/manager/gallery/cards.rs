@@ -2,14 +2,16 @@
 use super::*;
 use crate::app::shell::{WorkspaceTip, bytes};
 use crate::layout::{CAPTION, LIST_PHOTO};
-use gpui::{Role, Stateful};
+use gpui::{Role, SharedString, Stateful};
 
 const HIT: f32 = 28.;
-const FACE: f32 = 22.;
+const FACE: f32 = 20.;
 const ROW_GAP: f32 = 8.;
 const RATING: f32 = 32.;
 const SIZE: f32 = 72.;
 const TAGS: f32 = 148.;
+const CAPTION_GAP: f32 = 4.;
+const STAR_WIDTH: f32 = 24.;
 
 #[derive(Clone, Copy)]
 struct Corners {
@@ -38,6 +40,41 @@ impl Corners {
             inset,
             stacked,
         }
+    }
+
+    // With captions off a rating still needs its own non-interactive space.
+    // Keep both click targets clear, even in a short panorama or tall strip.
+    fn rating(self, w: f32, h: f32) -> Option<Point<f32>> {
+        let right = w - RATING - 5.;
+        let bottom = h - 25.;
+        let clear = self.inset + self.hit + 2.;
+        if self.stacked && right >= 0. && h >= clear * 2. + 20. {
+            Some(point(right, (h - 20.) / 2.))
+        } else if !self.stacked && right >= 0. && bottom >= self.inset + self.hit {
+            Some(point(right, bottom.max(clear)))
+        } else if !self.stacked && w >= clear * 2. + RATING && bottom >= 0. {
+            Some(point((w - RATING) / 2., bottom))
+        } else {
+            None
+        }
+    }
+}
+
+// Keep at least 70px for the name. The decision only depends on layout,
+// never hover, selection, rating or favorite state.
+fn inline_heart(width: f32, captions: bool) -> bool {
+    captions && width >= 2. + 70. + CAPTION_GAP + HIT
+}
+
+fn metadata(width: f32, ext: &str, w: u32, h: u32) -> String {
+    if width >= 128. {
+        format!("{}  ·  {w} × {h}", ext.to_ascii_uppercase())
+    } else if width >= 84. {
+        format!("{w} × {h}")
+    } else if width >= 64. && w < 10000 && h < 10000 {
+        format!("{w}×{h}")
+    } else {
+        ext.to_ascii_uppercase()
     }
 }
 
@@ -102,66 +139,91 @@ fn stars(rating: u8, color: u32) -> Div {
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(3.))
+        .gap(px(2.))
         .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
         .child(icon("star", 13., color))
         .child(rating.to_string())
 }
 
 impl Viewer {
-    fn caption(&self, id: usize, width: f32, current: bool) -> Div {
+    fn caption(
+        &self,
+        id: usize,
+        title: SharedString,
+        width: f32,
+        current: bool,
+        heart: Option<Stateful<Div>>,
+    ) -> Div {
         let t = self.theme;
         let item = self.catalog.asset(id);
-        div()
+        let list = self.view == View::List;
+        let text_width = width
+            - if list { 0. } else { 2. }
+            - if heart.is_some() {
+                HIT + CAPTION_GAP
+            } else {
+                0.
+            };
+        let rating =
+            !list && self.prefs.show_ratings && item.rating > 0 && text_width >= STAR_WIDTH;
+        let text = div()
+            .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
             .justify_center()
-            .when(self.view != View::List, |d| {
-                d.w_full().h(px(CAPTION)).flex_none().pt(px(4.)).px(px(1.))
-            })
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
+                    .truncate()
                     .text_size(px(13.))
                     .line_height(px(19.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .when(current, |d| {
-                                d.text_color(rgb(t.accent))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                            })
-                            .child(item.entry.title.clone()),
-                    )
-                    .when(
-                        self.view != View::List
-                            && self.prefs.show_ratings
-                            && item.rating > 0
-                            && width >= 88.,
-                        |d| d.child(stars(item.rating, t.gold).text_color(rgb(t.muted))),
-                    ),
+                    .font_weight(if current {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(rgb(if current { t.accent } else { t.ink }))
+                    .child(title),
             )
             .when(self.captions, |d| {
                 let (w, h) = (item.entry.width, item.entry.height);
-                let detail = if width < 128. {
-                    format!("{w} × {h}")
+                let budget = if rating {
+                    text_width - STAR_WIDTH - CAPTION_GAP
                 } else {
-                    format!("{}  ·  {w} × {h}", item.ext.to_ascii_uppercase())
+                    text_width
                 };
                 d.child(
                     div()
-                        .truncate()
+                        .flex()
+                        .items_center()
+                        .gap(px(CAPTION_GAP))
+                        .h(px(17.))
                         .text_size(px(12.))
                         .line_height(px(17.))
                         .text_color(rgb(t.muted))
-                        .child(detail),
+                        .when(budget >= 30., |d| {
+                            d.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(metadata(budget, &item.ext, w, h)),
+                            )
+                        })
+                        .when(rating, |d| d.child(stars(item.rating, t.gold))),
                 )
+            });
+        div()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(CAPTION_GAP))
+            .when(!list, |d| {
+                d.w_full().h(px(CAPTION)).flex_none().pt(px(4.)).px(px(1.))
             })
+            .child(text)
+            .children(heart)
     }
 
     fn toggle_card(
@@ -195,6 +257,7 @@ impl Viewer {
                 s.reveal = false;
             }
         })
+        .aria_toggled(selected.into())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .size(px(corners.hit))
         .group("select-photo")
@@ -219,38 +282,44 @@ impl Viewer {
     fn favorite_card(
         &self,
         index: usize,
-        corners: Corners,
+        selected: bool,
+        overlay: Option<Corners>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t = self.theme;
         let id = self.catalog.visible[index];
         let liked = self.catalog.liked(id);
-        let list = self.view == View::List;
+        let current = selected && index == self.catalog.selected;
         let label = if liked { UNLIKE } else { LIKE };
-        let color = match (list, liked) {
-            (true, true) => t.red,
-            (true, false) => t.muted,
-            (false, true) => 0xff8298,
-            (false, false) => 0xffffff,
+        // A click on any member affects the selection. F always acts on
+        // the cursor, which may have a different favorite state.
+        let hint: SharedString = if selected && self.selection.len() > 1 {
+            format!("{label}（已选 {} 项）", self.selection.len()).into()
+        } else if current {
+            format!("{label}    F").into()
+        } else {
+            label.into()
         };
-        self.button_base(("heart", id), label, cx, move |s, _, _, cx| {
-            if s.catalog.visible.get(index) == Some(&id) {
-                s.favorite(index, cx);
-                // A quick favorite on a scrolled page must not jump to an old selection.
-                s.reveal = false;
-            }
-        })
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .size(px(corners.hit))
-        .rounded(px(5.))
-        .when(list, |d| {
-            d.hover(|s| s.bg(rgb(t.hover)))
-                .active(|s| s.bg(rgb(t.active)))
-                .child(icon("heart", 16., color))
-        })
-        .when(!list, |d| {
+        let button = self
+            .button_base(("heart", id), "收藏", cx, move |s, _, _, cx| {
+                if s.catalog.visible.get(index) == Some(&id) {
+                    s.favorite(index, cx);
+                    // A quick favorite on a scrolled page must not jump to an old selection.
+                    s.reveal = false;
+                }
+            })
+            .aria_toggled(liked.into())
+            .aria_description(hint.clone())
+            .when(current, |d| d.aria_keyshortcuts("F"))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .rounded(px(6.))
+            .workspace_tip(self, hint);
+        if let Some(corners) = overlay {
             let face = FACE.min(corners.hit);
-            d.absolute()
+            let color = if liked { 0xff90a2 } else { 0xffffff };
+            button
+                .size(px(corners.hit))
+                .absolute()
                 .right(px(corners.inset))
                 .when(!corners.stacked, |d| d.top(px(corners.inset)))
                 .when(corners.stacked, |d| d.bottom(px(corners.inset)))
@@ -266,12 +335,20 @@ impl Viewer {
                         .items_center()
                         .justify_center()
                         .rounded(px(5.))
-                        .bg(rgba(0x15171bbe))
+                        .bg(rgba(0x15171bad))
                         .group_hover("favorite-photo", |d| d.bg(rgba(0x111217ee)))
                         .child(icon("heart", 14_f32.min(face), color)),
                 )
-        })
-        .workspace_tip(self, label)
+        } else {
+            button
+                .size(px(HIT))
+                .when(!liked && !current, |d| {
+                    d.opacity(0.72).group_hover("tile", |d| d.opacity(1.))
+                })
+                .hover(|s| s.bg(rgb(t.hover)))
+                .active(|s| s.bg(rgb(t.active)))
+                .child(icon("heart", 16., if liked { t.red } else { t.muted }))
+        }
     }
 
     pub(super) fn card(
@@ -302,12 +379,23 @@ impl Viewer {
             }
         }
         let item = self.catalog.asset(id);
+        let title = SharedString::from(item.entry.title.clone());
         let mut card = div()
             .id(("tile", id))
             .role(Role::Button)
-            .aria_label(item.entry.title.clone())
+            .aria_label(title.clone())
             .aria_selected(selected)
-            .when(current, |d| d.aria_description("当前素材"))
+            .when(
+                current || (self.prefs.show_ratings && item.rating > 0),
+                |d| {
+                    if self.prefs.show_ratings && item.rating > 0 {
+                        let prefix = if current { "当前素材，" } else { "" };
+                        d.aria_description(format!("{prefix}评分 {} 星", item.rating))
+                    } else {
+                        d.aria_description("当前素材")
+                    }
+                },
+            )
             .group("tile")
             .absolute()
             .left(px(tile.x + INSET))
@@ -315,7 +403,7 @@ impl Viewer {
             .w(px(tile.w))
             .h(px(tile.h))
             .cursor_pointer()
-            .active(|d| d.opacity(0.88))
+            .active(|d| d.opacity(0.94))
             .when(item.removed == 0, |d| drag::draggable(d, id, cx))
             .capture_any_mouse_down(cx.listener(Self::begin_press))
             .on_click(cx.listener(move |s, e: &ClickEvent, window, cx| {
@@ -353,7 +441,8 @@ impl Viewer {
             Corners::photo(w, h)
         };
         let check = self.toggle_card(index, selected, corners, cx);
-        let heart = self.favorite_card(index, corners, cx);
+        let inline = !list && inline_heart(w, self.captions);
+        let heart = self.favorite_card(index, selected, (!list && !inline).then_some(corners), cx);
         if list {
             let columns = Columns::fit(tile.w, self.prefs.show_ratings);
             card = card
@@ -373,7 +462,7 @@ impl Viewer {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(self.caption(id, columns.caption, current))
+                        .child(self.caption(id, title, columns.caption, current, None))
                         .when(self.prefs.show_palette, |d| {
                             d.child(self.color_strip(id, true, cx))
                         }),
@@ -425,8 +514,18 @@ impl Viewer {
                 })
                 .when(!selected, |d| {
                     d.border_color(rgba(0))
-                        .group_hover("tile", |d| d.border_color(rgb(t.muted)))
+                        .group_hover("tile", |d| d.border_color(rgb(t.edge)))
                 });
+            let (photo_heart, caption_heart) = if inline {
+                (None, Some(heart))
+            } else {
+                (Some(heart), None)
+            };
+            let badge = if self.prefs.show_ratings && !self.captions && item.rating > 0 {
+                corners.rating(w, h)
+            } else {
+                None
+            };
             let frame = div()
                 .relative()
                 .flex_none()
@@ -435,27 +534,21 @@ impl Viewer {
                 .child(photo)
                 .child(ring)
                 .child(check)
-                .child(heart)
-                .when(
-                    self.prefs.show_ratings
-                        && (!self.captions || w < 88.)
-                        && item.rating > 0
-                        && w >= 60.
-                        && h >= 56.,
-                    |d| {
-                        d.child(
-                            stars(item.rating, 0xffcf77)
-                                .absolute()
-                                .right(px(6.))
-                                .bottom(px(5.))
-                                .h(px(20.))
-                                .px(px(5.))
-                                .rounded(px(4.))
-                                .bg(rgba(0x15171bbb))
-                                .text_color(rgb(0xffffff)),
-                        )
-                    },
-                );
+                .children(photo_heart)
+                .when_some(badge, |d, at| {
+                    d.child(
+                        stars(item.rating, 0xffcf77)
+                            .absolute()
+                            .left(px(at.x))
+                            .top(px(at.y))
+                            .w(px(RATING))
+                            .h(px(20.))
+                            .justify_center()
+                            .rounded(px(4.))
+                            .bg(rgba(0x15171bbb))
+                            .text_color(rgb(0xffffff)),
+                    )
+                });
             card = card
                 .flex()
                 .flex_col()
@@ -463,7 +556,9 @@ impl Viewer {
                 .when(self.prefs.show_palette, |d| {
                     d.child(self.color_strip(id, true, cx))
                 })
-                .when(self.captions, |d| d.child(self.caption(id, w, current)));
+                .when(self.captions, |d| {
+                    d.child(self.caption(id, title, w, current, caption_heart))
+                });
         }
         card.into_any_element()
     }
@@ -472,6 +567,57 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caption_action_reserves_a_fixed_hit_target_without_squeezing_the_title() {
+        assert!(!inline_heart(103.99, true));
+        assert!(inline_heart(104., true));
+        for w in 24..=400 {
+            let w = w as f32;
+            assert!(!inline_heart(w, false));
+            if inline_heart(w, true) {
+                let title = w - 2. - CAPTION_GAP - HIT;
+                assert!(title >= 70.);
+                assert!(title - STAR_WIDTH - CAPTION_GAP >= 30.);
+            }
+        }
+        assert_eq!(metadata(140., "png", 960, 720), "PNG  ·  960 × 720");
+        assert_eq!(metadata(104., "png", 960, 720), "960 × 720");
+        assert_eq!(metadata(66., "webp", 1280, 1024), "1280×1024");
+        assert_eq!(metadata(66., "webp", 10000, 1024), "WEBP");
+        assert_eq!(metadata(42., "png", 960, 720), "PNG");
+    }
+
+    #[test]
+    fn image_only_rating_never_covers_a_selection_or_favorite_target() {
+        // Typical masonry panorama, grid, portrait and justified narrow strip.
+        for (w, h) in [(128., 51.), (188., 147.), (192., 328.), (46., 110.)] {
+            assert!(Corners::photo(w, h).rating(w, h).is_some());
+        }
+        for w in 22..=155 {
+            for h in 18..=128 {
+                let (w, h) = (w as f32, h as f32);
+                let c = Corners::photo(w, h);
+                let Some(at) = c.rating(w, h) else { continue };
+                let badge = Bounds::new(at, size(RATING, 20.));
+                assert!(at.x >= 0. && at.y >= 0.);
+                assert!(badge.right() <= w && badge.bottom() <= h);
+                let hit = size(c.hit, c.hit);
+                let select = point(c.inset, c.inset);
+                let favorite = point(
+                    w - c.inset - c.hit,
+                    if c.stacked {
+                        h - c.inset - c.hit
+                    } else {
+                        c.inset
+                    },
+                );
+                for origin in [select, favorite] {
+                    assert!(!badge.intersects(&Bounds::new(origin, hit)), "{w} × {h}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn moving_photo_tracks_sidebars_title_bar_and_partly_visible_list_rows() {
@@ -533,8 +679,9 @@ mod tests {
                 assert!(2. * (corners.hit + corners.inset) + 2. <= span);
                 assert!(corners.hit + 2. * corners.inset <= cross);
                 if w >= 60. && h >= 56. {
-                    // The rating badge starts 25 pixels above the bottom edge.
+                    // The rating badge starts at most 25 pixels above the bottom edge.
                     assert!(!corners.stacked && corners.hit + corners.inset <= h - 25.);
+                    assert!(corners.rating(w, h).is_some());
                 }
             }
         }
