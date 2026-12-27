@@ -1,6 +1,6 @@
 {
   "name": "qitu-library",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "栖图 Qitu · Windows、macOS 和 Linux 原生素材管理器构建工具",
   "license": "AGPL-3.0-only",
   "type": "module",
