@@ -727,7 +727,36 @@ mod tests {
         {
             let upper = outer.with_file_name(outer.file_name().unwrap().to_ascii_uppercase());
             assert!(demo::check_destination(active, &upper.join("qitu.library")).is_err());
+            assert!(demo::check_destination(None, &upper.join("qitu.library")).is_err());
         }
+    }
+
+    #[test]
+    fn another_session_cannot_reopen_or_write_into_an_active_demo() {
+        let cancel = AtomicBool::new(false);
+        let (library, owner) = demo::open(&cancel).unwrap();
+        let root = owner.path();
+        let (other, session) = demo::open(&cancel).unwrap();
+        let active = session.path();
+        for current in [None, Some(active.as_path())] {
+            assert!(
+                Destination::Existing(library.root.clone())
+                    .load(current, &cancel)
+                    .is_err()
+            );
+            for path in [&root, &library.root, &root.join("新位置")] {
+                assert!(demo::check_destination(current, path).is_err());
+                assert!(
+                    Destination::Create(path.clone())
+                        .load(current, &cancel)
+                        .is_err()
+                );
+            }
+        }
+        assert!(!root.join("新位置").exists());
+        assert!(Library::reopen(&other.root).is_ok());
+        drop(owner);
+        assert!(!root.exists());
     }
 
     #[test]
@@ -736,7 +765,7 @@ mod tests {
         let (original, dir) = demo::open(&cancel).unwrap();
         let outer = dir.path();
         let active = Some(outer.as_path());
-        let (_, elsewhere) = demo::open(&cancel).unwrap();
+        let elsewhere = demo::DemoDir::create().unwrap();
         let parent = elsewhere.path().join(outer.file_name().unwrap());
         assert!(demo::check_destination(active, &elsewhere.path()).is_ok());
         let (ordinary, _) = Destination::Create(parent).load(active, &cancel).unwrap();
