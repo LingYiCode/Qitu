@@ -22,19 +22,50 @@ pub(super) use tag_paths::TagPaths;
 pub(super) use tag_scope::TagScope;
 
 const HELP_HEIGHT: f32 = 824.;
-const SHORTCUT_ROW: f32 = 22.;
-const SOURCE_URL: &str = concat!(
+const SHORTCUT_ROW: f32 = 24.;
+// Panel border, padding, heading with gap and the fixed action strip.
+const HELP_FRAME: f32 = 2. + 2. * 16. + (36. + 8.) + (8. + 1. + 8. + 32.);
+pub(super) const SOURCE_URL: &str = concat!(
     "https://github.com/LingYiCode/Qitu/releases/download/v",
     env!("CARGO_PKG_VERSION"),
     "/Qitu-source.zip"
 );
 
-fn help_offset(key: &str, offset: Pixels, height: Pixels, max: Pixels) -> Option<Pixels> {
+fn help_height(available: f32) -> f32 {
+    let limit = available.min(HELP_HEIGHT);
+    let rows = ((limit - HELP_FRAME) / SHORTCUT_ROW).floor();
+    if rows >= 1. {
+        HELP_FRAME + rows * SHORTCUT_ROW
+    } else {
+        limit
+    }
+}
+
+fn scroll_offset(
+    key: &str,
+    offset: Pixels,
+    height: Pixels,
+    max: Pixels,
+    shortcuts: bool,
+) -> Option<Pixels> {
+    let (start, line, page) = if shortcuts {
+        // A mouse wheel or touchpad can leave us between rows. Resume keyboard
+        // navigation on a whole row, retaining one line across page turns.
+        let row = px(SHORTCUT_ROW);
+        (
+            (offset / row).round() * row,
+            row,
+            ((height / row).round() - 1.).max(1.) * row,
+        )
+    } else {
+        // Folder confirmation uses variable-height path details.
+        (offset, px(22.), height * 0.85)
+    };
     let y = match key {
-        "up" => offset + px(SHORTCUT_ROW),
-        "down" => offset - px(SHORTCUT_ROW),
-        "pageup" => offset + height * 0.85,
-        "pagedown" => offset - height * 0.85,
+        "up" => start + line,
+        "down" => start - line,
+        "pageup" => start + page,
+        "pagedown" => start - page,
         "home" => px(0.),
         "end" => -max,
         _ => return None,
@@ -66,11 +97,12 @@ impl Popup {
         else {
             return false;
         };
-        let Some(y) = help_offset(
+        let Some(y) = scroll_offset(
             key,
             scroll.offset().y,
             scroll.bounds().size.height,
             scroll.max_offset().y,
+            self.help_scroll.is_some(),
         ) else {
             return false;
         };
@@ -83,10 +115,13 @@ fn shortcut_group(t: Theme, title: &'static str, rows: &[(&'static str, &'static
     div()
         .child(
             div()
+                .id(title)
+                .role(gpui::Role::Label)
+                .aria_value(title)
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .h(px(27.))
+                .h(px(SHORTCUT_ROW))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title)
                 .child(div().flex_1().h(px(1.)).bg(rgb(t.line))),
@@ -472,16 +507,20 @@ impl Viewer {
             Menu::Remove(FolderRef::Smart(_)) => "删除智能文件夹？",
             Menu::Smart => "保存为智能文件夹",
             Menu::Assign => "加入文件夹",
-            _ => "栖图 · 快捷键与关于",
+            _ => "快捷键帮助",
         };
         let head = div()
             .flex_none()
             .flex()
             .items_center()
             .h(px(36.))
-            .mb(px(10.))
+            .mb(px(if menu == Menu::Help { 8. } else { 10. }))
             .child(
                 div()
+                    .id("dialog-heading")
+                    .when(menu == Menu::Help, |d| {
+                        d.role(gpui::Role::Label).aria_value(title)
+                    })
                     .flex_1()
                     .text_size(px(17.))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -496,7 +535,7 @@ impl Viewer {
                         .child("可搜上级名称    ↑ ↓ 选择    Enter 确认"),
                 )
             })
-            .when(menu == Menu::Help && height < HELP_HEIGHT, |d| {
+            .when(menu == Menu::Help, |d| {
                 d.child(
                     div()
                         .mr(px(10.))
@@ -506,7 +545,9 @@ impl Viewer {
                 )
             })
             .child(self.tool("close", "关闭", false, cx, |_, _, _| {}));
-        let d = div().p(px(19.)).child(head);
+        let d = div()
+            .p(px(if menu == Menu::Help { 16. } else { 19. }))
+            .child(head);
         if let Menu::Remove(folder) = menu {
             let (_, name) = folder.info(self.catalog.library());
             let target = popup.folder_target.as_deref();
@@ -579,7 +620,7 @@ impl Viewer {
                     t,
                     "工作区",
                     &[
-                        ("F10  /  Ctrl+,", "主菜单、偏好设置（外观可跟随系统）"),
+                        ("F10  /  Ctrl+,", "主菜单、偏好设置"),
                         ("Tab  /  I", "切换两侧面板、切换素材详情"),
                         ("Ctrl+O  /  Ctrl+Shift+O", "导入图片或文件夹，也可直接拖入"),
                         ("Ctrl+K  /  斜杠  /  J", "搜索素材、快速切换文件夹或标签"),
@@ -630,52 +671,75 @@ impl Viewer {
                         ("0", "让两张图片各自适应窗格"),
                     ],
                 ));
-            let copy_source = self
-                .button(
-                    "copy-source-url",
-                    "复制源码链接",
-                    cx,
-                    |s, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(SOURCE_URL.into()));
-                        s.message("已复制当前版本的源码下载链接", cx);
-                    },
+            let actions = div()
+                .flex_none()
+                .tab_group()
+                .mt(px(8.))
+                .pt(px(8.))
+                .border_t_1()
+                .border_color(rgb(t.line))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    self.button("all-shortcuts", "全部快捷键", cx, |s, _, w, cx| {
+                        s.open_shortcuts(w, cx);
+                    })
+                    .tab_index(0)
+                    .border_1()
+                    .border_color(rgba(0))
+                    .focus_visible(move |d| d.border_color(rgb(t.accent)))
+                    .h(px(32.))
+                    .px(px(8.))
+                    .gap(px(6.))
+                    .child(icon("keyboard", 16., t.muted))
+                    .child("全部快捷键"),
                 )
-                .tooltip(shell::tip(t, "复制当前版本在 GitHub 上的源码下载链接"))
-                .h(px(30.))
-                .px(px(10.))
-                .gap(px(6.))
-                .bg(rgb(t.active))
-                .text_color(rgb(t.accent))
-                .child(icon("copy", 14., t.accent))
-                .child("复制源码链接");
-            return d.flex().flex_col().h(px(height - 2.)).child(keys).child(
-                div()
-                    .flex_none()
-                    .mt(px(9.))
-                    .p(px(9.))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .rounded(px(8.))
-                    .text_size(px(12.))
-                    .text_color(rgb(t.muted))
-                    .bg(rgb(t.soft))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().child(format!(
-                                "栖图 {} · Rust / GPUI · AGPL-3.0-only",
-                                env!("CARGO_PKG_VERSION")
-                            )))
-                            .child(
-                                div()
-                                    .mt(px(4.))
-                                    .child("源码与许可见压缩包内 Qitu-source.zip 和 LICENSE。"),
-                            ),
+                .child(div().flex_1())
+                .child(
+                    self.button("help-about", "关于栖图", cx, |s, _, w, cx| {
+                        s.open_about(w, cx);
+                    })
+                    .tab_index(0)
+                    .border_1()
+                    .border_color(rgba(0))
+                    .focus_visible(move |d| d.border_color(rgb(t.accent)))
+                    .h(px(32.))
+                    .px(px(8.))
+                    .gap(px(6.))
+                    .child(icon("info", 16., t.muted))
+                    .child("关于栖图"),
+                )
+                .child(
+                    self.button(
+                        "copy-source-url",
+                        "复制源码链接",
+                        cx,
+                        |s, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(SOURCE_URL.into()));
+                            s.message("已复制当前版本的源码下载链接", cx);
+                        },
                     )
-                    .child(copy_source),
-            );
+                    .aria_description(SOURCE_URL)
+                    .tab_index(0)
+                    .border_1()
+                    .border_color(rgba(0))
+                    .focus_visible(move |d| d.border_color(rgb(t.accent)))
+                    .tooltip(shell::tip(t, "复制当前版本在 GitHub 上的源码下载链接"))
+                    .h(px(32.))
+                    .px(px(10.))
+                    .gap(px(6.))
+                    .bg(rgb(t.active))
+                    .text_color(rgb(t.accent))
+                    .child(icon("copy", 15., t.accent))
+                    .child("复制源码链接"),
+                );
+            return d
+                .flex()
+                .flex_col()
+                .h(px(height - 2.))
+                .child(keys)
+                .child(actions);
         }
         let d = d.child(self.line_editor(Field::Prompt));
         if matches!(menu, Menu::Quick | Menu::Assign) {
@@ -741,7 +805,7 @@ impl Viewer {
                 | Menu::Remove(_)
         );
         let (width, height) = match p.menu {
-            Menu::Main => (488., 342.),
+            Menu::Main => (488., 352.),
             Menu::Sort => (196., 346.),
             Menu::Filter => (310., 408.),
             Menu::Library => (220., 190.),
@@ -767,7 +831,7 @@ impl Viewer {
                 (408., 354.)
             }
             Menu::Remove(_) => (408., 242.),
-            Menu::Help => (556., HELP_HEIGHT),
+            Menu::Help => (556., help_height(h - 36.)),
             Menu::Note => ((w - 40.).clamp(260., 630.), 480.),
             Menu::RemoveTags | Menu::TagScope | Menu::TagPaths | Menu::MoveFolder => (488., 492.),
             Menu::Quick | Menu::Assign => (440., 480.),
@@ -877,16 +941,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn help_navigation_clamps_line_and_page_steps_to_the_content() {
-        let step = |key, y| help_offset(key, px(y), px(200.), px(300.));
-        assert_eq!(step("down", 0.), Some(px(-SHORTCUT_ROW)));
+    fn help_opens_and_pages_in_whole_rows_at_desktop_and_short_window_sizes() {
+        for height in [410., 444., 564., 814., 960.] {
+            let panel = help_height(height);
+            let viewport = panel - HELP_FRAME;
+            assert!(panel <= height && panel <= HELP_HEIGHT);
+            assert_eq!(viewport % SHORTCUT_ROW, 0.);
+            let step = |key, y| scroll_offset(key, px(y), px(viewport), px(960.), true);
+            assert_eq!(step("pagedown", -4.), Some(px(SHORTCUT_ROW - viewport)));
+            assert_eq!(step("down", -4.), Some(px(-SHORTCUT_ROW)));
+            assert_eq!(step("up", -8.), Some(px(0.)));
+            assert_eq!(step("end", 0.), Some(px(-960.)));
+            assert_eq!(step("home", -960.), Some(px(0.)));
+            assert_eq!(step("tab", -10.), None);
+        }
+    }
+
+    #[test]
+    fn folder_path_navigation_clamps_line_and_page_steps_to_the_content() {
+        let step = |key, y| scroll_offset(key, px(y), px(200.), px(300.), false);
+        assert_eq!(step("down", 0.), Some(px(-22.)));
         assert_eq!(step("up", -10.), Some(px(0.)));
         assert_eq!(step("pagedown", -10.), Some(px(-180.)));
         assert_eq!(step("pageup", -180.), Some(px(-10.)));
         assert_eq!(step("pagedown", -220.), Some(px(-300.)));
         assert_eq!(step("home", -240.), Some(px(0.)));
         assert_eq!(step("end", -24.), Some(px(-300.)));
-        assert_eq!(help_offset("end", px(0.), px(640.), px(0.)), Some(px(0.)));
+        assert_eq!(
+            scroll_offset("end", px(0.), px(640.), px(0.), false),
+            Some(px(0.))
+        );
     }
 
     #[test]

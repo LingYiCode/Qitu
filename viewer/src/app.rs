@@ -2,14 +2,16 @@
 use crate::{
     assets::Assets,
     media::{Images, Job, Limit},
-    platform::motion_allowed,
 };
 use gpui::{
     App, Bounds, Context, FocusHandle, KeyDownEvent, KeyUpEvent, PathPromptOptions, QuitMode,
     ScrollStrategy, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
     point, prelude::*, px, size,
 };
-use qitu_view::model::{self, Catalog};
+use qitu_view::{
+    model::{self, Catalog},
+    organizer::Preferences,
+};
 use std::{
     path::PathBuf,
     sync::{
@@ -141,7 +143,8 @@ impl Viewer {
         focus.focus(window, cx);
         let mut viewer = Self {
             focus,
-            motion: motion_allowed(),
+            // Only read the animation flag. The initial location always comes from the user.
+            motion: !Preferences::load().reduce_motion,
             help: false,
             help_focus: cx.focus_handle(),
             last_move: None,
@@ -165,8 +168,6 @@ impl Viewer {
             pan: point(0., 0.),
             drag: None,
         };
-        #[cfg(target_os = "linux")]
-        crate::platform::observe_motion(cx, |s| s.motion = motion_allowed());
         if let Some(input) = initial {
             viewer.open(input, false, cx);
         }

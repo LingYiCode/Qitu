@@ -2,6 +2,19 @@
 use super::*;
 use gpui::{Div, FontWeight, Role, Stateful, canvas, div, fill, rgb, rgba};
 
+const THEME_KEYWORDS: &str = "界面主题 深色 浅色 跟随系统主题 自动切换 白色 黑色 夜间 配色 明暗";
+const MOTION_KEYWORDS: &str = "动效 开启动画 关闭动画 减少动态效果 过渡";
+const ABOUT_KEYWORDS: &str = concat!(
+    "版本 栖图 关于 许可证 授权 开源 源码 github agpl-3.0-only license qitu-source.zip 下载 链接 ",
+    env!("CARGO_PKG_VERSION")
+);
+
+fn search_matches(page: Page, keywords: &str, query: &str) -> bool {
+    query
+        .split_whitespace()
+        .all(|word| page.label().contains(word) || keywords.contains(word))
+}
+
 type Keys = (&'static str, &'static [(&'static str, &'static str)]);
 const SHORTCUTS: &[Keys] = &[
     (
@@ -27,6 +40,7 @@ const SHORTCUTS: &[Keys] = &[
             ("导入文件", "Ctrl + O"),
             ("导入文件夹", "Ctrl + Shift + O"),
             ("全选当前结果", "Ctrl + A"),
+            ("连续或逐项多选", "Shift / Ctrl + 点击"),
             ("重命名", "F2"),
             ("展开备注", "Ctrl + M"),
             ("侧栏备注换行", "Shift + Enter"),
@@ -54,6 +68,7 @@ const SHORTCUTS: &[Keys] = &[
         "浏览与预览",
         &[
             ("调整缩略图或预览大小", "+ / −"),
+            ("调整缩略图大小", "Alt / Ctrl + 滚轮"),
             ("临时预览", "按住 Z"),
             ("打开或关闭预览", "空格 / Enter"),
             ("打开单张素材的参考窗", "Ctrl + R"),
@@ -85,6 +100,7 @@ const SHORTCUTS: &[Keys] = &[
             ("切换设置分类", "Ctrl + Tab"),
             ("移到上一个或下一个选项", "Shift + Tab / Tab"),
             ("切换主题或图片布局", "← / →"),
+            ("打开快捷键列表", "F1"),
             ("选择或切换", "空格 / Enter"),
             ("清除搜索或关闭窗口", "Esc"),
         ],
@@ -120,20 +136,11 @@ fn label(title: &'static str, description: &'static str, t: Theme) -> Div {
         })
 }
 
-fn card(t: Theme, rows: Vec<Div>) -> Div {
-    let mut block = div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .w_full()
-        .rounded(px(10.))
-        .bg(rgb(t.bar))
-        .border_1()
-        .border_color(rgb(t.line))
-        .p(px(12.));
+fn section(t: Theme, rows: Vec<Div>) -> Div {
+    let mut block = div().flex().flex_col().flex_none().w_full();
     for (i, row) in rows.into_iter().enumerate() {
         if i > 0 {
-            block = block.child(rule(t).my(px(4.)));
+            block = block.child(rule(t));
         }
         block = block.child(row);
     }
@@ -145,7 +152,7 @@ fn row() -> Div {
         .w_full()
         .flex()
         .items_center()
-        .min_h(px(36.))
+        .min_h(px(44.))
         .gap(px(8.))
         .flex_none()
 }
@@ -184,6 +191,86 @@ fn button_base(t: Theme, id: &'static str, label: &'static str) -> Stateful<Div>
 }
 
 impl Settings {
+    fn about(&self, t: Theme, cx: &mut Context<Self>) -> Div {
+        use crate::app::menus::SOURCE_URL;
+        const OFFLINE_FILES: &str = "发行包内的 LICENSE 和 Qitu-source.zip 可离线查看。";
+
+        let brand = div()
+            .id("about-name")
+            .role(Role::Label)
+            .aria_value(concat!(
+                "栖图，本地图片管理器，版本 ",
+                env!("CARGO_PKG_VERSION")
+            ))
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .pb(px(12.))
+            .child(icon("logo", 52., t.accent))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(heading("栖图").text_size(px(24.)))
+                    .child(div().text_color(rgb(t.muted)).child("本地图片管理器")),
+            )
+            .child(
+                div()
+                    .text_color(rgb(t.muted))
+                    .child(concat!("版本 ", env!("CARGO_PKG_VERSION"))),
+            );
+        let license = readout(row(), "开源许可", "AGPL-3.0-only")
+            .justify_between()
+            .child("开源许可")
+            .child("AGPL-3.0-only");
+        let copy = button(t, "about-copy-source", "复制源码链接")
+            .aria_description(SOURCE_URL)
+            .tooltip(shell::tip(t, SOURCE_URL))
+            .h(px(32.))
+            .px(px(12.))
+            .gap(px(6.))
+            .bg(rgb(t.active))
+            .text_color(rgb(t.accent))
+            .on_click(cx.listener(|s, _, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(SOURCE_URL.into()));
+                s.copied_source = true;
+                cx.notify();
+            }))
+            .child(icon(
+                if self.copied_source { "check" } else { "copy" },
+                16.,
+                t.accent,
+            ))
+            .child("复制源码链接");
+        div()
+            .w_full()
+            .child(brand)
+            .child(rule(t).mt(px(8.)))
+            .child(license)
+            .child(rule(t))
+            .child(
+                row()
+                    .py(px(8.))
+                    .child(
+                        label("当前版本源码", "GitHub · Qitu-source.zip", t)
+                            .id("about-source")
+                            .role(Role::Label)
+                            .aria_value("当前版本源码，GitHub · Qitu-source.zip"),
+                    )
+                    .child(copy),
+            )
+            .child(
+                div()
+                    .id("about-offline")
+                    .role(Role::Label)
+                    .aria_value(OFFLINE_FILES)
+                    .mt(px(12.))
+                    .text_size(px(12.))
+                    .text_color(rgb(t.muted))
+                    .child(OFFLINE_FILES),
+            )
+    }
+
     fn drag_scroll(&mut self, y: Pixels, cx: &mut Context<Self>) {
         if let (Some(grab), Some((_, _, scale))) = (self.drag, scroll_thumb(&self.scroll)) {
             let next = (f32::from(y - self.scroll.bounds().top()) - grab) / scale;
@@ -283,10 +370,7 @@ impl Settings {
             button(t, id, title)
                 .on_click(cx.listener(move |s, event: &ClickEvent, _, cx| {
                     cx.stop_propagation();
-                    let animate = !matches!(event, ClickEvent::Keyboard(_))
-                        && !matches!(change, Change::Motion)
-                        && s.motion
-                        && motion_allowed();
+                    let animate = !matches!(event, ClickEvent::Keyboard(_)) && s.motion;
                     s.switches.toggle(id, on, animate, Instant::now());
                     s.apply(change, matches!(event, ClickEvent::Keyboard(_)), cx);
                 }))
@@ -294,9 +378,9 @@ impl Settings {
                 .aria_description(description)
                 .aria_toggled(on.into())
                 .w_full()
-                .min_h(px(36.))
-                .px(px(6.))
-                .py(px(6.))
+                .min_h(px(44.))
+                .px(px(8.))
+                .py(px(8.))
                 .gap(px(12.))
                 .child(label(title, description, t))
                 .child(track),
@@ -324,7 +408,7 @@ impl Settings {
                 ("gap-in", "增大图片间距", Change::Gap(1)),
             )
         };
-        let mut line = row().px(px(6.)).child(label(title, "", t));
+        let mut line = row().px(px(8.)).child(label(title, "", t));
         if zoom && self.prefs.layout == "list" {
             let fixed = "列表使用固定尺寸";
             return line.child(
@@ -369,101 +453,116 @@ impl Settings {
     fn themes(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
         let t = Theme::new(self.prefs.dark);
         let selected = ThemeMode::selected(&self.prefs);
-        let choice = |mode: ThemeMode, cx: &mut Context<Self>| {
-            let i = mode as usize;
-            let (_, id, title) = THEMES[i];
-            let checked = mode == selected;
-            self.command(id, title, Change::Theme(mode), cx)
-                .track_focus(&self.theme_focus[i].clone().tab_stop(checked))
-                .role(Role::RadioButton)
-                .aria_toggled(checked.into())
-                .rounded(px(9.))
-                .border_2()
-                .border_color(rgb(if checked { t.accent } else { t.line }))
-                .bg(rgb(if checked { t.active } else { t.bar }))
-                .focus_visible(move |d| d.border_color(rgb(t.ink)))
-        };
-        let w = ((width - 12.) * 0.5).floor();
-        // Keyboard navigation reveals the group as a whole. In a short window
-        // reserve space for the header, footer, labels and the system row.
-        let max_height = height - 262.;
-        let previews = [ThemeMode::Dark, ThemeMode::Light].map(|mode| {
-            let dark = mode == ThemeMode::Dark;
-            let checked = selected == mode;
-            choice(mode, cx)
-                .flex_col()
-                .w(px(w))
-                .p(px(4.))
-                .gap(px(4.))
-                .child(self.workspace_preview(dark, w - 12., max_height))
-                .child(
-                    div()
-                        .flex()
-                        .w_full()
-                        .h(px(32.))
-                        .px(px(8.))
-                        .items_center()
-                        .gap(px(6.))
-                        .child(icon(
-                            if dark { "moon" } else { "sun" },
-                            16.,
-                            if checked { t.accent } else { t.muted },
-                        ))
-                        .child(THEMES[mode as usize].2)
-                        .child(div().flex_1())
-                        .when(checked, |d| d.child(icon("done", 16., t.accent))),
-                )
-        });
-        // Keep the large previews usable at the minimum settings width. The
-        // system option belongs to the same radio group and has one tab stop.
-        let follows = selected == ThemeMode::System;
         let current = if self.system_dark {
             "系统当前为深色"
         } else {
             "系统当前为浅色"
         };
-        let system = choice(ThemeMode::System, cx)
-            .aria_description(current)
-            .w_full()
-            .h(px(42.))
-            .px(px(12.))
-            .gap(px(8.))
-            .child(icon(
-                "settings",
-                16.,
-                if follows { t.accent } else { t.muted },
-            ))
-            .child(THEMES[ThemeMode::System as usize].2)
-            .child(div().flex_1())
-            .child(
-                div()
-                    .text_color(rgb(t.muted))
-                    .text_size(px(12.))
-                    .child(current),
-            )
-            .child(
-                div()
-                    .size(px(16.))
-                    .flex_none()
-                    .when(follows, |d| d.child(icon("done", 16., t.accent))),
-            );
+        let max_height = (height - 298.).clamp(48., 92.);
+        let inner = ((width - 16.) / 3. - 12.).floor();
+        let choices = THEMES.map(|(mode, id, title)| {
+            let checked = selected == mode;
+            let color = if checked { t.accent } else { t.muted };
+            let symbol = match mode {
+                ThemeMode::Dark => "moon",
+                ThemeMode::Light => "sun",
+                ThemeMode::System => "settings",
+            };
+            let preview = self.theme_preview(mode, inner, max_height);
+            self.command(id, title, Change::Theme(mode), cx)
+                .track_focus(&self.theme_focus[mode as usize].clone().tab_stop(checked))
+                .role(Role::RadioButton)
+                .aria_toggled(checked.into())
+                .when(mode == ThemeMode::System, |d| d.aria_description(current))
+                .flex_1()
+                .min_w_0()
+                .flex_col()
+                .rounded(px(8.))
+                .border_2()
+                .border_color(rgb(if checked { t.accent } else { t.line }))
+                .bg(rgb(if checked { t.active } else { t.bar }))
+                .focus_visible(move |d| d.border_color(rgb(t.ink)))
+                .p(px(4.))
+                .gap(px(4.))
+                .child(preview)
+                .child(
+                    div()
+                        .flex()
+                        .w_full()
+                        .h(px(24.))
+                        .px(px(4.))
+                        .items_center()
+                        .gap(px(4.))
+                        .whitespace_nowrap()
+                        .when(inner >= 100., |d| d.child(icon(symbol, 16., color)))
+                        .when(checked, |d| d.text_color(rgb(t.accent)))
+                        .child(title)
+                        .child(div().flex_1())
+                        .when(checked && inner >= 80., |d| {
+                            d.child(icon("done", 16., t.accent))
+                        }),
+                )
+        });
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(heading("界面主题"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(heading("界面主题"))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(t.muted))
+                            .child(current),
+                    ),
+            )
             .child(
                 div()
                     .id("settings-themes")
                     .role(Role::RadioGroup)
                     .aria_label("界面主题")
                     .flex()
-                    .flex_col()
                     .gap(px(8.))
                     .w_full()
-                    .child(div().w_full().flex().gap(px(12.)).children(previews))
-                    .child(system),
+                    .children(choices),
             )
+    }
+
+    fn animations(&self, t: Theme, width: f32, cx: &mut Context<Self>) -> Div {
+        let selected = MotionMode::selected(&self.prefs);
+        let choices = MOTIONS.map(|(mode, id, title)| {
+            let checked = selected == mode;
+            self.command(id, title, Change::Motion(mode), cx)
+                .track_focus(&self.motion_focus[mode as usize].clone().tab_stop(checked))
+                .role(Role::RadioButton)
+                .aria_toggled(checked.into())
+                .flex_1()
+                .h(px(32.))
+                .gap(px(4.))
+                .when(checked, |d| {
+                    d.bg(rgb(t.active))
+                        .text_color(rgb(t.accent))
+                        .child(icon("check", 14., t.accent))
+                })
+                .child(title)
+        });
+        row().justify_between().child(heading("动效")).child(
+            div()
+                .id("settings-motion")
+                .role(Role::RadioGroup)
+                .aria_label("动效")
+                .flex()
+                .gap(px(4.))
+                .w(px((width - 48.).min(224.)))
+                .p(px(4.))
+                .rounded(px(8.))
+                .bg(rgb(t.bar))
+                .children(choices),
+        )
     }
 
     fn backgrounds(&self, width: f32, cx: &mut Context<Self>) -> Div {
@@ -564,7 +663,7 @@ impl Settings {
                     .aria_label("图片底色")
                     .w_full()
                     .flex()
-                    .gap(px(6.))
+                    .gap(px(8.))
                     .children(choices),
             )
     }
@@ -652,9 +751,7 @@ impl Settings {
         if self.query.is_empty() {
             self.page == page
         } else {
-            self.query
-                .split_whitespace()
-                .all(|word| page.label().contains(word) || keywords.contains(word))
+            search_matches(page, keywords, &self.query)
         }
     }
 
@@ -663,36 +760,20 @@ impl Settings {
         let t = Theme::new(p.dark);
         let mut blocks = Vec::new();
         let mut rows = Vec::new();
-        if self.matches(
-            Page::Appearance,
-            "界面主题 深色 浅色 跟随系统主题 自动切换 白色 黑色 夜间 配色 明暗",
-        ) {
+        if self.matches(Page::Appearance, THEME_KEYWORDS) {
             blocks.push(self.themes(width, height, cx));
         }
-        if self.matches(
-            Page::Appearance,
-            "减少动态效果 跟随系统 动画 过渡 windows linux",
-        ) {
-            rows.push(self.switch(
-                "reduce-motion",
-                "减少动态效果",
-                if p.reduce_motion {
-                    "已关闭界面过渡动画"
-                } else if self.motion {
-                    "跟随系统设置，动画已开启"
-                } else {
-                    "系统已关闭动画"
-                },
-                p.reduce_motion,
-                Change::Motion,
-                cx,
-            ));
+        if self.matches(Page::Appearance, MOTION_KEYWORDS) {
+            blocks.push(self.animations(t, width, cx));
         }
+        if self.matches(Page::Appearance, "图片底色 图片背景 透明网格 棋盘格 浅底 深底 白底 黑底 浅色底 深色底 缩略图 预览 对比 默认底色 png") {
+            blocks.push(self.backgrounds(width, cx));
+        }
+
         if self.matches(Page::Appearance, "恢复默认界面设置 重置 还原 素材库") {
             rows.push(
                 row()
-                    .px(px(6.))
-                    .py(px(6.))
+                    .py(px(8.))
                     .child(label("恢复默认界面", "保留素材库位置和所有素材", t))
                     .child(
                         self.command("reset-interface", "恢复默认", Change::Reset, cx)
@@ -704,11 +785,7 @@ impl Settings {
             );
         }
         if !rows.is_empty() {
-            blocks.push(card(t, std::mem::take(&mut rows)));
-        }
-
-        if self.matches(Page::Appearance, "图片底色 图片背景 透明网格 棋盘格 浅底 深底 白底 黑底 浅色底 深色底 缩略图 预览 对比 默认底色 png") {
-            blocks.push(self.backgrounds(width, cx));
+            blocks.push(section(t, std::mem::take(&mut rows)));
         }
 
         if self.matches(Page::Sidebar, "左侧栏 显示导航 文件夹 标签") {
@@ -744,9 +821,13 @@ impl Settings {
         }
         if !rows.is_empty() {
             if self.query.is_empty() {
-                blocks.push(self.workspace_preview(p.dark, width, height));
+                blocks.push(self.workspace_preview(
+                    p.dark,
+                    width,
+                    (height - 348.).clamp(68., 148.),
+                ));
             }
-            blocks.push(card(t, std::mem::take(&mut rows)));
+            blocks.push(section(t, std::mem::take(&mut rows)));
             if self.query.is_empty() {
                 blocks.push(
                     div()
@@ -769,7 +850,7 @@ impl Settings {
             rows.push(self.stepper(false, cx));
         }
         if !rows.is_empty() {
-            blocks.push(card(t, std::mem::take(&mut rows)));
+            blocks.push(section(t, std::mem::take(&mut rows)));
         }
         for (id, title, keywords, on, change) in [
             (
@@ -799,7 +880,7 @@ impl Settings {
             }
         }
         if !rows.is_empty() {
-            blocks.push(card(t, rows));
+            blocks.push(section(t, rows));
         }
         if show_layout || blocks.len() > preview_index {
             // Leave room for the header, footer, mode selector and both steppers.
@@ -832,7 +913,7 @@ impl Settings {
                     hits.push(
                         div().child(
                             readout(row(), action, keys)
-                                .min_h(px(28.))
+                                .min_h(px(32.))
                                 .justify_between()
                                 .child(action)
                                 .child(
@@ -850,10 +931,18 @@ impl Settings {
                 }
             }
             if !hits.is_empty() {
-                let mut content = vec![heading(group)];
-                content.extend(hits);
-                blocks.push(card(t, content));
+                blocks.push(
+                    div()
+                        .w_full()
+                        .child(heading(group).mb(px(8.)))
+                        .child(rule(t).mb(px(4.)))
+                        .children(hits),
+                );
             }
+        }
+
+        if self.matches(Page::About, ABOUT_KEYWORDS) {
+            blocks.push(self.about(t, cx));
         }
 
         if blocks.is_empty() {
@@ -918,14 +1007,16 @@ impl Settings {
             .id("settings-navigation")
             .role(Role::TabList)
             .aria_label("偏好设置分类")
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .gap(px(4.))
             .w_full();
         for page in Page::ALL {
             let selected = self.query.is_empty() && self.page == page;
-            if page == Page::Keys {
-                tabs = tabs.child(rule(t).my(px(6.)));
+            if page == Page::About {
+                tabs = tabs.child(div().flex_1()).child(rule(t).mb(px(4.)));
             }
             tabs = tabs.child(
                 button(t, page.label(), page.label())
@@ -935,10 +1026,12 @@ impl Settings {
                     .justify_start()
                     .w_full()
                     .h(px(36.))
-                    .gap(px(10.))
-                    .px(px(10.))
+                    .gap(px(8.))
+                    .px(px(8.))
                     .when(selected, |d| d.bg(rgb(t.active)).text_color(rgb(t.accent)))
-                    .on_click(cx.listener(move |s, _, w, cx| s.select(page, w, cx)))
+                    .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
+                        s.change_page(page, !matches!(e, ClickEvent::Keyboard(_)), w, cx);
+                    }))
                     .child(icon(
                         page.icon(),
                         17.,
@@ -959,7 +1052,7 @@ impl Settings {
             .border_color(rgb(t.line))
             .child(
                 div()
-                    .h(px(56.))
+                    .h(px(52.))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -967,7 +1060,7 @@ impl Settings {
                     .child(heading("偏好设置").text_size(px(16.))),
             )
             .child(search)
-            .child(tabs.mt(px(12.)))
+            .child(tabs.mt(px(12.)).mb(px(12.)))
     }
 
     fn footer(&self, padding: f32, cx: &mut Context<Self>) -> Div {
@@ -975,8 +1068,16 @@ impl Settings {
         let issue = self.blocked.or(self.error.as_deref());
         let message = issue.unwrap_or(if self.pending {
             "正在保存…"
+        } else if self.copied_source {
+            "已复制当前版本的源码下载链接"
+        } else if !self.query.is_empty() {
+            "按 Esc 清除搜索"
         } else {
-            "更改会自动保存"
+            match self.page {
+                Page::Keys => "按 Ctrl + F 搜索快捷键",
+                Page::About => "按 Esc 关闭",
+                _ => "更改会自动保存",
+            }
         });
         let status = div()
             .id("preference-status")
@@ -992,7 +1093,7 @@ impl Settings {
             .text_color(rgb(if issue.is_some() { t.red } else { t.muted }))
             .child(message.to_owned());
         row()
-            .min_h(px(56.))
+            .min_h(px(52.))
             .py(px(8.))
             .px(px(padding))
             .border_t_1()
@@ -1025,7 +1126,9 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::new(self.prefs.dark);
-        if self.switches.running(Instant::now()) {
+        let now = Instant::now();
+        let (alpha, changing_page) = self.page_fade.paint(now);
+        if self.switches.running(now) || changing_page {
             window.request_animation_frame();
         }
         let width = f32::from(window.viewport_size().width);
@@ -1036,6 +1139,12 @@ impl Render for Settings {
         } else {
             "搜索结果"
         };
+        // Direct visits to Help or About do not need any preview image resources.
+        if self.samples.is_empty()
+            && (!matches!(self.page, Page::Keys | Page::About) || !self.query.is_empty())
+        {
+            self.samples = preview::samples(cx);
+        }
         let content = self.content(
             (width - side - 2. * padding).clamp(246., 726.),
             crate::platform::content_height(window),
@@ -1046,6 +1155,7 @@ impl Render for Settings {
             .id("settings-content")
             .role(Role::TabPanel)
             .aria_label(page)
+            .opacity(alpha)
             .w_full()
             .flex_1()
             .min_h_0()
@@ -1055,7 +1165,7 @@ impl Render for Settings {
             .track_scroll(&self.scroll)
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(16.))
             .items_center()
             .children(content.into_iter().enumerate().map(|(i, block)| {
                 div()
@@ -1105,7 +1215,7 @@ impl Render for Settings {
                         div()
                             .flex_none()
                             .w_full()
-                            .h(px(56.))
+                            .h(px(52.))
                             .px(px(padding))
                             .flex()
                             .items_center()
@@ -1122,7 +1232,7 @@ impl Render for Settings {
                             .child(scroll)
                             .child(self.scrollbar(cx)),
                     )
-                    .child(self.footer(padding, cx)),
+                    .child(self.footer(padding.max((width - side - 726.) * 0.5), cx)),
             );
         #[cfg(target_os = "linux")]
         let body = crate::platform::decorate(
@@ -1134,5 +1244,34 @@ impl Render for Settings {
             |_, w, _| w.remove_window(),
         );
         body
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_keeps_animation_and_desktop_theme_separate_and_finds_the_source() {
+        for query in ["动效", "开启动画", "外观 关闭动画", "减少动态效果"] {
+            assert!(search_matches(Page::Appearance, MOTION_KEYWORDS, query));
+            assert!(!search_matches(Page::Appearance, THEME_KEYWORDS, query));
+        }
+        assert!(!search_matches(
+            Page::Appearance,
+            MOTION_KEYWORDS,
+            "跟随系统"
+        ));
+        assert!(search_matches(Page::Appearance, THEME_KEYWORDS, "跟随系统"));
+        for query in [
+            "关于栖图",
+            "版本",
+            "源码",
+            "许可证",
+            "github qitu-source.zip",
+            env!("CARGO_PKG_VERSION"),
+        ] {
+            assert!(search_matches(Page::About, ABOUT_KEYWORDS, query));
+        }
     }
 }

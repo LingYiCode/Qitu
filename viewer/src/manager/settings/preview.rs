@@ -199,11 +199,39 @@ impl Settings {
             .child(self.gallery_preview(width - 14., height - 12., t))
     }
 
+    pub(super) fn theme_preview(&self, mode: ThemeMode, width: f32, max_height: f32) -> Div {
+        let sample = self.workspace_preview(mode != ThemeMode::Light, width, max_height);
+        if mode != ThemeMode::System {
+            return sample;
+        }
+        // Align both halves to the same workspace. Showing the two palettes
+        // makes System distinct even when the desktop matches a fixed theme.
+        div()
+            .relative()
+            .flex_none()
+            .w(px(width))
+            .child(sample)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .h_full()
+                    .w(px(width * 0.5))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .child(self.workspace_preview(false, width, max_height)),
+                    ),
+            )
+    }
+
     pub(super) fn workspace_preview(&self, dark: bool, width: f32, max_height: f32) -> Div {
         let t = Theme::new(dark);
         let p = &self.prefs;
-        let width = width.max(96.);
-        let height = (width * 0.4).min(max_height).clamp(76., 152.);
+        let height = (width * 0.4).clamp(52., 152.).min(max_height);
         let left = self.sidebar_visible();
         let right = p.details && !p.panels_hidden;
         let side = (width * 0.2).min(86.);

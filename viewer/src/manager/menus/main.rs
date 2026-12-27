@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
-const ROWS: usize = 9;
-const COMMANDS: usize = 2 * ROWS;
+const ROWS: usize = 8;
+const FOOTER: usize = 2 * ROWS;
+const COMMANDS: usize = FOOTER + 3;
 
 #[derive(Debug, PartialEq, Eq)]
 enum MainAction {
@@ -32,8 +33,18 @@ fn main_action(
         "home" => (0, 1),
         "end" => (last, last),
         "left" | "right" => {
+            if let Some(i) = current.filter(|&i| i >= FOOTER) {
+                let count = COMMANDS - FOOTER;
+                let step = if key == "left" { count - 1 } else { 1 };
+                return Some(
+                    (1..=count)
+                        .map(|n| FOOTER + (i - FOOTER + n * step) % count)
+                        .find(|&i| enabled(i))
+                        .map_or(Ignore, Focus),
+                );
+            }
             let target = current.map_or(if key == "left" { 0 } else { ROWS }, |i| {
-                (i + ROWS) % COMMANDS
+                (i + ROWS) % FOOTER
             });
             let column = target / ROWS * ROWS;
             return Some(
@@ -115,9 +126,6 @@ impl Viewer {
             Command::new("新建文件夹…", "folder-plus", "", |s, w, cx| {
                 s.show_menu(Menu::Folder, Point::default(), w, cx)
             }),
-            Command::new("保存为智能文件夹…", "smart", "", |s, w, cx| {
-                s.show_menu(Menu::Smart, Point::default(), w, cx)
-            }),
             Command::new("导入文件…", "picture", "Ctrl+O", |s, _, cx| {
                 s.choose(Picker::Files, cx)
             }),
@@ -149,6 +157,9 @@ impl Viewer {
                     .selected_asset(&self.selection)
                     .is_some_and(|item| item.removed == 0),
             ),
+            Command::new("保存为智能文件夹…", "smart", "", |s, w, cx| {
+                s.show_menu(Menu::Smart, Point::default(), w, cx)
+            }),
             Command::new("相似图查重", "find", "", |s, _, cx| {
                 s.scan_duplicates(duplicates::Level::Balanced, cx)
             })
@@ -179,9 +190,10 @@ impl Viewer {
             Command::new("偏好设置…", "settings", "Ctrl+,", |s, w, cx| {
                 s.open_settings(w, cx)
             }),
-            Command::new("快捷键与关于", "help", "F1", |s, w, cx| {
+            Command::new("快捷键帮助", "help", "F1", |s, w, cx| {
                 s.show_menu(Menu::Help, Point::default(), w, cx)
             }),
+            Command::new("关于栖图", "info", "", Self::open_about),
         ]
     }
 
@@ -216,15 +228,60 @@ impl Viewer {
     pub(super) fn main_menu(&self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let commands = self.commands();
+        let mut item = |i: usize| {
+            let cmd = commands[i];
+            let focused = cmd.enabled && self.navigation.main_index == Some(i);
+            let row = if cmd.enabled {
+                self.button_base(("command", i), cmd.name, cx, move |s, _, w, cx| {
+                    (cmd.run)(s, w, cx)
+                })
+                .active(move |d| d.bg(rgb(t.hover)))
+                .when(focused, |d| {
+                    d.aria_active_descendant()
+                        .bg(rgb(t.active))
+                        .text_color(rgb(t.accent))
+                })
+                .when(!cmd.key.is_empty(), |d| d.aria_keyshortcuts(cmd.key))
+            } else {
+                div().id(("command", i)).flex().items_center().opacity(0.45)
+            };
+            row.on_hover(cx.listener(move |s, hovered: &bool, _, cx| {
+                let index = cmd.enabled.then_some(i);
+                if *hovered && s.menu_open(Menu::Main) && s.navigation.main_index != index {
+                    s.navigation.main_index = index;
+                    cx.notify();
+                }
+            }))
+            .h(px(30.))
+            .rounded(px(5.))
+            .w_full()
+            .gap(px(8.))
+            .px(px(8.))
+            .child(icon(
+                cmd.icon,
+                16.,
+                if focused { t.accent } else { t.muted },
+            ))
+            .child(div().flex_1().min_w_0().truncate().child(cmd.name))
+            .when(!cmd.key.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(if focused { t.accent } else { t.muted }))
+                        .text_size(px(12.))
+                        .child(cmd.key),
+                )
+            })
+        };
         let mut column = |start: usize, upper: &'static str, lower: &'static str| {
             let mut body = div().flex_1().min_w_0().px(px(6.));
-            for (i, &cmd) in commands.iter().enumerate().skip(start).take(ROWS) {
-                if i == start || i == start + 5 {
+            for i in start..start + ROWS {
+                if i == start || i == start + ROWS / 2 {
                     body = body.child(
                         div()
                             .flex()
                             .items_center()
-                            .h(px(26.))
+                            .h(px(24.))
                             .px(px(8.))
                             .text_size(px(12.))
                             .font_weight(FontWeight::MEDIUM)
@@ -235,65 +292,32 @@ impl Viewer {
                             .child(if i == start { upper } else { lower }),
                     );
                 }
-                let focused = cmd.enabled && self.navigation.main_index == Some(i);
-                let row = if cmd.enabled {
-                    self.button_base(("command", i), cmd.name, cx, move |s, _, w, cx| {
-                        (cmd.run)(s, w, cx)
-                    })
-                    .active(move |d| d.bg(rgb(t.hover)))
-                    .when(focused, |d| {
-                        d.aria_active_descendant()
-                            .bg(rgb(t.active))
-                            .text_color(rgb(t.accent))
-                    })
-                    .when(!cmd.key.is_empty(), |d| d.aria_keyshortcuts(cmd.key))
-                } else {
-                    div().id(("command", i)).flex().items_center().opacity(0.45)
-                };
-                body = body.child(
-                    row.on_hover(cx.listener(move |s, hovered: &bool, _, cx| {
-                        let index = cmd.enabled.then_some(i);
-                        if *hovered && s.menu_open(Menu::Main) && s.navigation.main_index != index {
-                            s.navigation.main_index = index;
-                            cx.notify();
-                        }
-                    }))
-                    .h(px(30.))
-                    .rounded(px(5.))
-                    .w_full()
-                    .gap(px(8.))
-                    .px(px(8.))
-                    .child(icon(
-                        cmd.icon,
-                        16.,
-                        if focused { t.accent } else { t.muted },
-                    ))
-                    .child(div().flex_1().min_w_0().truncate().child(cmd.name))
-                    .when(!cmd.key.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .text_color(rgb(if focused { t.accent } else { t.muted }))
-                                .text_size(px(12.))
-                                .child(cmd.key),
-                        )
-                    }),
-                );
+                body = body.child(item(i));
             }
             body
         };
-        div()
+        let columns = div()
             .flex()
             .py(px(6.))
             .child(column(0, "素材库", "导入与导出"))
             .child(div().w(px(1.)).bg(rgb(t.edge)))
-            .child(column(ROWS, "编辑与整理", "视图与帮助"))
+            .child(column(ROWS, "编辑与整理", "视图与查找"));
+        let mut footer = div()
+            .flex()
+            .border_t_1()
+            .border_color(rgb(t.edge))
+            .p(px(6.))
+            .gap(px(4.));
+        for i in FOOTER..COMMANDS {
+            footer = footer.child(div().flex_1().min_w_0().child(item(i)));
+        }
+        div().child(columns).child(footer)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{COMMANDS, MainAction::*, ROWS, main_action};
+    use super::{COMMANDS, FOOTER, MainAction::*, ROWS, main_action};
 
     #[test]
     fn pointer_open_cannot_activate_an_unhighlighted_command() {
@@ -317,10 +341,39 @@ mod tests {
     fn arrows_continue_from_hover_and_skip_disabled_commands() {
         assert_eq!(main_action("down", Some(3), |i| i != 4), Some(Focus(5)));
         assert_eq!(
-            main_action("left", Some(COMMANDS - 1), |i| i != ROWS - 1),
+            main_action("left", Some(FOOTER - 1), |i| i != ROWS - 1),
             Some(Focus(0))
         );
         assert_eq!(main_action("enter", Some(5), |_| true), Some(Run(5)));
+    }
+
+    #[test]
+    fn settings_help_and_about_are_one_keyboard_row_below_both_columns() {
+        let about = COMMANDS - 1;
+        assert_eq!(
+            main_action("down", Some(FOOTER - 1), |_| true),
+            Some(Focus(FOOTER))
+        );
+        assert_eq!(
+            main_action("right", Some(FOOTER), |_| true),
+            Some(Focus(FOOTER + 1))
+        );
+        assert_eq!(
+            main_action("right", Some(about), |_| true),
+            Some(Focus(FOOTER))
+        );
+        assert_eq!(
+            main_action("left", Some(FOOTER), |_| true),
+            Some(Focus(about))
+        );
+        assert_eq!(
+            main_action("left", Some(about), |i| i != FOOTER + 1),
+            Some(Focus(FOOTER))
+        );
+        assert_eq!(
+            main_action("enter", Some(about), |_| true),
+            Some(Run(about))
+        );
     }
 
     #[test]

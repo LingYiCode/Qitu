@@ -752,7 +752,7 @@ impl Viewer {
                 cx.stop_propagation();
                 return;
             }
-            if self.menu_open(Menu::Filter)
+            if (self.menu_open(Menu::Filter) || self.menu_open(Menu::Help))
                 && key == "tab"
                 && !mods.control
                 && !mods.alt

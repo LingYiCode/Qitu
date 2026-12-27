@@ -66,24 +66,56 @@ pub(super) fn sync_system_theme(prefs: &mut Preferences, appearance: WindowAppea
     prefs.follow_system && ThemeMode::System.apply(prefs, appearance)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MotionMode {
+    Enabled,
+    Disabled,
+}
+
+const MOTIONS: [(MotionMode, &str, &str); 2] = [
+    (MotionMode::Enabled, "motion-enabled", "开启动画"),
+    (MotionMode::Disabled, "reduce-motion", "关闭动画"),
+];
+
+impl MotionMode {
+    fn selected(prefs: &Preferences) -> Self {
+        if prefs.reduce_motion {
+            Self::Disabled
+        } else {
+            Self::Enabled
+        }
+    }
+
+    fn apply(self, prefs: &mut Preferences) {
+        prefs.reduce_motion = self == Self::Disabled;
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Connection {
-    opening: bool,
+    opening: Option<Page>,
     pub narrow: bool,
     window: Option<WindowHandle<Settings>>,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Page {
     #[default]
     Appearance,
     Sidebar,
     Gallery,
     Keys,
+    About,
 }
 
 impl Page {
-    const ALL: [Self; 4] = [Self::Appearance, Self::Sidebar, Self::Gallery, Self::Keys];
+    const ALL: [Self; 5] = [
+        Self::Appearance,
+        Self::Sidebar,
+        Self::Gallery,
+        Self::Keys,
+        Self::About,
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -91,6 +123,7 @@ impl Page {
             Self::Sidebar => "侧栏",
             Self::Gallery => "图片列表",
             Self::Keys => "快捷键",
+            Self::About => "关于栖图",
         }
     }
 
@@ -100,6 +133,7 @@ impl Page {
             Self::Sidebar => "left-panel",
             Self::Gallery => "grid",
             Self::Keys => "keyboard",
+            Self::About => "info",
         }
     }
 }
@@ -108,7 +142,7 @@ impl Page {
 enum Change {
     Theme(ThemeMode),
     Background(ImageBackground),
-    Motion,
+    Motion(MotionMode),
     Sidebar,
     Details,
     Counts,
@@ -135,10 +169,13 @@ struct Settings {
     error: Option<String>,
     blocked: Option<&'static str>,
     page: Page,
+    page_fade: interaction::PageFade,
+    copied_source: bool,
     search: Entity<Input>,
     query: String,
     nav: [FocusHandle; Page::ALL.len()],
     theme_focus: [FocusHandle; THEMES.len()],
+    motion_focus: [FocusHandle; MOTIONS.len()],
     background_focus: [FocusHandle; ImageBackground::ALL.len()],
     layout_focus: [FocusHandle; VIEWS.len()],
     groups: Vec<FocusHandle>,
@@ -149,6 +186,23 @@ struct Settings {
 
 impl Viewer {
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_window(None, window, cx);
+    }
+
+    pub(super) fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_window(Some(Page::About), window, cx);
+    }
+
+    pub(super) fn open_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_window(Some(Page::Keys), window, cx);
+    }
+
+    fn settings_window(
+        &mut self,
+        target: Option<Page>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.commit_input(window, cx) {
             return;
         }
@@ -157,11 +211,21 @@ impl Viewer {
         self.peeking = false;
         self.focus.focus(window, cx);
         cx.notify();
-        if self.settings.opening {
+        let first = target.unwrap_or_default();
+        if self.settings.opening.is_some() {
+            // A second request can arrive while the compositor creates the window.
+            self.settings.opening = Some(first);
             return;
         }
         if let Some(handle) = self.settings.window.take()
-            && handle.update(cx, |_, w, _| w.activate_window()).is_ok()
+            && handle
+                .update(cx, |s, w, cx| {
+                    if target.is_some() || (s.page == Page::About && s.query.is_empty()) {
+                        s.select(first, w, cx);
+                    }
+                    w.activate_window();
+                })
+                .is_ok()
         {
             self.settings.window = Some(handle);
             return;
@@ -195,17 +259,22 @@ impl Viewer {
             }),
             ..Default::default()
         };
-        self.settings.opening = true;
+        self.settings.opening = Some(first);
         let main = WindowHandle::new(Window::window_handle(window).window_id());
         let open = cx.open_window(options, move |w, cx| {
-            cx.new(|cx| Settings::new(main, w, cx))
+            cx.new(|cx| Settings::new(main, first, w, cx))
         });
         cx.spawn(async move |weak, cx| {
             let result = open.await;
             let _ = weak.update(cx, |s, cx| {
-                s.settings.opening = false;
+                let latest = s.settings.opening.take();
                 match result {
-                    Ok(handle) => s.settings.window = Some(handle),
+                    Ok(handle) => {
+                        if let Some(page) = latest.filter(|page| *page != first) {
+                            let _ = handle.update(cx, |s, w, cx| s.select(page, w, cx));
+                        }
+                        s.settings.window = Some(handle);
+                    }
                     Err(error) => s.message(format!("无法打开偏好设置。{error}"), cx),
                 }
             });
@@ -248,8 +317,11 @@ impl Viewer {
                 }
                 self.prefs.image_background = mode.key().into();
             }
-            Change::Motion => {
-                self.prefs.reduce_motion = !self.prefs.reduce_motion;
+            Change::Motion(mode) => {
+                if mode == MotionMode::selected(&self.prefs) {
+                    return Ok(());
+                }
+                mode.apply(&mut self.prefs);
                 self.refresh_motion();
             }
             Change::Sidebar => {
@@ -303,12 +375,18 @@ impl Viewer {
 }
 
 impl Settings {
-    fn new(main: WindowHandle<Viewer>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        main: WindowHandle<Viewer>,
+        page: Page,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let search = cx.new(|cx| Input::new("", "搜索设置", cx).transparent());
         search.focus_handle(cx).tab_stop(true);
         cx.subscribe_in(&search, window, |s, input, event, w, cx| match event {
             InputEvent::Change => {
                 s.stop_motion();
+                s.copied_source = false;
                 s.query = input.read(cx).text().trim().to_lowercase();
                 s.drag = None;
                 s.scroll.set_offset(Point::default());
@@ -320,7 +398,7 @@ impl Settings {
         })
         .detach();
         let nav = Page::ALL.map(|_| cx.focus_handle().tab_stop(true));
-        nav[0].focus(window, cx);
+        nav[page as usize].focus(window, cx);
         let mut state = Self {
             main,
             prefs: Preferences::default(),
@@ -333,17 +411,20 @@ impl Settings {
             narrow: false,
             error: None,
             blocked: None,
-            page: Page::default(),
+            page,
+            page_fade: Default::default(),
+            copied_source: false,
             search,
             query: String::new(),
             nav,
             theme_focus: THEMES.map(|_| cx.focus_handle()),
+            motion_focus: MOTIONS.map(|_| cx.focus_handle()),
             background_focus: ImageBackground::ALL.map(|_| cx.focus_handle()),
             layout_focus: VIEWS.map(|_| cx.focus_handle()),
             groups: Vec::new(),
             scroll: ScrollHandle::new(),
             drag: None,
-            samples: preview::samples(cx),
+            samples: Vec::new(),
         };
         cx.on_release(|s, cx| {
             for sample in s.samples.drain(..) {
@@ -417,6 +498,11 @@ impl Settings {
     }
 
     fn stop_motion(&mut self) {
+        self.page_fade = Default::default();
+        self.stop_control_motion();
+    }
+
+    fn stop_control_motion(&mut self) {
         self.switches = Default::default();
         self.animate_layout = None;
         self.indicator
@@ -429,6 +515,8 @@ impl Settings {
             self.layout_focus[self.layout_index()].focus(window, cx);
         } else if self.theme_focus.iter().any(|f| f.is_focused(window)) {
             self.theme_focus[ThemeMode::selected(&self.prefs) as usize].focus(window, cx);
+        } else if self.motion_focus.iter().any(|f| f.is_focused(window)) {
+            self.motion_focus[MotionMode::selected(&self.prefs) as usize].focus(window, cx);
         } else if self.background_focus.iter().any(|f| f.is_focused(window)) {
             self.background_focus[ImageBackground::selected(&self.prefs) as usize]
                 .focus(window, cx);
@@ -441,12 +529,10 @@ impl Settings {
 
     fn apply(&mut self, change: Change, keyboard: bool, cx: &mut Context<Self>) {
         self.blocked = None;
-        if keyboard || matches!(change, Change::Reset | Change::Motion) {
+        if keyboard || matches!(change, Change::Reset | Change::Motion(_)) {
             self.stop_motion();
         } else if let Change::Layout(view) = change {
-            self.animate_layout =
-                (self.prefs.layout != view.key() && self.motion && motion_allowed())
-                    .then_some(view);
+            self.animate_layout = (self.prefs.layout != view.key() && self.motion).then_some(view);
         }
         let main = self.main;
         let weak = cx.weak_entity();
@@ -467,8 +553,21 @@ impl Settings {
     }
 
     fn select(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        self.stop_motion();
+        self.change_page(page, false, window, cx);
+    }
+
+    fn change_page(
+        &mut self,
+        page: Page,
+        pointer: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.stop_control_motion();
+        let animate = pointer && (self.page != page || !self.query.is_empty()) && self.motion;
+        self.page_fade.select(animate, Instant::now());
         self.page = page;
+        self.copied_source = false;
         self.drag = None;
         self.query.clear();
         self.search.update(cx, |input, cx| input.set_text("", cx));
@@ -507,6 +606,12 @@ impl Settings {
             };
             self.theme_focus[next].focus(window, cx);
             Change::Theme(THEMES[next].0)
+        } else if let Some(i) = self.motion_focus.iter().position(|f| f.is_focused(window)) {
+            let Some(next) = interaction::radio_key(key, i, MOTIONS.len()) else {
+                return false;
+            };
+            self.motion_focus[next].focus(window, cx);
+            Change::Motion(MOTIONS[next].0)
         } else if let Some(i) = self
             .background_focus
             .iter()
@@ -534,6 +639,9 @@ impl Settings {
         let editing = self.search.read(cx).is_focused(window);
         let nav = self.nav.iter().position(|f| f.is_focused(window));
         match key {
+            "f1" if !mods.modified() && !event.is_held && !self.search.read(cx).composing() => {
+                self.select(Page::Keys, window, cx);
+            }
             "f" if mods.control => {
                 self.search.update(cx, |input, cx| {
                     input.focus(window, cx);
@@ -606,6 +714,50 @@ fn cycle(index: usize, back: bool) -> Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn animation_toggle_reuses_the_saved_flag_and_reset_preserves_library_and_theme_independence() {
+        for (legacy, mode) in [
+            (serde_json::json!({}), MotionMode::Enabled),
+            (
+                serde_json::json!({"reduce_motion": false}),
+                MotionMode::Enabled,
+            ),
+            (
+                serde_json::json!({"reduce_motion": true}),
+                MotionMode::Disabled,
+            ),
+        ] {
+            let mut prefs: Preferences = serde_json::from_value(legacy).unwrap();
+            assert_eq!(MotionMode::selected(&prefs), mode);
+            prefs.follow_system = true;
+            prefs.root = Some("test.library".into());
+            let next = interaction::radio_key("right", mode as usize, MOTIONS.len()).unwrap();
+            MOTIONS[next].0.apply(&mut prefs);
+            assert_ne!(MotionMode::selected(&prefs), mode);
+            assert_eq!(next, MotionMode::selected(&prefs) as usize);
+            let saved = serde_json::to_value(&prefs).unwrap();
+            let mut reopened: Preferences = serde_json::from_value(saved).unwrap();
+            assert_eq!(reopened, prefs);
+            assert!(reopened.follow_system);
+            sync_system_theme(&mut reopened, WindowAppearance::Light);
+            assert_eq!(MotionMode::selected(&reopened), MOTIONS[next].0);
+            reopened.reset_interface();
+            assert_eq!(reopened.root, prefs.root);
+            assert_eq!(MotionMode::selected(&reopened), MotionMode::Enabled);
+        }
+    }
+
+    #[test]
+    fn about_follows_shortcuts_and_navigation_wraps_both_ways() {
+        for (index, page) in Page::ALL.into_iter().enumerate() {
+            assert_eq!(index, page as usize);
+            assert_eq!(cycle(cycle(index, false) as usize, true), page);
+        }
+        assert_eq!(cycle(Page::Keys as usize, false), Page::About);
+        assert_eq!(cycle(Page::About as usize, false), Page::Appearance);
+        assert_eq!(cycle(Page::Appearance as usize, true), Page::About);
+    }
 
     #[test]
     fn fixed_modes_ignore_desktop_changes_until_explicitly_enabled() {

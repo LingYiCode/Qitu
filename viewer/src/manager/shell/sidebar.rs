@@ -648,12 +648,12 @@ impl Viewer {
                 .workspace_tip(self, theme_tip),
             )
             .child(
-                self.button("help", "帮助与关于", cx, |s, e, w, cx| {
+                self.button("help", "快捷键帮助", cx, |s, e, w, cx| {
                     s.show_menu(Menu::Help, e.position(), w, cx)
                 })
                 .size(px(30.))
                 .aria_keyshortcuts("F1")
-                .workspace_tip(self, "快捷键与关于    F1")
+                .workspace_tip(self, "快捷键帮助    F1")
                 .child(icon("help", 16., t.muted)),
             );
         div()

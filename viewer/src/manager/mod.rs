@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Native Qitu workspace. The read-only companion uses the same preview and bounded decoder.
-use crate::platform::{appearance, motion_allowed};
+use crate::platform::appearance;
 use crate::{
     layout::{Layout, View},
     media::{Images, Load},
@@ -314,7 +314,7 @@ impl Viewer {
             annotations: Default::default(),
             gif: Default::default(),
             references: Default::default(),
-            motion: !prefs.reduce_motion && motion_allowed(),
+            motion: !prefs.reduce_motion,
             theme: Theme::new(prefs.dark),
             view: View::parse(&prefs.layout),
             sidebar: prefs.sidebar && !prefs.panels_hidden,
@@ -418,9 +418,7 @@ impl Viewer {
         })
         .detach();
         cx.observe_window_activation(window, |s, w, cx| {
-            if w.is_window_active() {
-                s.refresh_motion();
-            } else {
+            if !w.is_window_active() {
                 s.gif.pause();
                 cx.stop_active_drag(w);
                 s.finish_panel_drag(true, cx);
@@ -436,8 +434,6 @@ impl Viewer {
             cx.notify();
         })
         .detach();
-        #[cfg(target_os = "linux")]
-        crate::platform::observe_motion(cx, Self::refresh_motion);
         state.launch(args, cx);
         if let Some(error) = load_error {
             state.preference_writer.error = Some(error.clone());
@@ -483,7 +479,7 @@ impl Viewer {
     }
 
     fn refresh_motion(&mut self) {
-        let motion = !self.prefs.reduce_motion && motion_allowed();
+        let motion = !self.prefs.reduce_motion;
         if self.motion && !motion {
             self.gif.pause();
         }

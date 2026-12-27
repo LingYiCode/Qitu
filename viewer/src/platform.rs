@@ -19,7 +19,6 @@ mod windows {
 
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn SystemParametersInfoW(action: u32, param: u32, value: *mut i32, flags: u32) -> i32;
         fn IsIconic(hwnd: isize) -> i32;
         fn ShowWindow(hwnd: isize, how: i32) -> i32;
         fn SetForegroundWindow(hwnd: isize) -> i32;
@@ -69,12 +68,6 @@ mod windows {
         let after = if pinned { HWND_TOPMOST } else { HWND_NOTOPMOST };
         // SAFETY: The borrowed native HWND belongs to this live reference window.
         unsafe { SetWindowPos(win.hwnd.get(), after, 0, 0, 0, 0, FLAGS) != 0 }
-    }
-
-    pub fn motion_allowed() -> bool {
-        let mut value = 0;
-        // SPI_GETCLIENTAREAANIMATION writes a Win32 BOOL. Fail closed.
-        unsafe { SystemParametersInfoW(0x1042, 0, &mut value, 0) != 0 && value != 0 }
     }
 
     #[link(name = "dwmapi")]

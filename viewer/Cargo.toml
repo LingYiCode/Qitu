@@ -39,8 +39,6 @@ gpui_platform_windows = { version = "=0.3.0", default-features = false, features
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
-futures-lite = "2"
 gpui_platform_linux = { version = "=0.3.0", default-features = false, features = ["x11", "wayland"] }
 
 [build-dependencies]

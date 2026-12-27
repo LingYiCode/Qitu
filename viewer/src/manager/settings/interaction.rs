@@ -24,6 +24,32 @@ fn ease_out(from: f32, to: f32, elapsed: Duration) -> f32 {
     to + (from - to) * (1. - progress).powi(3)
 }
 
+/// Only the incoming content changes opacity. Rapid clicks reuse the same
+/// ramp, so there is no accumulated delay or old layer intercepting input.
+#[derive(Default)]
+pub(super) struct PageFade(Option<Instant>);
+
+impl PageFade {
+    pub(super) fn select(&mut self, animate: bool, now: Instant) {
+        if animate {
+            self.0.get_or_insert(now);
+        } else {
+            self.0 = None;
+        }
+    }
+
+    pub(super) fn paint(&mut self, now: Instant) -> (f32, bool) {
+        if let Some(start) = self.0 {
+            let elapsed = now.saturating_duration_since(start);
+            if elapsed < TRAVEL {
+                return (ease_out(0.78, 1., elapsed), true);
+            }
+            self.0 = None;
+        }
+        (1., false)
+    }
+}
+
 pub(super) fn radio_key(key: &str, current: usize, count: usize) -> Option<usize> {
     match key {
         "left" | "up" => Some((current + count - 1) % count),
@@ -126,6 +152,25 @@ impl Switches {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rapid_navigation_does_not_flash_and_keyboard_or_reduced_motion_finishes_immediately() {
+        let mut fade = PageFade::default();
+        let start = Instant::now();
+        assert_eq!(fade.paint(start), (1., false));
+        fade.select(true, start);
+        let first = fade.paint(start).0;
+        let click = start + TRAVEL / 3;
+        let shown = fade.paint(click).0;
+        assert!(first > 0.7 && first < shown && shown < 1.);
+        fade.select(true, click);
+        assert_eq!(fade.paint(click), (shown, true));
+        assert_eq!(fade.paint(start + TRAVEL), (1., false));
+        fade.select(true, start + TRAVEL);
+        assert!(fade.paint(start + TRAVEL).1);
+        fade.select(false, start + TRAVEL);
+        assert_eq!(fade.paint(start + TRAVEL), (1., false));
+    }
 
     #[test]
     fn workspace_shortcuts_require_the_exact_modifiers() {
