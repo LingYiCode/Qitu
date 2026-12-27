@@ -48,7 +48,6 @@ pub(in crate::app) struct Navigation {
     scroll: UniformListScrollHandle,
     pub(super) layout_indicator: settings::interaction::Indicator,
     pub(super) layout_target: Option<View>,
-    pub(in crate::app) main_index: Option<usize>,
 }
 
 #[derive(Clone, Copy)]

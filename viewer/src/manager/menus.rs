@@ -16,6 +16,7 @@ mod tag_paths;
 mod tag_scope;
 
 pub(super) use folder_target::FolderTarget;
+pub(super) use main::MainMenu;
 pub(super) use move_folder::FolderMove;
 pub(super) use tag_batch::TagBatch;
 pub(super) use tag_paths::TagPaths;
@@ -77,6 +78,7 @@ impl Popup {
     fn new(menu: Menu, anchor: Point<Pixels>) -> Self {
         Self {
             menu,
+            main: (menu == Menu::Main).then(|| Box::new(MainMenu::new(anchor == Point::default()))),
             anchor,
             quick: Default::default(),
             help_scroll: (menu == Menu::Help).then(ScrollHandle::new),
@@ -193,8 +195,6 @@ impl Viewer {
         }
         self.gif.pause();
         self.peeking = false;
-        self.navigation.main_index =
-            (menu == Menu::Main && anchor == Point::default()).then_some(0);
         self.notice = None;
         let mut popup = Popup::new(menu, anchor);
         if let Menu::Manage(FolderRef::Folder(i)) | Menu::Remove(FolderRef::Folder(i)) = menu {
@@ -305,7 +305,6 @@ impl Viewer {
         let divider = || div().h(px(1.)).w_full().my(px(5.)).bg(rgb(t.line));
         let d = div().p(px(6.));
         match menu {
-            Menu::Main => self.main_menu(cx),
             Menu::Manage(folder) => {
                 let (_, name) = folder.info(self.catalog.library());
                 let mut d = d.child(
@@ -620,7 +619,7 @@ impl Viewer {
                     t,
                     "工作区",
                     &[
-                        ("F10  /  Ctrl+,", "主菜单、偏好设置"),
+                        ("F10  /  Ctrl+,", "主菜单（→ 展开子菜单）、偏好设置"),
                         ("Tab  /  I", "切换两侧面板、切换素材详情"),
                         ("Ctrl+O  /  Ctrl+Shift+O", "导入图片或文件夹，也可直接拖入"),
                         ("Ctrl+K  /  斜杠  /  J", "搜索素材、快速切换文件夹或标签"),
@@ -804,8 +803,40 @@ impl Viewer {
                 | Menu::Child(_)
                 | Menu::Remove(_)
         );
+        let layer = div()
+            .absolute()
+            .size_full()
+            .left_0()
+            .top_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(modal, |d| d.bg(rgba(0x080c185f)))
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .occlude()
+                    .when(p.main.is_some(), |d| {
+                        d.on_mouse_move(cx.listener(Self::main_outside))
+                    })
+                    .on_any_mouse_down(cx.listener(|s, _, w, cx| {
+                        if s.menu_open(Menu::Note) {
+                            w.prevent_default();
+                            s.close_note(true, w, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                        s.popup = None;
+                        s.focus.focus(w, cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    })),
+            );
+        if let Some(main) = &p.main {
+            return main.render(self, layer, (w, h), cx);
+        }
         let (width, height) = match p.menu {
-            Menu::Main => (488., 352.),
             Menu::Sort => (196., 346.),
             Menu::Filter => (310., 408.),
             Menu::Library => (220., 190.),
@@ -839,11 +870,7 @@ impl Viewer {
         };
         let height = f32::min(height, h - 36.);
         let mut panel = div()
-            .id(if p.menu == Menu::Main {
-                "main-menu"
-            } else {
-                "menu-content"
-            })
+            .id("menu-content")
             .occlude()
             .w(px(width))
             .max_h(px(height))
@@ -873,7 +900,6 @@ impl Viewer {
             let ax = f32::from(p.anchor.x);
             let py = f32::from(p.anchor.y);
             let (x, y) = match p.menu {
-                Menu::Main => (8., TOP - 4.),
                 Menu::Import => (ax - width, py),
                 Menu::Filter => (ax, py),
                 Menu::Sort if py <= TOP + TOOLBAR => (ax - width, py),
@@ -895,33 +921,6 @@ impl Viewer {
                 .top(px(y))
                 .child(self.menu(p, cx));
         }
-        let layer = div()
-            .absolute()
-            .size_full()
-            .left_0()
-            .top_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(modal, |d| d.bg(rgba(0x080c185f)))
-            .child(
-                div()
-                    .absolute()
-                    .size_full()
-                    .occlude()
-                    .on_any_mouse_down(cx.listener(|s, _, w, cx| {
-                        if s.menu_open(Menu::Note) {
-                            w.prevent_default();
-                            s.close_note(true, w, cx);
-                            cx.stop_propagation();
-                            return;
-                        }
-                        s.popup = None;
-                        s.focus.focus(w, cx);
-                        cx.stop_propagation();
-                        cx.notify();
-                    })),
-            );
         if self.motion && p.anchor != Point::default() {
             layer
                 .child(panel.with_animation(

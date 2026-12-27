@@ -203,6 +203,7 @@ enum Menu {
 
 struct Popup {
     menu: Menu,
+    main: Option<Box<menus::MainMenu>>,
     anchor: Point<Pixels>,
     quick: quick::Quick,
     help_scroll: Option<ScrollHandle>,
@@ -418,6 +419,9 @@ impl Viewer {
         .detach();
         cx.observe_window_activation(window, |s, w, cx| {
             if !w.is_window_active() {
+                if s.menu_open(Menu::Main) {
+                    s.popup = None;
+                }
                 s.gif.pause();
                 cx.stop_active_drag(w);
                 s.finish_panel_drag(true, cx);

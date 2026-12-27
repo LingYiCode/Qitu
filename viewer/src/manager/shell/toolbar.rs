@@ -259,9 +259,44 @@ impl Viewer {
             )
     }
 
+    // AccessKit sends Expand/Collapse directly, bypassing the pointer hit test
+    // and the button's click handler. Recheck the live workspace first.
+    fn main_menu_access(&mut self, collapse: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.is_window_active()
+            || window.has_active_prompt()
+            || self.pending_pickers > 0
+            || self.work.is_some()
+            || self.catalog.library.is_none()
+            || self.entry.is_some()
+            || self.preview
+            || self.preview_motion.active()
+            || self.comparison.is_some()
+            || self.duplicates.is_some()
+            || self.panel_drag.is_some()
+            || cx.has_active_drag()
+        {
+            return;
+        }
+        if collapse {
+            if self.menu_open(Menu::Main) {
+                self.popup = None;
+                self.focus.focus(window, cx);
+                cx.notify();
+            }
+        } else if self.popup.is_none() && self.commit_input(window, cx) {
+            self.show_menu(Menu::Main, Point::default(), window, cx);
+        }
+    }
+
     fn brand(&self, layout: TopLayout, sidebar: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let expanded = self.menu_open(Menu::Main);
+        let viewer = cx.weak_entity();
+        let action = if expanded {
+            gpui::AccessibleAction::Collapse
+        } else {
+            gpui::AccessibleAction::Expand
+        };
         div()
             .flex_none()
             .flex()
@@ -277,6 +312,9 @@ impl Viewer {
                 })
                 .aria_keyshortcuts("F10")
                 .aria_expanded(expanded)
+                .on_a11y_action(action, move |_, window, cx| {
+                    let _ = viewer.update(cx, |s, cx| s.main_menu_access(expanded, window, cx));
+                })
                 .workspace_tip(self, "主菜单    F10")
                 .px(px(7.))
                 .h(px(32.))

@@ -771,7 +771,7 @@ impl Viewer {
                 }
                 cx.notify();
                 cx.stop_propagation();
-            } else if self.main_key(key, window, cx) || self.quick_key(key, cx) {
+            } else if self.main_key(event, window, cx) || self.quick_key(key, cx) {
                 cx.stop_propagation();
             } else if key == "escape" {
                 self.popup = None;
