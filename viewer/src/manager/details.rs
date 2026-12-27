@@ -2,7 +2,7 @@
 use super::shell::WorkspaceTip;
 use super::shell::bytes;
 use super::*;
-use gpui::{Div, FontWeight, div, rgb, rgba};
+use gpui::{Div, FontWeight, Toggled, div, rgb, rgba};
 
 mod organize;
 mod properties;
@@ -13,6 +13,16 @@ pub(super) struct Summary {
     bytes: u64,
     liked: usize,
     rating: Option<u8>,
+}
+
+impl Summary {
+    fn favorite_state(self, count: usize) -> Toggled {
+        match self.liked {
+            0 => Toggled::False,
+            n if n == count => Toggled::True,
+            _ => Toggled::Mixed,
+        }
+    }
 }
 
 pub(super) fn editor_order(visible: bool, selected: usize) -> &'static [Field] {
@@ -88,10 +98,16 @@ impl Viewer {
             .flex()
             .items_center()
             .h(px(28.))
-            .mt(px(4.))
+            .mt(px(8.))
             .gap(px(4.))
             .text_size(px(12.))
-            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(text))
+            .child(
+                div()
+                    .flex_1()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(self.theme.muted))
+                    .child(text),
+            )
     }
 
     fn single_preview(
@@ -118,6 +134,7 @@ impl Viewer {
             .w(px(width))
             .h(px(height))
             .rounded(px(4.))
+            .aria_keyshortcuts("Space")
             .workspace_tip(self, "预览图片    空格")
             .hover(|d| d.bg(rgb(self.theme.hover)))
             .active(|d| d.opacity(0.82))
@@ -130,7 +147,7 @@ impl Viewer {
                 div()
                     .min_w_0()
                     .when(compact, |d| d.flex_1())
-                    .child(self.title_editor(cx))
+                    .child(self.title_editor(window, cx))
                     .child(self.rating_controls(compact, cx)),
             )
     }
@@ -161,6 +178,7 @@ impl Viewer {
                         .justify_center()
                         .bg(rgba(0x111217ad))
                         .text_color(rgb(0xffffff))
+                        .when(width < 56. && count > 10_000, |d| d.text_size(px(11.)))
                         .child(format!("+{}", count - 3)),
                 )
             }));
@@ -198,44 +216,68 @@ impl Viewer {
                     )
                     .w_full()
                     .h(px(32.))
-                    .mt(px(12.))
+                    .mt(px(8.))
                     .gap(px(6.))
                     .bg(rgb(t.active))
                     .text_color(rgb(t.accent))
+                    .aria_keyshortcuts("C")
                     .workspace_tip(self, "并排对比    C")
                     .child(icon("compare", 16., t.accent))
                     .child("并排对比"),
                 )
             })
-            .child(
-                self.label("批量评分与收藏")
-                    .when(stats.rating.is_none(), |d| {
-                        d.child(div().text_color(rgb(t.muted)).child("评分不同"))
-                    }),
-            )
+            .child(self.label("评分与收藏").when(stats.rating.is_none(), |d| {
+                d.child(div().text_color(rgb(t.muted)).child("评分不同"))
+            }))
     }
 
     fn rating_controls(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let stats = self.selection_stats();
-        let liked = stats.liked == self.selection.len();
+        let count = self.selection.len();
+        let state = stats.favorite_state(count);
+        let liked = state == Toggled::True;
         let label = if liked { UNLIKE } else { LIKE };
-        let single = self.selection.len() == 1;
+        let single = count == 1;
+        // The gallery shortcut toggles from the cursor item. For a mixed selection
+        // that can differ from this button, which always adds the whole selection.
+        let favorite_hint = gpui::SharedString::from(if state == Toggled::Mixed {
+            format!("已收藏 {} 项，点击收藏所选 {count} 项", stats.liked)
+        } else if single {
+            format!("{label}    F")
+        } else {
+            format!("将所选 {count} 项{label}    F")
+        });
         let stars = (1u8..=5).map(|n| {
+            const RATINGS: [(&str, &str); 6] = [
+                ("清除评分", "0"),
+                ("评分 1 星", "1"),
+                ("评分 2 星", "2"),
+                ("评分 3 星", "3"),
+                ("评分 4 星", "4"),
+                ("评分 5 星", "5"),
+            ];
             let rated = stats.rating.is_some_and(|score| n <= score);
             let clear = stats.rating == Some(n) && single;
-            let text = format!("评分 {n} 星");
+            let score = if clear { 0 } else { n };
+            let (action, key) = RATINGS[score as usize];
+            let hint = if single {
+                format!("{action}    {key}")
+            } else {
+                format!("将所选 {count} 项评为 {n} 星    {n}")
+            };
             self.button(
                 ("star", n as usize),
-                text.clone(),
+                RATINGS[n as usize].0,
                 cx,
-                move |s, _, _, cx| {
-                    s.edit(Edit::Rating(if clear { 0 } else { n }), cx);
-                },
+                move |s, _, _, cx| s.edit(Edit::Rating(score), cx),
             )
             .size(px(if compact { 22. } else { 26. }))
-            .aria_selected(rated)
-            .workspace_tip(self, if clear { "清除评分".into() } else { text })
+            .aria_selected(stats.rating == Some(n))
+            .aria_keyshortcuts(key)
+            .when(clear, |d| d.aria_description("当前评分，点击清除"))
+            .when(!single, |d| d.aria_description("为全部已选素材评分"))
+            .workspace_tip(self, hint)
             .child(icon(
                 if rated { "rated" } else { "star" },
                 if compact { 16. } else { 18. },
@@ -253,7 +295,8 @@ impl Viewer {
                         s.edit(Edit::Rating(0), cx)
                     })
                     .size(px(24.))
-                    .workspace_tip(self, "清除评分    0")
+                    .aria_keyshortcuts("0")
+                    .workspace_tip(self, format!("清除所选 {count} 项的评分    0"))
                     .child(icon("close", 13., t.muted)),
                 )
             })
@@ -263,28 +306,37 @@ impl Viewer {
                     s.edit(Edit::Favorite(!liked), cx)
                 })
                 .size(px(28.))
-                .aria_selected(liked)
-                .workspace_tip(
-                    self,
-                    if single {
-                        label.to_owned()
-                    } else {
-                        format!("全部{label}")
-                    },
-                )
-                .when(liked, |d| {
-                    d.bg(rgb(if self.prefs.dark { 0x412833 } else { 0xffe9ed }))
-                })
-                .child(icon("heart", 17., if liked { t.red } else { t.muted })),
+                .aria_toggled(state)
+                .when(state != Toggled::Mixed, |d| d.aria_keyshortcuts("F"))
+                .when(!single, |d| d.aria_description(favorite_hint.clone()))
+                .workspace_tip(self, favorite_hint)
+                .when(liked, |d| d.bg(rgba((t.red << 8) | 0x1c)))
+                .child(icon(
+                    "heart",
+                    17.,
+                    if stats.liked > 0 { t.red } else { t.muted },
+                )),
             )
     }
 
     fn inspector_actions(&self, restore: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
+        let count = self.selection.len();
         let action = if restore {
             "恢复素材"
         } else {
             "移入回收站"
+        };
+        let remove_hint = if count == 1 {
+            if restore {
+                "恢复素材    Delete".into()
+            } else {
+                "移入回收站    Delete".into()
+            }
+        } else if restore {
+            gpui::SharedString::from(format!("恢复所选 {count} 项    Delete"))
+        } else {
+            gpui::SharedString::from(format!("将所选 {count} 项移入回收站    Delete"))
         };
         div()
             .flex()
@@ -302,26 +354,40 @@ impl Viewer {
                 .flex_1()
                 .h(px(32.))
                 .gap(px(6.))
-                .border_1()
-                .border_color(rgb(t.edge))
+                .when(count > 1, |d| {
+                    d.aria_description("导出全部已选素材")
+                        .workspace_tip(self, format!("导出所选 {count} 项的原文件"))
+                })
                 .bg(rgb(t.soft))
                 .child(icon("download", 15., t.muted))
                 .child("导出原文件"),
             )
             .child(
-                self.button("remove", action, cx, move |s, _, _, cx| {
+                self.button_base("remove", action, cx, move |s, _, _, cx| {
                     s.edit(Edit::Trash(!restore), cx)
                 })
                 .h(px(32.))
-                .px(px(8.))
+                .px(px(6.))
                 .gap(px(4.))
-                .workspace_tip(self, action)
+                .text_size(px(12.))
+                .aria_keyshortcuts("Delete")
+                .when(count > 1, |d| d.aria_description(remove_hint.clone()))
+                .workspace_tip(self, remove_hint)
+                .text_color(rgb(if restore { t.accent } else { t.muted }))
+                .hover(move |d| {
+                    if restore {
+                        d.bg(rgb(t.active))
+                    } else {
+                        d.bg(rgba((t.red << 8) | 0x18)).text_color(rgb(t.red))
+                    }
+                })
+                .active(|d| d.opacity(0.75))
                 .child(icon(
                     if restore { "undo" } else { "trash" },
                     16.,
                     if restore { t.accent } else { t.red },
                 ))
-                .when(restore, |d| d.text_color(rgb(t.accent)).child("恢复")),
+                .child(if restore { "恢复" } else { action }),
             )
     }
 
@@ -375,6 +441,9 @@ impl Viewer {
                     .truncate()
                     .text_size(px(12.))
                     .text_color(rgb(t.muted))
+                    .when(count > 1, |d| {
+                        d.text_color(rgb(t.accent)).font_weight(FontWeight::MEDIUM)
+                    })
                     .child(text)
             }));
         let panel = div()
@@ -430,8 +499,8 @@ impl Viewer {
             .child(tags)
             .child(self.folders(id, cx))
             .when(single, |d| {
-                d.child(self.property_editor(id, Field::Note, cx))
-                    .child(self.property_editor(id, Field::Source, cx))
+                d.child(self.property_editor(id, Field::Note, window, cx))
+                    .child(self.property_editor(id, Field::Source, window, cx))
                     .child(self.annotations_list(id, cx))
                     .child(self.file_info(id, cx))
             })
@@ -462,7 +531,23 @@ impl Viewer {
 
 #[cfg(test)]
 mod tests {
-    use super::{Field::*, editor_order};
+    use super::{Field::*, Summary, Toggled, editor_order};
+
+    #[test]
+    fn partial_favorites_are_distinct_from_none_and_all() {
+        let state = |liked, count| {
+            Summary {
+                liked,
+                ..Summary::default()
+            }
+            .favorite_state(count)
+        };
+        assert_eq!(state(0, 1), Toggled::False);
+        assert_eq!(state(1, 1), Toggled::True);
+        assert_eq!(state(1, 2), Toggled::Mixed);
+        assert_eq!(state(99_999, 100_000), Toggled::Mixed);
+        assert_eq!(state(100_000, 100_000), Toggled::True);
+    }
 
     #[test]
     fn tab_only_visits_visible_editors() {

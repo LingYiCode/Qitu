@@ -27,7 +27,7 @@ impl Viewer {
             .items_center()
             .max_w(px(width - 16.))
             .h(px(24.))
-            .rounded(px(4.))
+            .rounded(px(5.))
             .pl(px(6.))
             .text_color(rgb(t.accent))
             .bg(rgb(t.active))
@@ -67,9 +67,9 @@ impl Viewer {
                     },
                 )
                 .size(px(24.))
-                .rounded(px(4.))
+                .rounded(px(5.))
                 .workspace_tip(self, format!("仅移除此项「{tag}」"))
-                .hover(move |d| d.bg(rgb(t.hover)))
+                .hover(move |d| d.bg(rgba((t.accent << 8) | 0x22)))
                 .active(move |d| d.bg(rgb(t.edge)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(icon("close", 12., t.accent)),
@@ -169,7 +169,8 @@ impl Viewer {
         const SHOWN: usize = 6;
         let t = self.theme;
         let row = self.catalog.asset(id);
-        let single = self.selection.len() == 1;
+        let selected = self.selection.len();
+        let single = selected == 1;
         let count = if single { row.tags.len() } else { 0 };
         let expanded = count > SHOWN && self.expanded_tags;
         let input = self.field(Field::Tags);
@@ -185,8 +186,17 @@ impl Viewer {
                 self.button("show-all-tags", label.clone(), cx, |s, _, _, _| {
                     s.expanded_tags = !s.expanded_tags;
                 })
+                .aria_expanded(expanded)
+                .workspace_tip(
+                    self,
+                    if expanded {
+                        "收起标签"
+                    } else {
+                        "滚动查看全部标签"
+                    },
+                )
                 .text_color(rgb(t.accent))
-                .px(px(6.))
+                .px(px(4.))
                 .h(px(24.))
                 .child(label),
             );
@@ -241,13 +251,17 @@ impl Viewer {
                     .min_w_0()
                     .max_w(px(width - 2.))
                     .overflow_hidden()
-                    .gap(px(4.))
-                    .px(px(6.))
+                    .gap(px(3.))
+                    .px(px(5.))
                     .h(px(24.))
-                    .rounded(px(4.))
+                    .rounded(px(5.))
                     .text_color(rgb(t.muted))
                     .text_size(px(12.))
-                    .child(icon(if paused { "tag" } else { "larger" }, 11., t.muted))
+                    .child(icon(
+                        if paused { "tag" } else { "larger" },
+                        11.,
+                        if paused { t.muted } else { t.accent },
+                    ))
                     .child(
                         div()
                             .min_w_0()
@@ -267,11 +281,21 @@ impl Viewer {
                 let tag = name.clone();
                 chip.role(Role::Button)
                     .aria_label(format!("{action} {name}"))
-                    .when(i == 0 && keyboard, |d| d.aria_keyshortcuts("ArrowRight"))
-                    .workspace_tip(self, format!("{action}「{name}」"))
+                    .when(i == 0 && keyboard, |d| {
+                        d.aria_keyshortcuts("ArrowRight")
+                            .text_color(rgb(t.accent))
+                            .bg(rgb(t.active))
+                    })
+                    .workspace_tip(
+                        self,
+                        if !single && !draft {
+                            format!("为所选 {selected} 项添加「{name}」")
+                        } else {
+                            format!("{action}「{name}」")
+                        },
+                    )
                     .cursor_pointer()
-                    .bg(rgb(t.soft))
-                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .hover(move |d| d.bg(rgb(t.hover)).text_color(rgb(t.ink)))
                     .active(move |d| d.bg(rgb(t.active)))
                     .on_click(cx.listener(move |s, event: &ClickEvent, window, cx| {
                         cx.stop_propagation();
@@ -310,10 +334,13 @@ impl Viewer {
                     },
                 )
                 .aria_keyshortcuts("Control+Shift+T")
-                .workspace_tip(self, "查看所选素材的标签并批量移除    Ctrl+Shift+T")
+                .workspace_tip(
+                    self,
+                    format!("从所选 {selected} 项批量移除标签    Ctrl+Shift+T"),
+                )
                 .h(px(28.))
-                .pl(px(6.))
-                .gap(px(6.))
+                .px(px(4.))
+                .gap(px(4.))
                 .text_color(rgb(t.accent))
                 .child(icon("smaller", 13., t.accent))
                 .child("移除…"),
@@ -321,15 +348,13 @@ impl Viewer {
         }
         div()
             .text_size(px(12.))
-            .pb(px(8.))
-            .border_b_1()
-            .border_color(rgb(t.line))
+            .when(focused, scroll::focus_clearance)
             .child(heading)
             .child(
                 div()
                     .px(px(6.))
                     .when(count > 0, |d| d.pt(px(6.)))
-                    .rounded(px(4.))
+                    .rounded(px(6.))
                     .border_1()
                     .border_color(rgb(if focused || self.draft == Some(Field::Tags) {
                         t.accent
@@ -391,7 +416,7 @@ impl Viewer {
                         .id(("suggested-tags", id))
                         .track_scroll(&self.tag_suggestions.scroll)
                         .flex()
-                        .mt(px(6.))
+                        .mt(px(4.))
                         .max_h(px(52.))
                         .when(focused, |d| d.h(px(52.)))
                         .overflow_y_scroll()
@@ -475,40 +500,38 @@ impl Viewer {
 
     pub(super) fn folders(&self, id: usize, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        let count = if self.selection.len() == 1 {
+        let selected = self.selection.len();
+        let count = if selected == 1 {
             self.catalog.asset(id).folders.len()
         } else {
             0
         };
         div()
             .text_size(px(12.))
-            .py(px(4.))
-            .border_b_1()
-            .border_color(rgb(t.line))
+            .mt(px(8.))
             .child(
                 self.button("assign", "加入文件夹", cx, |s, e, w, cx| {
                     s.show_menu(Menu::Assign, e.position(), w, cx)
                 })
                 .h(px(28.))
                 .w_full()
-                .gap(px(6.))
-                .workspace_tip(self, "加入文件夹")
+                .gap(px(4.))
+                .pr(px(4.))
+                .aria_expanded(self.menu_open(Menu::Assign))
+                .workspace_tip(self, format!("将所选 {selected} 项加入文件夹"))
                 .child(
                     div()
                         .flex_1()
                         .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(t.muted))
                         .child("文件夹"),
                 )
                 .child(icon("larger", 13., t.accent))
-                .child(
-                    div()
-                        .text_color(rgb(t.accent))
-                        .child(if self.selection.len() == 1 {
-                            "添加"
-                        } else {
-                            "批量添加"
-                        }),
-                ),
+                .child(div().text_color(rgb(t.accent)).child(if selected == 1 {
+                    "添加"
+                } else {
+                    "批量添加"
+                })),
             )
             .when(count > 4, |d| {
                 d.child(

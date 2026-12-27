@@ -38,6 +38,9 @@ impl Viewer {
                     .id(("color", i))
                     .role(Role::Button)
                     .aria_label(shade.clone())
+                    .when(!compact, |d| {
+                        d.aria_description("单击复制颜色，右键按颜色筛选")
+                    })
                     .flex_1()
                     .h_full()
                     .bg(rgb(color))
@@ -91,14 +94,10 @@ impl Viewer {
     pub(super) fn palette(&self, id: usize, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         div()
-            .mt(px(8.))
-            .pb(px(12.))
-            .border_y_1()
-            .border_color(rgb(t.line))
             .child(
                 self.label("主色调").child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(11.))
                         .text_color(rgb(t.muted))
                         .child("单击复制，右键筛选"),
                 ),
@@ -106,20 +105,25 @@ impl Viewer {
             .child(self.color_strip(id, false, cx))
     }
 
-    pub(super) fn title_editor(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn title_editor(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
+        let title = self.field(Field::Title);
+        let focused = title.read(cx).is_focused(window);
         div()
             .flex()
             .items_center()
             .gap(px(4.))
-            .h(px(36.))
+            .h(px(34.))
             .mt(px(4.))
             .child(
                 div()
                     .min_w_0()
                     .flex_1()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(self.field(Field::Title)),
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .border_b_1()
+                    .border_color(rgba(0))
+                    .when(focused, |d| d.border_color(rgb(t.accent)))
+                    .child(title),
             )
             .child(
                 self.button("edit-title", "重命名素材", cx, |s, _, window, cx| {
@@ -127,21 +131,34 @@ impl Viewer {
                     s.field(Field::Title)
                         .update(cx, |input, cx| input.select_all(cx));
                 })
-                .size(px(24.))
+                .size(px(26.))
+                .aria_keyshortcuts("F2")
                 .workspace_tip(self, "重命名    F2")
-                .child(icon("edit", 14., t.muted)),
+                .child(icon(
+                    "edit",
+                    15.,
+                    if focused { t.accent } else { t.muted },
+                )),
             )
     }
 
-    pub(super) fn property_editor(&self, id: usize, field: Field, cx: &mut Context<Self>) -> Div {
+    pub(super) fn property_editor(
+        &self,
+        id: usize,
+        field: Field,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let t = self.theme;
         let item = self.catalog.asset(id);
+        let focused = self.field(field).read(cx).is_focused(window);
         let (label, copy, visible) = if field == Field::Source {
             ("来源", "复制来源", !item.source.is_empty())
         } else {
             ("备注", "复制备注", !item.note.is_empty())
         };
         div()
+            .when(focused, scroll::focus_clearance)
             .child(
                 self.label(label)
                     .when(visible, |d| {
@@ -162,7 +179,7 @@ impl Viewer {
                         )
                     })
                     .when(field == Field::Note, |d| {
-                        d.child(self.expand_note_button(cx))
+                        d.child(self.expand_note_button(cx).aria_keyshortcuts("Control+M"))
                     }),
             )
             .when_else(
@@ -180,7 +197,13 @@ impl Viewer {
                             .child("正在编辑备注"),
                     )
                 },
-                |d| d.child(self.line_editor(field)),
+                |d| {
+                    d.child(
+                        self.line_editor(field)
+                            .rounded(px(6.))
+                            .when(focused, |d| d.border_color(rgb(t.accent))),
+                    )
+                },
             )
     }
 

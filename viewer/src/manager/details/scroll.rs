@@ -3,6 +3,15 @@ use super::*;
 use gpui::{DragMoveEvent, Empty, Stateful, canvas, fill, linear_color_stop, linear_gradient};
 use std::cell::Cell;
 
+const EDGE_FADE: f32 = 12.;
+
+// scroll_to_item reveals the direct child's border box, including padding.
+// Let that box clear the fades without moving its contents or its neighbours.
+pub(super) fn focus_clearance(item: Div) -> Div {
+    let room = px(EDGE_FADE + 4.);
+    item.py(room).my(-room)
+}
+
 #[derive(Default)]
 struct Grip(Cell<f32>);
 
@@ -84,7 +93,7 @@ impl Viewer {
                 let fade = |top: Pixels, angle| {
                     let rect = Bounds {
                         origin: point(area.left(), top),
-                        size: size(area.size.width, px(12.)),
+                        size: size(area.size.width, px(EDGE_FADE)),
                     };
                     fill(
                         rect,
@@ -99,7 +108,7 @@ impl Viewer {
                     w.paint_quad(fade(area.top(), 0.));
                 }
                 if scroll.max_offset().y - y > px(1.) {
-                    w.paint_quad(fade(area.bottom() - px(12.), 180.));
+                    w.paint_quad(fade(area.bottom() - px(EDGE_FADE), 180.));
                 }
             },
         )
