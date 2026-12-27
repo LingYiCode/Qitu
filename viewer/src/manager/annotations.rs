@@ -31,6 +31,15 @@ enum Mode {
 }
 
 impl Annotations {
+    // Edge markers and the draft editor need the whole image to be actionable.
+    pub(super) fn needs_tool_space(&self, has_marks: bool) -> bool {
+        !self.idle() || has_marks && !self.hidden
+    }
+
+    pub(super) fn screen_locked(&self) -> bool {
+        matches!(self.mode, Mode::Write { .. } | Mode::Draw(Some(_)))
+    }
+
     pub(super) fn idle(&self) -> bool {
         matches!(self.mode, Mode::Idle)
     }
@@ -280,7 +289,7 @@ impl Viewer {
                     s.close_annotation(w, cx);
                 })
                 .h(px(32.))
-                .w(px(70.))
+                .w(px(64.))
                 .text_color(rgb(t.muted))
                 .hover(|d| d.bg(rgb(t.hover)).text_color(rgb(t.ink)))
                 .active(|d| d.bg(rgb(t.active)))
@@ -403,7 +412,7 @@ impl Viewer {
         &mut self,
         photo: Option<Bounds<f32>>,
         viewport: Bounds<f32>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Option<AnyElement>) {
         let Some(id) = self.catalog.current() else {
@@ -418,8 +427,8 @@ impl Viewer {
         {
             self.annotations.mode = Mode::Idle;
         }
-        let tools =
-            Some(self.annotation_tools(asset, preview::bars::compact(viewport.size.width), cx));
+        let toolbar_width = f32::from(window.viewport_size().width) - 2. * preview::bars::PAD;
+        let tools = Some(self.annotation_tools(asset, preview::bars::compact(toolbar_width), cx));
         let Some(bounds) = photo else {
             return (tools, None);
         };
@@ -596,6 +605,19 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fullscreen_avoids_markers_and_the_drawing_surface() {
+        let mut annotations = Annotations::default();
+        assert!(!annotations.needs_tool_space(false));
+        assert!(annotations.needs_tool_space(true));
+        annotations.hidden = true;
+        assert!(!annotations.needs_tool_space(true));
+        annotations.mode = Mode::Draw(None);
+        assert!(annotations.needs_tool_space(false));
+        annotations.mode = Mode::Read("area".into());
+        assert!(annotations.needs_tool_space(false));
+    }
 
     #[test]
     fn leaving_an_image_protects_unsubmitted_text_and_ime_composition() {

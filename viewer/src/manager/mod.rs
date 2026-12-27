@@ -29,6 +29,7 @@ mod controls;
 mod demo;
 mod details;
 mod duplicates;
+mod fullscreen;
 mod gallery;
 mod gif;
 mod gif_worker;

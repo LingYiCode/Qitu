@@ -909,7 +909,7 @@ impl Viewer {
                 }
             }
             "c" if once && !self.preview => self.compare(cx),
-            "escape" if window.is_fullscreen() => window.toggle_fullscreen(),
+            "escape" if window.is_fullscreen() => self.toggle_preview_screen(window),
             "escape" if self.preview => self.show_preview(false, cx),
             "escape" if !self.query.text.is_empty() => {
                 self.query.text.clear();
@@ -919,7 +919,7 @@ impl Viewer {
                 self.selection.clear();
                 self.sync_inputs(cx);
             }
-            "f5" if once && self.preview => window.toggle_fullscreen(),
+            "f5" if once && self.preview => self.toggle_preview_screen(window),
             "p" | "n" if self.preview && !mods.shift && once => {
                 let command = if key == "p" {
                     gif::Command::Toggle

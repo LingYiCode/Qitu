@@ -14,6 +14,15 @@ use std::sync::Arc;
 
 #[path = "preview/bars.rs"]
 pub(super) mod bars;
+#[path = "preview/edges.rs"]
+mod edges;
+
+#[derive(Default)]
+pub(super) struct Chrome {
+    pub(super) toggle: Option<AnyElement>,
+    pub(super) fullscreen: bool,
+    pub(super) immersive: bool,
+}
 
 // Keep geometry, not another decoded picture. Only the manager uses this
 // handoff to draw the same texture above the gallery during a transition.
@@ -93,13 +102,16 @@ impl Viewer {
         let item = self.catalog.entry(id);
         let thumbnail_only = item.thumbnail_only();
         let liked = self.catalog.liked(id);
-        let viewport = bars::viewport(
+        let chrome = self.preview_chrome(window, cx);
+        let viewport = edges::viewport(
             size(
                 window.viewport_size().width.into(),
                 crate::platform::content_height(window),
             ),
             crate::platform::title_height(window),
+            chrome.immersive,
         );
+        let toolbar_width = f32::from(window.viewport_size().width) - 2. * bars::PAD;
         let Size { width, height } = viewport.size;
         let viewport_top = viewport.origin.y;
         let dpi = window.scale_factor();
@@ -228,8 +240,12 @@ impl Viewer {
             .preview_button(
                 "back-to-gallery",
                 "返回图库",
-                "Escape",
-                "返回图库    Esc",
+                if chrome.fullscreen { "Space" } else { "Escape" },
+                if chrome.fullscreen {
+                    "返回图库    空格"
+                } else {
+                    "返回图库    Esc"
+                },
                 None,
             )
             .on_click(cx.listener(navigate(|s, cx| s.show_preview(false, cx))));
@@ -264,10 +280,11 @@ impl Viewer {
             left,
             self.single_zoom(label, thumbnail_only, cx),
             div()
-                .gap(px(6.))
+                .gap(px(if chrome.toggle.is_some() { 4. } else { 6. }))
                 .child(favorite)
                 .children(tools)
-                .children(self.background_tool(bars::compact(width), cx)),
+                .children(self.background_tool(bars::compact(toolbar_width), cx))
+                .children(chrome.toggle),
         );
         let stage = div()
             .relative()
@@ -357,7 +374,9 @@ impl Viewer {
             div()
                 .truncate()
                 .text_right()
-                .child(if bars::compact(width) {
+                .child(if chrome.fullscreen {
+                    "滚轮缩放    ·    Esc 退出全屏"
+                } else if bars::compact(width) {
                     "滚轮缩放    ·    Esc 返回"
                 } else {
                     super::PREVIEW_HINT
@@ -390,14 +409,24 @@ impl Viewer {
             .bg(rgb(bars::CANVAS))
             .flex()
             .flex_col()
-            .text_color(rgb(bars::INK.ink))
-            .p(px(bars::PAD))
-            .gap(px(bars::GAP))
-            .child(header)
-            .child(stage)
-            .child(footer)
-            .into_any_element();
-        (surface, presented)
+            .text_color(rgb(bars::INK.ink));
+        let surface = if chrome.immersive {
+            surface
+                .relative()
+                .child(stage)
+                .when(self.drag.is_none(), |d| {
+                    d.child(edges::dock(true, header, self.motion, window, cx))
+                        .child(edges::dock(false, footer, self.motion, window, cx))
+                })
+        } else {
+            surface
+                .p(px(bars::PAD))
+                .gap(px(bars::GAP))
+                .child(header)
+                .child(stage)
+                .child(footer)
+        };
+        (surface.into_any_element(), presented)
     }
 }
 

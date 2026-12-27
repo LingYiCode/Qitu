@@ -159,6 +159,11 @@ impl Viewer {
         None
     }
 
+    // F5 refreshes this window's folder. Fullscreen belongs to the manager.
+    fn preview_chrome(&self, _: &Window, _: &mut Context<Self>) -> preview::Chrome {
+        preview::Chrome::default()
+    }
+
     fn preview_annotations(
         &mut self,
         _: Option<Bounds<f32>>,
