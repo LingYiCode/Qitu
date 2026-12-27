@@ -1,6 +1,6 @@
 # 栖图桌面版整理与检索指南
 
-在 Windows 打开 `Qitu.exe`，在 Linux 运行 `Qitu`，即可管理素材或导入 Eagle 资源库。只想查看磁盘上的图片时，可单独构建[栖图速览](../viewer/README.md)，它不修改素材库。安装、快捷键与图片格式限制见[桌面操作指南](../viewer/desktop.md)。在图库按 `F1` 或 `?` 打开帮助，用 `Page Up` 和 `Page Down` 翻页，按 `Esc` 关闭。
+在 Windows 打开 `Qitu.exe`，在 Linux 运行 `Qitu`，即可管理素材或导入 Eagle 资源库。只想查看磁盘上的图片时，可单独构建[栖图速览](../viewer/README.md)，它不修改素材库。安装、快捷键与图片格式限制见[桌面操作指南](../viewer/desktop.md)。在图库按 `F1` 或 `?` 打开「快捷键帮助」，用 `Page Up` 和 `Page Down` 翻页，按 `Esc` 关闭。要核对版本或复制源码链接，按 `F10` 选「关于栖图」。
 
 ## 建库和导入
 
@@ -30,8 +30,9 @@
 - **移动文件夹。** 右键普通文件夹选「移动到…」，或进入该文件夹后按 `Ctrl+Shift+M`。搜索目标名称，按上级路径区分同名目录，选中后按 `Enter`。要移回顶层，选「根目录」。子文件夹一起移动，原图位置和素材归属保持不变。按 `Ctrl+Z` 可撤销。
 - **管理层级。** 点图库标题左侧的父目录名返回上一级。右键普通文件夹可以重命名或新建子文件夹。删除文件夹会同时移除子文件夹及以它们为范围的智能文件夹，素材仍留在库中。
 - **补充信息。** 选中一张图后按 `F2` 改名。按 `I` 打开检查器，查看主色、补充来源或填写备注。长备注可按 `Ctrl+M` 展开，`Enter` 换行，`Ctrl+Enter` 保存。单选时点标签右端的「×」只移除这一项，其他写法会保留。
-- **快速切换。** 按 `J` 输入文件夹、智能文件夹或标签名。用上下键或 `Page Up`、`Page Down` 选择，按 `Enter` 打开。没有匹配的分类时，按 `Enter` 会搜索素材。滚动长列表后，仍可点击侧栏上方的「全部素材」返回。
-- **调整工作区。** 点图库上方的排序字段选择排序方式，点它左边的箭头反转顺序。拖动顶部滑杆调整缩略图，或按 `Ctrl+,` 打开「偏好设置」→「图片列表」，切换布局、间距、名称和尺寸、评分角标与颜色条。按 `Tab` 隐藏或还原面板。窄窗中点左上角的侧栏按钮查看分类，按 `I` 切换到检查器。
+- **快速切换。** 按 `J` 输入文件夹、智能文件夹或标签名。用上下键或 `Page Up`、`Page Down` 选择，按 `Enter` 打开。没有匹配的分类时，按 `Enter` 会搜索全库素材。滚动长列表后，仍可点击侧栏上方的「全部素材」返回。
+- **辨认同名目录。** 库中有 `春季/海报/样片` 和 `秋季/海报/样片` 时，按 `J` 输入「春季」，就能找到该分支下的「样片」。「加入文件夹」也支持按上级名称搜索。在「移动到」中输入目标文件夹名，按上级路径区分。路径较深或完全同名时，还可核对行内的「同名」序号。
+- **调整工作区。** 点图库上方的排序字段选择排序方式，点它左边的箭头反转顺序。拖动顶部滑杆可将缩略图目标大小调至 128 至 328 像素，列表保持固定尺寸。按 `Ctrl+,` 打开「偏好设置」→「图片列表」，切换布局、间距、名称和尺寸、评分角标与颜色条。按 `Tab` 隐藏或还原面板。窄窗中点左上角的侧栏按钮查看分类，按 `I` 切换到检查器。
 
 ### 给一个文件夹补标签
 
@@ -86,7 +87,7 @@
 
 - **视图和分类。** [Awwwards 收录的 Chilliwack Connect](https://www.awwwards.com/inspiration/switch-between-grid-view-list-view-chilliwack-connect) 展示了网格与列表的切换，[Siteinspire 作品目录](https://www.siteinspire.com/websites/category/product-catalogues-and-collections) 将分类和数量放在一起。栖图把四种视图排在图库右上角，在侧栏对齐数量，方便找出还有多少素材未归类。
 - **工具位置。** [Linear 的界面改版](https://linear.app/now/behind-the-latest-design-refresh) 强调常用操作位置稳定，[Eagle 的工具栏](https://cn.eagle.cool/support/article/interface-toolbar) 将缩略图滑杆居中，把检索和筛选放在右侧。栖图沿用这种分工，把父目录入口放在当前标题旁，减少在长目录树中来回滚动。
-- **动效。** [Emil Kowalski 的动效建议](https://emilkowal.ski/ui/great-animations) 强调高频按键应立即响应。[Animation Handbook 的布局切换示例](https://matinmonshizadeh.github.io/animation-handbook/animations/03-page-transitions/flip-technique/) 展示了如何让人跟住移动的内容。栖图用短过渡衔接缩略图布局，连续切换时从当前画面继续。按 `F10` 打开菜单、切到列表或启用「减少动态效果」时直接显示结果。
+- **动效。** [Emil Kowalski 的动效建议](https://emilkowal.ski/ui/great-animations) 强调高频按键应立即响应。[Animation Handbook 的布局切换示例](https://matinmonshizadeh.github.io/animation-handbook/animations/03-page-transitions/flip-technique/) 展示了如何让人跟住移动的内容。打开单图时，照片从缩略图所在的位置展开，图库逐渐淡出。按 `Esc` 返回时，照片会收回原位。连续切换布局时，缩略图从当前位置继续移动。按 `F10` 打开菜单或切到列表时直接显示结果。可在「偏好设置」→「外观」→「动效」中选择「开启动画」或「关闭动画」。
 - **并排对比。** [Lightroom Classic 的比较视图](https://helpx.adobe.com/lightroom-classic/desktop/viewing-photos/browse-compare-photos.html) 可联动两张照片，也可单独缩放。栖图让两图同步缩放，允许单独平移一张来对齐构图。交换左右后，各图保留原来的查看位置。需要检查单张图的像素时，请进入单图预览。
 
 ## 旧库迁移
