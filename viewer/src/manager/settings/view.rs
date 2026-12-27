@@ -433,7 +433,7 @@ impl Settings {
                 );
             }
             let control = if disabled {
-                button_base(t, id, name)
+                crate::platform::aria_disabled(button_base(t, id, name))
                     .aria_description("已达到调整范围边界")
                     .opacity(0.4)
                     .cursor_default()

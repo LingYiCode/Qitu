@@ -98,7 +98,7 @@ impl Viewer {
             .justify_center();
         if let Some(reason) = disabled {
             self.preview_tip(
-                button
+                crate::platform::aria_disabled(button)
                     .aria_description(reason)
                     .opacity(0.35)
                     .cursor_default(),

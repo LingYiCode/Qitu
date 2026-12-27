@@ -202,7 +202,7 @@ impl TagBatch {
             .justify_center()
             .child(label);
         if count == 0 {
-            return button
+            return crate::platform::aria_disabled(button)
                 .aria_description("请先勾选要移除的标签")
                 .bg(rgb(t.hover))
                 .text_color(rgb(t.muted));

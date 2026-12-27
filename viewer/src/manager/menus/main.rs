@@ -241,9 +241,13 @@ impl Viewer {
                         .bg(rgb(t.active))
                         .text_color(rgb(t.accent))
                 })
-                .when(!cmd.key.is_empty(), |d| d.aria_keyshortcuts(cmd.key))
             } else {
-                div().id(("command", i)).flex().items_center().opacity(0.45)
+                crate::platform::aria_disabled(div().id(("command", i)))
+                    .role(gpui::Role::Button)
+                    .aria_label(cmd.name)
+                    .flex()
+                    .items_center()
+                    .opacity(0.45)
             };
             row.on_hover(cx.listener(move |s, hovered: &bool, _, cx| {
                 let index = cmd.enabled.then_some(i);
@@ -252,6 +256,7 @@ impl Viewer {
                     cx.notify();
                 }
             }))
+            .when(!cmd.key.is_empty(), |d| d.aria_keyshortcuts(cmd.key))
             .h(px(30.))
             .rounded(px(5.))
             .w_full()

@@ -303,7 +303,10 @@ impl Viewer {
             ("previous", "后退", "Alt+Left", !self.history.is_empty())
         };
         if !available {
-            return div()
+            return crate::platform::aria_disabled(div().id(symbol))
+                .role(Role::Button)
+                .aria_label(label)
+                .aria_keyshortcuts(shortcut)
                 .size(px(HISTORY_SIZE))
                 .flex()
                 .items_center()
@@ -349,10 +352,10 @@ impl Viewer {
         let t = self.theme;
         let knob = layout.knob(self.prefs.zoom);
         let step = |delta: f32, cx: &mut Context<Self>| {
-            let (symbol, label, shortcut) = if delta > 0. {
-                ("larger", "放大缩略图", "+")
+            let (symbol, label, shortcut, at_limit) = if delta > 0. {
+                ("larger", "放大缩略图", "+", self.prefs.zoom >= 328)
             } else {
-                ("smaller", "缩小缩略图", "-")
+                ("smaller", "缩小缩略图", "-", self.prefs.zoom <= 128)
             };
             self.tool(symbol, label, false, cx, move |s, _, cx| {
                 let before = s.prefs.zoom;
@@ -363,6 +366,7 @@ impl Viewer {
             })
             .size(px(SLIDER_BUTTON))
             .aria_keyshortcuts(shortcut)
+            .when(at_limit, crate::platform::aria_disabled)
             .workspace_tip(self, format!("{label}    {shortcut}"))
         };
         let track = div()

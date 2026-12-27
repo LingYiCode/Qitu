@@ -122,3 +122,8 @@ pub fn title_height(window: &gpui::Window) -> f32 {
 pub fn content_height(window: &gpui::Window) -> f32 {
     (f32::from(window.viewport_size().height) - title_height(window)).max(1.)
 }
+
+// GPUI does not infer AccessKit's disabled flag from a missing click handler.
+pub(crate) fn aria_disabled<T: gpui::StatefulInteractiveElement>(control: T) -> T {
+    control.a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+}
