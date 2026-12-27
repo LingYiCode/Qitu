@@ -263,49 +263,52 @@ impl Viewer {
         true
     }
 
-    fn annotation_tools(&self, asset: &Asset, cx: &mut Context<Self>) -> AnyElement {
+    fn annotation_tools(&self, asset: &Asset, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let drawing = matches!(self.annotations.mode, Mode::Draw(_) | Mode::Write { .. });
+        let has_toggle = !asset.marks.is_empty() && !drawing;
+        let t = preview::bars::INK;
         let mut row = div().flex().items_center().gap(px(5.)).flex_none();
-        if !asset.marks.is_empty() && !drawing {
+        if has_toggle {
             let label = if self.annotations.hidden {
                 "显示标注"
             } else {
                 "隐藏标注"
             };
-            row = row.child(
-                self.button("areas", label, cx, |s, _, w, cx| {
+            let toggle = self
+                .button_base("areas", label, cx, |s, _, w, cx| {
                     s.annotations.hidden = !s.annotations.hidden;
                     s.close_annotation(w, cx);
                 })
                 .h(px(32.))
-                .px(px(9.))
-                .text_color(rgb(0xd6dbee))
-                .child(label),
-            );
+                .w(px(70.))
+                .text_color(rgb(t.muted))
+                .hover(|d| d.bg(rgb(t.hover)).text_color(rgb(t.ink)))
+                .active(|d| d.bg(rgb(t.active)))
+                .child(label);
+            row = row.child(self.preview_tip(toggle, label));
         }
         if asset.removed == 0 {
-            row = row.child(
-                self.button(
-                    "annotate",
-                    if drawing {
-                        "取消标注 Esc"
-                    } else {
-                        "区域标注 C"
-                    },
-                    cx,
-                    |s, _, w, cx| s.toggle_annotation(w, cx),
-                )
+            let (label, key, hint) = if drawing {
+                ("取消标注", "Escape", "取消标注    Esc")
+            } else {
+                ("区域标注", "C", "区域标注    C")
+            };
+            let icon_only = compact && has_toggle;
+            let annotate = self
+                .button_base("annotate", label, cx, |s, _, w, cx| {
+                    s.toggle_annotation(w, cx)
+                })
+                .aria_keyshortcuts(key)
+                .aria_toggled(drawing.into())
                 .h(px(32.))
-                .px(px(10.))
-                .gap(px(7.))
-                .bg(rgb(if drawing { 0x5458c9 } else { 0x323646 }))
-                .child(icon(if drawing { "close" } else { "edit" }, 15., 0xf3f4fc))
-                .child(if drawing {
-                    "取消标注  Esc"
-                } else {
-                    "区域标注  C"
-                }),
-            );
+                .w(px(if icon_only { 32. } else { 92. }))
+                .gap(px(6.))
+                .bg(rgb(if drawing { t.primary } else { t.bar }))
+                .hover(move |d| d.bg(rgb(if drawing { 0x666fd2 } else { t.hover })))
+                .active(|d| d.bg(rgb(t.active)))
+                .child(icon(if drawing { "close" } else { "edit" }, 17., t.ink))
+                .when(!icon_only, |d| d.child(label));
+            row = row.child(self.preview_tip(annotate, hint));
         }
         row.into_any_element()
     }
@@ -415,7 +418,8 @@ impl Viewer {
         {
             self.annotations.mode = Mode::Idle;
         }
-        let tools = Some(self.annotation_tools(asset, cx));
+        let tools =
+            Some(self.annotation_tools(asset, preview::bars::compact(viewport.size.width), cx));
         let Some(bounds) = photo else {
             return (tools, None);
         };

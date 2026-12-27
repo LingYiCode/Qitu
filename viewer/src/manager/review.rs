@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use super::preview::bars;
 use super::shell::WorkspaceTip;
 use super::*;
 use crate::{frame::Frame, media::Job};
@@ -13,19 +14,15 @@ use pan::Pan;
 
 const MIN_SCALE: f32 = 0.3;
 const MAX_SCALE: f32 = 5.;
-const PADDING: f32 = 16.;
-const HEAD: f32 = 44.;
-const ROW_GAP: f32 = 10.;
 const GUTTER: f32 = 12.;
-const CAPTION: f32 = 30.;
 const PAN_TIP: &str =
     "滚轮围绕指针同步缩放。放大后拖动两张图，先按住 Shift 再拖动可只移动一张。按 0 适应窗口。";
 
 fn panes(viewport: Size<f32>, title: f32) -> [Bounds<f32>; 2] {
-    let width = ((viewport.width - PADDING * 2. - GUTTER) / 2.).max(1.);
-    let height = (viewport.height - PADDING * 2. - HEAD - ROW_GAP - CAPTION).max(1.);
-    let y = title + PADDING + HEAD + ROW_GAP;
-    [PADDING, PADDING + width + GUTTER].map(|x| Bounds::new(point(x, y), size(width, height)))
+    let area = bars::viewport(viewport, title);
+    let width = ((area.size.width - GUTTER) / 2.).max(1.);
+    [0., width + GUTTER]
+        .map(|dx| Bounds::new(area.origin + point(dx, 0.), size(width, area.size.height)))
 }
 
 fn logical(p: Point<Pixels>) -> Point<f32> {
@@ -247,113 +244,41 @@ impl Viewer {
     }
 
     fn compare_zoom(&self, scale: f32, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let step = |larger: bool, cx: &mut Context<Self>| {
-            let (symbol, name, key, tip, disabled, limit) = if larger {
-                (
-                    "larger",
-                    "同步放大",
-                    "+ =",
-                    "同步放大    + / =",
-                    scale >= MAX_SCALE,
-                    "已放大至上限",
-                )
-            } else {
-                (
-                    "smaller",
-                    "同步缩小",
-                    "-",
-                    "同步缩小    -",
-                    scale <= MIN_SCALE,
-                    "已缩小至下限",
-                )
-            };
-            let button = div()
-                .id(symbol)
-                .role(Role::Button)
-                .aria_label(name)
-                .aria_keyshortcuts(key)
-                .size(px(32.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .child(icon(symbol, 16., t.ink));
-            if disabled {
-                button
-                    .aria_description(limit)
-                    .opacity(0.4)
-                    .cursor_default()
-                    .workspace_tip(self, limit)
-            } else {
-                button
-                    .cursor_pointer()
-                    .hover(|d| d.bg(rgb(t.hover)))
-                    .active(|d| d.bg(rgb(t.active)))
-                    .workspace_tip(self, tip)
-                    .on_click(cx.listener(move |s, _: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        s.focus.focus(window, cx);
-                        s.apply_compare(
-                            CompareAction::Zoom(if larger { 1. } else { -1. }),
-                            None,
-                            cx,
-                        );
-                    }))
-            }
-        };
         let value = format!("{scale:.2}×");
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .h(px(38.))
-            .px(px(2.))
-            .bg(rgb(t.bar))
-            .border_1()
-            .border_color(rgb(t.line))
-            .rounded(px(9.))
-            .child(step(false, cx))
+        let reading = div()
+            .id("compare-scale")
+            .role(Role::Label)
+            // AccessKit uses Label's value as its UIA and AT-SPI name.
+            .aria_value(format!("适配倍率 {value}"))
+            .aria_description(PAN_TIP)
+            .gap(px(6.))
             .child(
                 div()
-                    .id("compare-scale")
-                    .role(Role::Label)
-                    // AccessKit exposes a Label's value as its UIA and AT-SPI name.
-                    .aria_value(format!("适配倍率 {value}"))
-                    .aria_description(PAN_TIP)
-                    .workspace_tip(self, "两张图分别适应窗口时为 1.00×")
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(6.))
-                    .w(px(112.))
-                    .whitespace_nowrap()
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(t.muted))
-                            .child("适配倍率"),
-                    )
-                    .child(
-                        div()
-                            .w(px(44.))
-                            .text_center()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(value),
-                    ),
+                    .text_size(px(12.))
+                    .text_color(rgb(bars::INK.muted))
+                    .child("适配倍率"),
             )
-            .child(step(true, cx))
-            .child(div().mx(px(4.)).w(px(1.)).h(px(16.)).bg(rgb(t.edge)))
             .child(
-                self.tool("fit", "适应窗口", scale == 1., cx, |s, _, cx| {
-                    s.apply_compare(CompareAction::Fit, None, cx);
-                })
-                .size(px(32.))
-                .aria_keyshortcuts("0")
-                .workspace_tip(self, "适应窗口    0"),
-            )
+                div()
+                    .w(px(44.))
+                    .text_center()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(value),
+            );
+        self.zoom_tools(
+            scale,
+            MIN_SCALE..=MAX_SCALE,
+            true,
+            self.preview_tip(reading, "两张图分别适应窗口时为 1.00×"),
+            |s, action, cx| {
+                let action = match action {
+                    bars::Zoom::Step(steps) => CompareAction::Zoom(steps),
+                    bars::Zoom::Fit => CompareAction::Fit,
+                };
+                s.apply_compare(action, None, cx);
+            },
+            cx,
+        )
     }
 
     fn drag_comparison(
@@ -394,7 +319,7 @@ impl Viewer {
     }
 
     pub(super) fn comparison(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = self.theme;
+        let t = bars::INK;
         let viewport = f32::from(window.viewport_size().width);
         let frames = panes(
             size(viewport, crate::platform::content_height(window)),
@@ -421,7 +346,7 @@ impl Viewer {
                 .h_full()
                 .flex()
                 .flex_col()
-                .gap(px(9.))
+                .gap(px(bars::GAP))
                 .child(
                     div()
                         .relative()
@@ -439,6 +364,8 @@ impl Viewer {
                 .child(
                     div()
                         .w_full()
+                        .h(px(bars::BAR))
+                        .flex_none()
                         .min_w_0()
                         .flex()
                         .gap(px(8.))
@@ -470,85 +397,69 @@ impl Viewer {
                         ),
                 )
         });
-        let head = div()
-            .h(px(HEAD))
-            .flex_none()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .whitespace_nowrap()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        self.tool("close", "退出对比", false, cx, |s, _, cx| {
-                            s.close_compare(cx)
-                        })
-                        .size(px(32.))
-                        .aria_keyshortcuts("Escape C Space")
-                        .workspace_tip(self, "退出对比    Esc / C / 空格"),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(16.))
-                            .child("并排对比"),
-                    ),
+        let back = self
+            .preview_button(
+                "back-to-gallery",
+                "退出对比",
+                "Escape C Space",
+                "退出对比    Esc / C / 空格",
+                None,
             )
-            .child(self.compare_zoom(pair.pan.scale, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .justify_end()
-                    .items_center()
-                    .gap(px(12.))
-                    .when(viewport >= 720., |d| {
-                        d.child(
-                            div()
-                                .id("compare-help")
-                                .workspace_tip(self, PAN_TIP)
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(12.))
-                                .text_color(rgb(t.muted))
-                                .child(if viewport >= 1080. {
-                                    "滚轮缩放  ·  同步拖动  ·  Shift 单图  ·  Esc 返回"
-                                } else if viewport >= 900. {
-                                    "滚轮缩放  ·  同步拖动  ·  Shift 单图"
-                                } else if viewport >= 760. {
-                                    "同步拖动  ·  Shift 单图"
-                                } else {
-                                    "Shift 拖动单图"
-                                }),
-                        )
-                    })
-                    .child(
-                        self.button("swap", "交换左右", cx, |s, _, _, _| {
-                            if let Some(pair) = &mut s.comparison {
-                                pair.swap();
-                            }
-                        })
-                        .h(px(32.))
-                        .px(px(10.))
-                        .bg(rgb(t.soft))
-                        .child("交换左右"),
+            .on_click(cx.listener(|s, _, _, cx| s.close_compare(cx)));
+        let right = div()
+            .gap(px(12.))
+            .when(viewport >= 720., |d| {
+                d.child(
+                    self.preview_tip(
+                        div()
+                            .id("compare-help")
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(rgb(t.muted))
+                            .child(if viewport >= 1080. {
+                                "滚轮缩放  ·  同步拖动  ·  Shift 单图  ·  Esc 返回"
+                            } else if viewport >= 900. {
+                                "滚轮缩放  ·  同步拖动  ·  Shift 单图"
+                            } else if viewport >= 760. {
+                                "同步拖动  ·  Shift 单图"
+                            } else {
+                                "Shift 拖动单图"
+                            }),
+                        PAN_TIP,
                     ),
+                )
+            })
+            .child(
+                self.preview_tip(
+                    self.button_base("swap", "交换左右", cx, |s, _, _, _| {
+                        if let Some(pair) = &mut s.comparison {
+                            pair.swap();
+                        }
+                    })
+                    .h(px(32.))
+                    .px(px(10.))
+                    .bg(rgb(t.bar))
+                    .hover(|d| d.bg(rgb(t.hover)))
+                    .active(|d| d.bg(rgb(t.active)))
+                    .child("交换左右"),
+                    "交换两张图的位置，保留缩放和偏移",
+                ),
             );
+        let head = bars::bar(
+            bars::heading(back, "并排对比"),
+            self.compare_zoom(pair.pan.scale, cx),
+            right,
+        );
         div()
             .size_full()
             .relative()
-            .p(px(PADDING))
+            .bg(rgb(bars::CANVAS))
+            .text_color(rgb(t.ink))
+            .p(px(bars::PAD))
             .flex()
             .flex_col()
-            .gap(px(ROW_GAP))
+            .gap(px(bars::GAP))
             .on_scroll(cx.listener(move |s, e: &ScrollEvent, _, cx| {
                 let cursor = s
                     .comparison
@@ -850,10 +761,10 @@ mod tests {
         };
         for bar in [0., 34.] {
             let screens = panes(size(720., 480. - bar), bar);
-            assert_eq!(screens[0].size, size(338., 364. - bar));
+            assert_eq!(screens[0].size, size(338., 344. - bar));
             let active = point(385., 120. + bar);
             let other = point(35., 120. + bar);
-            let hit = Some((1, point(19., 50.)));
+            let hit = Some((1, point(19., 52.)));
             assert_eq!(pair.cursor(&screens, active), hit);
             for p in [
                 other,

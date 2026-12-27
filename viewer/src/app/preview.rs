@@ -12,6 +12,9 @@ use qitu_view::decode::{PREVIEW_EDGE, THUMB_EDGE};
 use qitu_view::organizer::MediaSource;
 use std::sync::Arc;
 
+#[path = "preview/bars.rs"]
+pub(super) mod bars;
+
 // Keep geometry, not another decoded picture. Only the manager uses this
 // handoff to draw the same texture above the gallery during a transition.
 pub(super) type Presented = (
@@ -67,40 +70,15 @@ pub(super) fn clamp_pan(
 
 // Favorites can also move to another picture in a filtered library.
 fn navigate(
-    action: fn(&mut Viewer, &mut Context<Viewer>),
-) -> impl Fn(&mut Viewer, &mut Window, &mut Context<Viewer>) {
-    move |viewer, window, cx| {
+    action: impl Fn(&mut Viewer, &mut Context<Viewer>) + 'static,
+) -> impl Fn(&mut Viewer, &gpui::ClickEvent, &mut Window, &mut Context<Viewer>) {
+    move |viewer, _, window, cx| {
+        cx.stop_propagation();
         if !viewer.protect_annotation(Some(window), cx) {
             action(viewer, cx);
+            cx.notify();
         }
     }
-}
-
-fn tool(
-    name: &'static str,
-    label: &'static str,
-    liked: bool,
-    action: impl Fn(&mut Viewer, &mut Window, &mut Context<Viewer>) + 'static,
-    cx: &mut Context<Viewer>,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(name)
-        .role(Role::Button)
-        .aria_label(label)
-        .size(px(34.))
-        .flex_none()
-        .rounded(px(8.))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x343748)))
-        .active(|s| s.bg(rgb(0x42465c)))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(icon(name, if liked { LIKED } else { 0xf3f4fc }))
-        .on_click(cx.listener(move |s, _, w, cx| {
-            action(s, w, cx);
-            cx.notify();
-        }))
 }
 
 impl Viewer {
@@ -115,10 +93,15 @@ impl Viewer {
         let item = self.catalog.entry(id);
         let thumbnail_only = item.thumbnail_only();
         let liked = self.catalog.liked(id);
-        let width = (f32::from(window.viewport_size().width) - 32.).max(1.);
-        let height = (crate::platform::content_height(window) - 136.).max(1.);
-        let viewport_top = 74. + crate::platform::title_height(window);
-        let viewport = Bounds::new(point(16., viewport_top), size(width, height));
+        let viewport = bars::viewport(
+            size(
+                window.viewport_size().width.into(),
+                crate::platform::content_height(window),
+            ),
+            crate::platform::title_height(window),
+        );
+        let Size { width, height } = viewport.size;
+        let viewport_top = viewport.origin.y;
         let dpi = window.scale_factor();
         let mut dimensions = String::new();
         let mut label = if self.actual { "1:1" } else { "适应" }.to_string();
@@ -208,7 +191,9 @@ impl Viewer {
                 if self.zoom <= 1. {
                     self.drag = None;
                 }
-                let left = (((width - pw) / 2. + self.pan.x + 16.) * dpi).round() / dpi - 16.;
+                let left = (((width - pw) / 2. + self.pan.x + viewport.origin.x) * dpi).round()
+                    / dpi
+                    - viewport.origin.x;
                 let top = (((height - ph) / 2. + self.pan.y + viewport_top) * dpi).round() / dpi
                     - viewport_top;
                 let bounds = Bounds {
@@ -239,40 +224,50 @@ impl Viewer {
                 .child(reason.text())
                 .into_any_element(),
         };
-        let header = div()
-            .w_full()
-            .h(px(46.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(tool(
-                "close",
-                "返回图库 Esc",
-                false,
-                navigate(|s, cx| s.show_preview(false, cx)),
-                cx,
-            ))
-            .child(
+        let back = self
+            .preview_button(
+                "back-to-gallery",
+                "返回图库",
+                "Escape",
+                "返回图库    Esc",
+                None,
+            )
+            .on_click(cx.listener(navigate(|s, cx| s.show_preview(false, cx))));
+        let title = gpui::SharedString::from(item.title.clone());
+        let left = bars::heading(back, "预览").child(bars::divider()).child(
+            self.preview_tip(
                 div()
+                    .id("preview-title")
+                    .role(Role::Label)
+                    .aria_value(title.clone())
                     .min_w_0()
                     .flex_1()
                     .truncate()
-                    .child(item.title.clone()),
-            )
-            .child(format!("{} / {}", index + 1, self.catalog.visible.len()))
-            .child(tool(
-                "heart",
-                if liked { super::UNLIKE } else { super::LIKE },
-                liked,
-                navigate(|s, cx| s.favorite(s.catalog.selected, cx)),
-                cx,
-            ));
+                    .child(title.clone()),
+                title,
+            ),
+        );
+        let like = if liked { super::UNLIKE } else { super::LIKE };
+        let favorite = self
+            .preview_button("heart", like, "F", format!("{like}    F"), None)
+            .aria_toggled(liked.into())
+            .when(liked, |d| d.bg(rgb(0x382530)))
+            .child(icon("heart", if liked { LIKED } else { bars::INK.ink }))
+            .on_click(cx.listener(navigate(|s, cx| s.favorite(s.catalog.selected, cx))));
         let (tools, annotations) = self.preview_annotations(
             if moving { None } else { photo_bounds },
             viewport,
             window,
             cx,
+        );
+        let header = bars::bar(
+            left,
+            self.single_zoom(label, thumbnail_only, cx),
+            div()
+                .gap(px(6.))
+                .child(favorite)
+                .children(tools)
+                .children(self.background_tool(bars::compact(width), cx)),
         );
         let stage = div()
             .relative()
@@ -362,83 +357,43 @@ impl Viewer {
             div()
                 .truncate()
                 .text_right()
-                .child(if width >= 880. {
-                    super::PREVIEW_HINT
+                .child(if bars::compact(width) {
+                    "滚轮缩放    ·    Esc 返回"
                 } else {
-                    "Esc 返回"
+                    super::PREVIEW_HINT
                 })
                 .into_any_element()
         });
-        let footer = div()
-            .flex_none()
-            .h(px(34.))
-            .w_full()
-            .flex()
-            .gap(px(7.))
-            .items_center()
-            .text_size(px(13.))
-            .text_color(rgb(0xbfc5db))
-            .child(div().flex_1().min_w_0().truncate().child(dimensions))
-            .child(tool(
-                "previous",
-                "上一张",
-                false,
-                navigate(|s, _| s.select(s.catalog.selected.saturating_sub(1))),
-                cx,
-            ))
-            .child(tool("smaller", "缩小", false, |s, _, _| s.resize(-1.), cx))
-            .child(
-                div()
-                    .id("actual")
-                    .role(Role::Button)
-                    .aria_label(if thumbnail_only {
-                        "切换缩略图像素与适应窗口"
-                    } else {
-                        "切换原图像素与适应窗口"
-                    })
-                    .w(px(64.))
-                    .h(px(34.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x343748)))
-                    .child(label)
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        let actual = !s.actual;
-                        s.reset_zoom();
-                        s.actual = actual;
-                        cx.notify();
-                    })),
-            )
-            .child(tool("larger", "放大", false, |s, _, _| s.resize(1.), cx))
-            .child(tool(
-                "fit",
-                "适应窗口 0",
-                false,
-                |s, _, _| s.reset_zoom(),
-                cx,
-            ))
-            .child(tool(
-                "next",
-                "下一张",
-                false,
-                navigate(|s, _| s.select(s.catalog.selected + 1)),
-                cx,
-            ))
-            .child(div().flex_1().min_w_0().child(right));
+        let dimensions = gpui::SharedString::from(dimensions);
+        let footer = bars::bar(
+            div().child(
+                self.preview_tip(
+                    div()
+                        .id("preview-dimensions")
+                        .min_w_0()
+                        .truncate()
+                        .role(Role::Label)
+                        .aria_value(dimensions.clone())
+                        .child(dimensions.clone()),
+                    dimensions,
+                ),
+            ),
+            self.pager(cx),
+            div().child(right),
+        )
+        .text_size(px(13.))
+        .text_color(rgb(bars::INK.muted));
         let surface = div()
             // A press can begin in the moving layer and end in the steady one.
             .id("preview-stage")
             .size_full()
-            .bg(rgb(0x161822))
+            .bg(rgb(bars::CANVAS))
             .flex()
             .flex_col()
-            .text_color(rgb(0xf3f4fc))
-            .p(px(16.))
-            .gap(px(12.))
-            .child(header.children(tools).children(self.background_tool(cx)))
+            .text_color(rgb(bars::INK.ink))
+            .p(px(bars::PAD))
+            .gap(px(bars::GAP))
+            .child(header)
             .child(stage)
             .child(footer)
             .into_any_element();
@@ -468,7 +423,7 @@ mod tests {
 
     #[test]
     fn double_zoom_keeps_the_same_image_point_and_annotation_at_all_four_corners() {
-        let viewport = Bounds::new(point(16., 74.), size(688., 344.));
+        let viewport = bars::viewport(size(720., 480.), 0.);
         let photo = Bounds::new(Point::default(), viewport.size);
         let large = photo.size * 2.;
         for x in [0., 687.] {
@@ -489,7 +444,7 @@ mod tests {
     #[test]
     fn portrait_uses_spare_width_but_never_crops_a_second_axis() {
         // The O in the 720 × 920 demo poster lies near the top edge.
-        for top in [74., 108.] {
+        for top in [68., 102.] {
             let viewport = Bounds::new(point(16., top), size(688., 344.));
             let photo = Bounds::new(point(209.5, 0.), size(269., 344.));
             let project = |x, y| {
@@ -507,7 +462,7 @@ mod tests {
 
     #[test]
     fn zoom_after_a_drag_preserves_the_anchor_and_fit_discards_both_offsets() {
-        let viewport = Bounds::new(point(16., 74.), size(688., 344.));
+        let viewport = bars::viewport(size(720., 480.), 0.);
         let drag = clamp_pan(point(42., -60.), size(800., 688.), viewport.size, 2.);
         let photo = Bounds::new(point(-14., -232.), size(800., 688.));
         let cursor = point(px(180.), px(125.));

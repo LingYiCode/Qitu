@@ -28,6 +28,27 @@ const LIKE: &str = "加入本次收藏";
 const UNLIKE: &str = "取消本次收藏";
 const PREVIEW_HINT: &str = "滚轮缩放    ·    F 本次收藏    ·    Esc 返回";
 
+struct PreviewTip(gpui::SharedString);
+
+impl Render for PreviewTip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let t = preview::bars::INK;
+        gpui::div()
+            .px(px(9.))
+            .py(px(5.))
+            .max_w(px(420.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(gpui::rgb(t.edge))
+            .bg(gpui::rgb(t.soft))
+            .shadow_md()
+            .text_size(px(12.))
+            .font_family(crate::platform::UI_FONT)
+            .text_color(gpui::rgb(t.ink))
+            .child(self.0.clone())
+    }
+}
+
 pub fn show_error(error: &str) {
     crate::platform::show_error("栖图速览", error);
 }
@@ -123,7 +144,18 @@ impl Viewer {
         None
     }
 
-    fn background_tool(&self, _: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    fn preview_tip(
+        &self,
+        target: gpui::Stateful<gpui::Div>,
+        hint: impl Into<gpui::SharedString>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let hint = hint.into();
+        target.when(!self.help && self.error.is_none(), |d| {
+            d.tooltip(move |_, cx| cx.new(|_| PreviewTip(hint.clone())).into())
+        })
+    }
+
+    fn background_tool(&self, _: bool, _: &mut Context<Self>) -> Option<gpui::AnyElement> {
         None
     }
 

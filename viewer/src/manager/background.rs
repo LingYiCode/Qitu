@@ -111,7 +111,21 @@ impl Viewer {
         self.persist(cx);
     }
 
-    pub(super) fn background_tool(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn preview_tip(
+        &self,
+        target: gpui::Stateful<gpui::Div>,
+        hint: impl Into<gpui::SharedString>,
+    ) -> gpui::Stateful<gpui::Div> {
+        target.when(self.popup.is_none(), |d| {
+            d.tooltip(shell::tip(preview::bars::INK, hint.into()))
+        })
+    }
+
+    pub(super) fn background_tool(
+        &self,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.annotations.idle() {
             return None;
         }
@@ -130,15 +144,17 @@ impl Viewer {
             )
             .aria_description(hint.clone())
             .aria_keyshortcuts("B")
-            .tooltip(shell::tip(Theme::new(true), hint))
+            .when(self.popup.is_none(), |d| {
+                d.tooltip(shell::tip(preview::bars::INK, hint))
+            })
             .h(px(32.))
-            .w(px(92.))
+            .w(px(if compact { 32. } else { 92. }))
             .gap(px(6.))
-            .bg(rgb(0x323646))
-            .hover(|d| d.bg(rgb(0x41465a)))
-            .active(|d| d.bg(rgb(0x505774)))
-            .child(icon("backdrop", 16., 0xf3f4fc))
-            .child(current.label())
+            .bg(rgb(preview::bars::INK.bar))
+            .hover(|d| d.bg(rgb(preview::bars::INK.hover)))
+            .active(|d| d.bg(rgb(preview::bars::INK.active)))
+            .child(icon("backdrop", 17., preview::bars::INK.ink))
+            .when(!compact, |d| d.child(current.label()))
             .into_any_element(),
         )
     }

@@ -55,26 +55,26 @@ impl Viewer {
         } else {
             ("GIF 下一帧    N", "P 播放或暂停，N 逐帧查看")
         };
+        let t = preview::bars::INK;
         let button = |command: Command, symbol: &'static str, label: &'static str| {
             let toggle = command == Command::Toggle;
             div()
                 .id((if toggle { "gif-toggle" } else { "gif-step" }, id))
                 .role(Role::Button)
                 .aria_label(label)
-                .when(self.popup.is_none(), |d| {
-                    d.tooltip(shell::tip(Theme::new(true), label))
-                })
-                .size(px(34.))
+                .aria_keyshortcuts(if toggle { "P" } else { "N" })
+                .when(self.popup.is_none(), |d| d.tooltip(shell::tip(t, label)))
+                .size(px(32.))
                 .flex_none()
-                .rounded(px(8.))
-                .when(toggle, |d| d.bg(rgb(0x33394e)))
-                .hover(|s| s.bg(rgb(0x41475f)))
-                .active(|s| s.bg(rgb(0x515a77)))
+                .rounded(px(7.))
+                .when(toggle, |d| d.bg(rgb(t.soft)))
+                .hover(|s| s.bg(rgb(t.hover)))
+                .active(|s| s.bg(rgb(t.active)))
                 .cursor_pointer()
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(symbol, 18., 0xf3f4fc))
+                .child(icon(symbol, 18., t.ink))
                 .on_click(cx.listener(move |s, _, w, cx| {
                     if s.gif.ready == Some(source) {
                         s.gif_command(command, w, cx);
