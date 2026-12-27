@@ -88,7 +88,88 @@ impl Cell {
     }
 }
 
+// Up to 16×16 samples fit four independent u16 sums in one word
+// (256 × 255 < 65536). Keep a second sum for fully transparent cells.
+#[derive(Default)]
+struct Packed {
+    visible: u64,
+    total: u64,
+}
+
+impl Packed {
+    fn add(&mut self, Rgba(bytes): Rgba<u8>) {
+        // Spread BGRA into B, R, G, 0/1. GIF alpha is either 0 or 255.
+        let pixel = u64::from(u32::from_le_bytes(bytes));
+        let lanes = (pixel | (pixel << 24)) & 0x0001_00ff_00ff_00ff;
+        self.total += lanes;
+        self.visible += if bytes[3] == 0 { 0 } else { lanes };
+    }
+
+    fn unpack(self) -> Cell {
+        let bgr = |v: u64| [v & 0xffff, (v >> 32) & 0xffff, (v >> 16) & 0xffff];
+        Cell {
+            visible: self.visible >> 48,
+            color: bgr(self.visible),
+            // Only read when the cell contains no visible samples.
+            hidden: bgr(self.total),
+        }
+    }
+}
+
+// The usual 1–2× shrink covers one, two or four indices. With two
+// samples, equal alpha means ordinary rounded averaging (even for two
+// hidden colors). Mixed alpha keeps the visible color at half coverage.
+fn pair(a: Rgba<u8>, b: Rgba<u8>) -> Rgba<u8> {
+    if a[3] == b[3] {
+        let mean = |x: u8, y: u8| (u16::from(x) + u16::from(y)).div_ceil(2) as u8;
+        Rgba([mean(a[0], b[0]), mean(a[1], b[1]), mean(a[2], b[2]), a[3]])
+    } else {
+        let mut visible = if a[3] == 0 { b } else { a };
+        visible[3] = 128;
+        visible
+    }
+}
+
+// Round just once over all four samples. Binary alpha doubles as a
+// mask, so hidden RGB only matters when the whole cell is transparent.
+fn quad(pixels: [Rgba<u8>; 4]) -> Rgba<u8> {
+    let visible: u8 = pixels.iter().map(|p| p[3] & 1).sum();
+    let channel = |i: usize| {
+        if visible == 0 {
+            let sum: u16 = pixels.iter().map(|p| u16::from(p[i])).sum();
+            return ((sum + 2) / 4) as u8;
+        }
+        let sum: u16 = pixels.iter().map(|p| u16::from(p[i] & p[3])).sum();
+        match visible {
+            1 => sum as u8,
+            2 => sum.div_ceil(2) as u8,
+            3 => ((sum + 1) / 3) as u8,
+            _ => ((sum + 2) / 4) as u8,
+        }
+    };
+    let alpha = ((u16::from(visible) * 255 + 2) / 4) as u8;
+    Rgba([channel(0), channel(1), channel(2), alpha])
+}
+
 impl Cover {
+    fn visit(
+        &self,
+        offsets: &[usize],
+        columns: &Range<usize>,
+        cancel: &AtomicBool,
+        mut add: impl FnMut(Rgba<u8>),
+    ) -> Result<(), Failure> {
+        for (line_no, &offset) in offsets.iter().enumerate() {
+            if offsets.len() >= 64 && line_no.is_multiple_of(64) {
+                checked(cancel)?;
+            }
+            for &index in &self.indices[offset + columns.start..offset + columns.end] {
+                add(self.colors[index as usize]);
+            }
+        }
+        Ok(())
+    }
+
     fn thumbnail(&self, w: u32, h: u32, cancel: &AtomicBool) -> Result<RgbaImage, Failure> {
         let mut image = RgbaImage::new(w, h);
         let columns: Vec<_> = spans(self.size.0, w, self.left, self.stride).collect();
@@ -98,21 +179,28 @@ impl Cover {
             for col in &columns {
                 let count = col.samples * row.samples;
                 let pixel = &mut image[(col.output, row.output)];
-                if count == 1 {
-                    *pixel = self.colors[self.indices[offsets[0] + col.patch.start] as usize];
-                    continue;
-                }
-                let mut cell = Cell::default();
-                for (line_no, &offset) in offsets.iter().enumerate() {
-                    if offsets.len() >= 64 && line_no.is_multiple_of(64) {
-                        checked(cancel)?;
+                let at =
+                    |offset: usize| self.colors[self.indices[offset + col.patch.start] as usize];
+                // Clipped cells still use the *unclipped* area as their
+                // denominator. Only specialize complete rectangles.
+                *pixel = match (count, offsets) {
+                    (1, &[y]) => at(y),
+                    (2, &[y]) if col.patch.len() == 2 => pair(at(y), at(y + 1)),
+                    (2, &[a, b]) => pair(at(a), at(b)),
+                    (4, &[a, b]) if col.patch.len() == 2 => {
+                        quad([at(a), at(a + 1), at(b), at(b + 1)])
                     }
-                    let line = &self.indices[offset + col.patch.start..offset + col.patch.end];
-                    for &index in line {
-                        cell.add(self.colors[index as usize]);
+                    (..=256, _) => {
+                        let mut packed = Packed::default();
+                        self.visit(offsets, &col.patch, cancel, |p| packed.add(p))?;
+                        packed.unpack().average(count)
                     }
-                }
-                *pixel = cell.average(count);
+                    _ => {
+                        let mut cell = Cell::default();
+                        self.visit(offsets, &col.patch, cancel, |p| cell.add(p))?;
+                        cell.average(count)
+                    }
+                };
             }
         }
         Ok(image)

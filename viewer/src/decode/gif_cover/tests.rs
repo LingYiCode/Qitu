@@ -99,6 +99,80 @@ fn opaque_covers_stay_byte_exact_and_weighted_gifs_match_equivalent_pngs() {
 }
 
 #[test]
+fn pairs_and_squares_match_full_canvas_for_every_four_color_combination() {
+    // Each two-column cell contains four base-4 digits. Its top row
+    // cycles through all 16 ordered pairs before the lower row changes.
+    let mut grid = [0u8; 1024];
+    for i in 0..256 {
+        let [a, b, c, d] = [0, 2, 4, 6].map(|shift| ((i >> shift) & 3) as u8);
+        grid[2 * i..2 * i + 2].copy_from_slice(&[a, b]);
+        grid[512 + 2 * i..514 + 2 * i].copy_from_slice(&[c, d]);
+    }
+    let cancel = AtomicBool::new(false);
+    for transparent in [None, Some(1), Some(3)] {
+        for (width, height, edge) in [(512, 2, 256), (32, 1, 16), (1, 32, 16)] {
+            let data = indexed(
+                (width, height),
+                (0, 0, width, height),
+                transparent,
+                &grid[..usize::from(width * height)],
+            );
+            let actual = decode(data.as_slice(), edge, &cancel).unwrap();
+            assert_eq!(actual.bgra, reference(&data, edge));
+        }
+    }
+}
+
+#[test]
+fn fractional_scale_keeps_clear_margins_outside_a_partial_cell() {
+    let cancel = AtomicBool::new(false);
+    // 8 → 5 has the same mix of narrow and wide cells as 2048 → 1280.
+    for patch in [(1, 0, 7, 8), (0, 1, 8, 7), (1, 1, 7, 7), (4, 4, 1, 2)] {
+        let len = usize::from(patch.2 * patch.3);
+        let indices: Vec<_> = (0..len).map(|i| (i % 4) as u8).collect();
+        for transparent in [None, Some(0), Some(1)] {
+            let data = indexed((8, 8), patch, transparent, &indices);
+            let actual = decode(data.as_slice(), 5, &cancel).unwrap();
+            assert_eq!(
+                actual.bgra,
+                reference(&data, 5),
+                "{patch:?} {transparent:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn compact_and_wide_cells_match_at_channel_boundaries() {
+    let cancel = AtomicBool::new(false);
+    for (width, height) in [(1, 255), (16, 16), (1, 257), (258, 1), (16, 17)] {
+        let samples = u32::from(width) * u32::from(height);
+        let data = indexed(
+            (width, height),
+            (0, 0, width, height),
+            Some(1),
+            &vec![0; samples as usize],
+        );
+        let mut cover = read_cover(data.as_slice(), &cancel).unwrap();
+        // Index 255 lies beyond this palette. Its clear black must not
+        // replace the nonzero hidden RGB at the transparent index.
+        for pattern in [&[0][..], &[1], &[1, 255], &[2, 3], &[0, 1, 2, 3, 255]] {
+            let mut wide = Cell::default();
+            for (i, index) in cover.indices.iter_mut().enumerate() {
+                *index = pattern[i % pattern.len()];
+                wide.add(cover.colors[usize::from(*index)]);
+            }
+            let image = cover.thumbnail(1, 1, &cancel).unwrap();
+            assert_eq!(
+                image[(0, 0)],
+                wide.average(samples),
+                "{samples} {pattern:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn single_cell_covers_do_not_overflow_at_twenty_megapixels() {
     let pixels = 20_000_000u64;
     let mut cell = Cell {
