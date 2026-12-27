@@ -531,7 +531,7 @@ impl Viewer {
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = if self.preview && !self.catalog.visible.is_empty() {
-            self.stage(window, cx)
+            self.stage(window, cx, false).0
         } else if self.root.is_some() {
             self.gallery(window, cx).into_any_element()
         } else {

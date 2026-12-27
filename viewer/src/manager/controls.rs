@@ -566,8 +566,10 @@ impl Viewer {
 
     pub(super) fn show_preview(&mut self, show: bool, cx: &mut Context<Self>) {
         self.peeking = false;
+        let show = show && self.catalog.current().is_some();
+        self.begin_preview_motion(show);
         self.gif.clear(cx);
-        self.preview = show && self.catalog.current().is_some();
+        self.preview = show;
         self.annotations = Default::default();
         self.reset_zoom();
         self.rapid = false;
@@ -578,7 +580,9 @@ impl Viewer {
             self.select(self.catalog.selected);
             self.reveal = reveal;
         } else {
-            self.images.clear(true, cx);
+            if !self.preview_motion.active() {
+                self.images.clear(true, cx);
+            }
             if self.catalog.library.is_some() {
                 self.sync_inputs(cx);
             }

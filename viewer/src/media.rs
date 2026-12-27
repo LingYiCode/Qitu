@@ -247,6 +247,24 @@ impl Images {
             .map(|(_, state)| state.clone())
             .or_else(|| self.thumbnail(id))
     }
+    // The manager keeps the visible grid for a few frames while opening.
+    // Cancel background reads without evicting the pixels still on screen.
+    #[allow(dead_code)]
+    pub(crate) fn prepare_preview_motion(&mut self, id: usize, opening: bool) {
+        if opening {
+            self.thumbnails.request(id, 0);
+        }
+        self.slots.retain(|&(item, edge), slot| {
+            if opening && item == id || !opening && edge == THUMB_EDGE {
+                return true;
+            }
+            if matches!(slot.state, Load::Pending) {
+                return false;
+            }
+            slot.job = None;
+            true
+        });
+    }
     pub fn prioritize(&mut self, visible: &[usize]) {
         self.requested.clear();
         self.thumbnails.update(visible);

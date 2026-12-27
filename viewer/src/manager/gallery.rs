@@ -139,7 +139,13 @@ impl Viewer {
             cover,
             window.scale_factor(),
         );
-        match self.images.request_thumbnail(id, edge) {
+        // The departing workspace is a backdrop, not a second decode queue.
+        let load = if self.preview {
+            self.images.thumbnail(id).unwrap_or(Load::Pending)
+        } else {
+            self.images.request_thumbnail(id, edge)
+        };
+        match load {
             Load::Ready(frame, ..) => {
                 let image = frame.thumbnail();
                 base.children(ImageBackground::selected(&self.prefs).thumbnail(&image, cover, 4.))
@@ -321,7 +327,9 @@ impl Viewer {
             return surface.child(self.blank(cx)).into_any_element();
         }
         let scroll = self.scroll;
-        if let Some(animation) = self.transition.as_mut() {
+        if !self.preview_motion.active()
+            && let Some(animation) = self.transition.as_mut()
+        {
             if self.motion && animation.advance(Instant::now()) {
                 window.request_animation_frame();
             } else {

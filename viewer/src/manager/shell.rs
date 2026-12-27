@@ -250,14 +250,22 @@ impl Render for Viewer {
         let t = self.theme;
         self.sync_gif(window, cx);
         let active = self.work.is_none() && self.catalog.library.is_some();
+        let moving = self.advance_preview_motion(
+            active && self.comparison.is_none() && self.duplicates.is_none(),
+            window,
+            cx,
+        );
         let content = if !active {
             self.loading(cx).into_any_element()
         } else if self.comparison.is_some() {
             self.comparison(window, cx)
         } else if self.duplicates.is_some() {
             self.review(window, cx).into_any_element()
+        } else if moving {
+            let gallery = self.workspace(window, cx);
+            self.preview_over_gallery(gallery, window, cx)
         } else if self.preview && self.catalog.current().is_some() {
-            self.stage(window, cx)
+            self.render_preview(false, window, cx)
         } else {
             if window.is_fullscreen() {
                 window.toggle_fullscreen();

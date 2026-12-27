@@ -187,6 +187,40 @@ fn preview_placeholder_cancels_a_downgrade_and_reuses_the_ready_pixels() {
 }
 
 #[test]
+fn preview_motion_keeps_visible_pixels_and_only_the_requested_decode() {
+    let mut images = Images::new();
+    images.prioritize(&[3, 5]);
+    let card = image(128, 128);
+    let mut other = slot(Load::Ready(card.clone(), 512, 512), false);
+    let resize = start(&mut other);
+    let mut pending = slot(Load::Pending, false);
+    let offscreen = start(&mut pending);
+    let mut preview = slot(Load::Pending, false);
+    let original = start(&mut preview);
+    images.slots.insert((3, THUMB_EDGE), other);
+    images.slots.insert((5, THUMB_EDGE), pending);
+    images.slots.insert((7, 1280), preview);
+    images.prepare_preview_motion(7, true);
+    assert!(images.thumbnails.visible(7));
+    assert!(resize.load(Ordering::Relaxed));
+    assert!(offscreen.load(Ordering::Relaxed));
+    assert!(images.thumbnail(5).is_none());
+    assert!(matches!(images.thumbnail(3), Some(Load::Ready(f, ..)) if Arc::ptr_eq(&f, &card)));
+    assert!(!original.load(Ordering::Relaxed));
+
+    images.prepare_preview_motion(7, false);
+    assert!(original.load(Ordering::Relaxed));
+    assert!(!images.slots.contains_key(&(7, 1280)));
+    let full = image(160, 160);
+    images
+        .slots
+        .insert((7, 1280), slot(Load::Ready(full.clone(), 160, 160), false));
+    images.prepare_preview_motion(7, false);
+    images.prepare_preview_motion(7, true);
+    assert!(matches!(&images.slots[&(7, 1280)].state, Load::Ready(f, ..) if Arc::ptr_eq(f, &full)));
+}
+
+#[test]
 fn jumping_cancels_stale_jobs_without_losing_the_placeholder_or_preview() {
     let mut images = Images::new();
     let low = image(256, 128);

@@ -5,13 +5,20 @@ use crate::{
     media::Load,
 };
 use gpui::{
-    Animation, AnimationExt, AnyElement, Bounds, Context, CursorStyle, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, Role, ScrollDelta, ScrollEvent, Size, Window, div, ease_in_out,
-    point, prelude::*, px, rgb, size,
+    AnyElement, Bounds, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    Point, Role, ScrollDelta, ScrollEvent, Size, Window, div, point, prelude::*, px, rgb, size,
 };
 use qitu_view::decode::{PREVIEW_EDGE, THUMB_EDGE};
 use qitu_view::organizer::MediaSource;
-use std::time::Duration;
+use std::sync::Arc;
+
+// Keep geometry, not another decoded picture. Only the manager uses this
+// handoff to draw the same texture above the gallery during a transition.
+pub(super) type Presented = (
+    std::sync::Weak<crate::frame::Frame>,
+    Bounds<f32>,
+    Bounds<f32>,
+);
 
 // A horizontal trackpad gesture must not leave 1:1 mode via resize(0).
 pub(super) fn wheel_steps(delta: ScrollDelta) -> Option<f32> {
@@ -97,7 +104,12 @@ fn tool(
 }
 
 impl Viewer {
-    pub(super) fn stage(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn stage(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        moving: bool,
+    ) -> (AnyElement, Option<Presented>) {
         let index = self.catalog.selected;
         let id = self.catalog.visible[index];
         let item = self.catalog.entry(id);
@@ -122,7 +134,9 @@ impl Viewer {
         } else {
             id
         };
-        self.images.prioritize(&[id, ahead]);
+        if !moving {
+            self.images.prioritize(&[id, ahead]);
+        }
         // This also gives a directly opened file a fallback when returning from 1:1.
         self.images.get(id, item, THUMB_EDGE, false, window, cx);
         let (w, h) = match self.images.thumbnail(id) {
@@ -142,7 +156,6 @@ impl Viewer {
             pixels.next_multiple_of(320).clamp(1280, 2560)
         };
         let frame = self.gif_frame();
-        let animated = frame.is_some();
         let result = frame.unwrap_or_else(|| self.images.get(id, item, edge, settling, window, cx));
         let pending = matches!(result, Load::Pending);
         if pending && ahead != id && matches!(self.images.thumbnail(id), Some(Load::Ready(..))) {
@@ -163,10 +176,11 @@ impl Viewer {
         };
         let ready = !pending && !thumbnail_only && matches!(result, Load::Ready(..));
         let mut photo_bounds = None;
+        let mut presented = None;
         let content = match result {
             Load::Ready(image, w, h) => {
                 let is_thumbnail = pending
-                    && matches!(self.images.thumbnail(id),Some(Load::Ready(ref thumbnail,..)) if std::sync::Arc::ptr_eq(&image,thumbnail));
+                    && matches!(self.images.thumbnail(id),Some(Load::Ready(ref thumbnail,..)) if Arc::ptr_eq(&image,thumbnail));
                 let (w, h) = if is_thumbnail && item.width > 0 && item.height > 0 {
                     (item.width, item.height)
                 } else {
@@ -202,17 +216,14 @@ impl Viewer {
                     size: size(pw, ph),
                 };
                 photo_bounds = Some(bounds);
-                let photo = image.draw(bounds, self.preview_background());
-                if self.motion && !self.rapid && !pending && !animated {
-                    photo
-                        .with_animation(
-                            ("picture", id),
-                            Animation::new(Duration::from_millis(120)).with_easing(ease_in_out),
-                            |d, t| d.opacity(0.5 + 0.5 * t),
-                        )
-                        .into_any_element()
+                let screen = Bounds::new(viewport.origin + bounds.origin, bounds.size);
+                presented = Some((Arc::downgrade(&image), screen, viewport));
+                if moving {
+                    div().into_any_element()
                 } else {
-                    photo.into_any_element()
+                    image
+                        .draw(bounds, self.preview_background())
+                        .into_any_element()
                 }
             }
             Load::Pending => div()
@@ -257,7 +268,12 @@ impl Viewer {
                 navigate(|s, cx| s.favorite(s.catalog.selected, cx)),
                 cx,
             ));
-        let (tools, annotations) = self.preview_annotations(photo_bounds, viewport, window, cx);
+        let (tools, annotations) = self.preview_annotations(
+            if moving { None } else { photo_bounds },
+            viewport,
+            window,
+            cx,
+        );
         let stage = div()
             .relative()
             .w_full()
@@ -412,7 +428,9 @@ impl Viewer {
                 cx,
             ))
             .child(div().flex_1().min_w_0().child(right));
-        div()
+        let surface = div()
+            // A press can begin in the moving layer and end in the steady one.
+            .id("preview-stage")
             .size_full()
             .bg(rgb(0x161822))
             .flex()
@@ -423,7 +441,8 @@ impl Viewer {
             .child(header.children(tools).children(self.background_tool(cx)))
             .child(stage)
             .child(footer)
-            .into_any_element()
+            .into_any_element();
+        (surface, presented)
     }
 }
 

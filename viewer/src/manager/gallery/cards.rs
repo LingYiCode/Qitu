@@ -87,6 +87,16 @@ fn photo_boxes(
     (area, destination.map_or(area, photo))
 }
 
+// Tiles have already been scrolled, and include the selection-ring headroom.
+// In a list the thumbnail follows a bordered inset, checkbox and gap.
+fn photo_bounds(gallery: Bounds<f32>, tile: Tile, area: Size<f32>, list: bool) -> Bounds<f32> {
+    let mut origin = gallery.origin + point(tile.x, tile.y);
+    if list {
+        origin += point(1. + ROW_GAP * 2. + HIT, (tile.h - area.height) / 2.);
+    }
+    Bounds::new(origin, area)
+}
+
 fn stars(rating: u8, color: u32) -> Div {
     div()
         .flex_none()
@@ -283,7 +293,14 @@ impl Viewer {
         let ratio =
             target.width / target.height * source.height.max(1) as f32 / source.width.max(1) as f32;
         let cover = !list && (self.view == View::Grid || (0.7..=1.43).contains(&ratio));
-        let photo = self.draw_thumbnail(id, area, target, cover, window, cx);
+        let mut photo = self.draw_thumbnail(id, area, target, cover, window, cx);
+        if current && self.preview_motion.active() {
+            let gallery = Bounds::new(self.canvas.origin - point(0., HEADROOM), self.canvas.size);
+            if self.preview_origin(id, photo_bounds(gallery, tile, area, list), gallery, cover) {
+                // Only the overlay paints this picture. Keep the selection ring.
+                photo = photo.opacity(0.);
+            }
+        }
         let item = self.catalog.asset(id);
         let mut card = div()
             .id(("tile", id))
@@ -455,6 +472,26 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_photo_tracks_sidebars_title_bar_and_partly_visible_list_rows() {
+        let gallery = Bounds::new(point(228., 126.), size(730., 570.));
+        let tile = Tile {
+            x: 16.,
+            y: -19.,
+            w: 695.,
+            h: 68.,
+        };
+        let row = size(LIST_PHOTO, LIST_PHOTO);
+        let source = photo_bounds(gallery, tile, row, true);
+        assert_eq!(source.origin.x, 289.);
+        assert_eq!(source.center().y, 141.);
+        assert_eq!(source.size, row);
+        assert_eq!(
+            photo_bounds(gallery, tile, size(175., 52.), false).origin,
+            point(244., 107.)
+        );
+    }
 
     #[test]
     fn thumbnail_demand_is_stable_across_layout_frames_and_ignores_metadata() {

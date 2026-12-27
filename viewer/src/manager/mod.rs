@@ -37,6 +37,7 @@ mod input;
 mod menus;
 #[path = "../app/preview.rs"]
 mod preview;
+mod preview_motion;
 mod quick;
 mod reference;
 mod review;
@@ -265,6 +266,7 @@ pub struct Viewer {
     backwards: bool,
     actual: bool,
     preview: bool,
+    preview_motion: preview_motion::Motion,
     comparison: Option<review::Comparison>,
     duplicates: Option<duplicates::Report>,
     peeking: bool,
@@ -358,6 +360,7 @@ impl Viewer {
             backwards: false,
             actual: false,
             preview: false,
+            preview_motion: Default::default(),
             comparison: None,
             duplicates: None,
             peeking: false,
