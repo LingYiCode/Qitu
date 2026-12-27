@@ -2,13 +2,13 @@
 
 按[桌面操作指南](../viewer/desktop.md)为当前用户安装栖图。Windows 从开始菜单打开，macOS 从 `~/Applications` 打开 Qitu，Linux 在应用菜单搜索「栖图」。只想查看磁盘上的图片时，可单独构建[栖图速览](../viewer/README.md)，它不修改素材库。
 
-在图库按 `F1` 或 `?` 打开「快捷键帮助」，用 `Page Up` 和 `Page Down` 翻页，按 `Esc` 关闭。要核对版本或复制源码链接，按 `F10` 选「关于栖图」。
+在图库按 `F1` 或 `?` 打开「快捷键帮助」，用 `Page Up` 和 `Page Down` 翻页，按 `Esc` 关闭。要核对版本或复制源码链接，按 `F10` 选「帮助」→「关于栖图」。
 
 ## 建库和导入
 
 首次启动会显示临时示例库，示例改动不会保存。已有素材库可点底部「打开已有库」。第一次建库可点「使用个人库」，打开或创建默认的 `Qitu.library`。已有个人库记录时，点「返回我的素材库」可回到上次的库。
 
-若希望把个人库放在其他磁盘，请先点左上角库名 →「新建素材库…」，选择一个可写的本地目录。也可按 `F10` 打开主菜单，用方向键选命令，再按 `Enter` 执行。
+若希望把个人库放在其他磁盘，请先点左上角库名 →「新建素材库…」，选择一个可写的本地目录。也可按 `F10` 打开[主菜单](../viewer/desktop.md#主菜单)，按 `→` 展开「素材库」，用 `↓` 选中「新建素材库…」，按 `Enter` 确认。
 
 - 按 `Ctrl+O` 选文件，按 `Ctrl+Shift+O` 选普通图片文件夹，或把图片拖入窗口。从示例库导入会先切换到个人库。导入会复制原件，创建 WebP 缩略图并提取主色和画面指纹。
 - 栖图按文件内容去重。同一图片可归入多个文件夹，无需多存一份原件。重新导入回收站中的同一文件会恢复它。
@@ -91,12 +91,13 @@
 
 - **视图和分类。** [Awwwards 收录的 Chilliwack Connect](https://www.awwwards.com/inspiration/switch-between-grid-view-list-view-chilliwack-connect) 展示了网格与列表的切换，[Siteinspire 作品目录](https://www.siteinspire.com/websites/category/product-catalogues-and-collections) 将分类和数量放在一起。栖图把四种视图排在图库右上角，在侧栏对齐数量，方便找出还有多少素材未归类。
 - **工具位置。** [Linear 的界面改版](https://linear.app/now/behind-the-latest-design-refresh) 强调常用操作位置稳定，[Eagle 的工具栏](https://cn.eagle.cool/support/article/interface-toolbar) 将缩略图滑杆居中，把检索和筛选放在右侧。栖图沿用这种分工，把父目录入口放在当前标题旁，减少在长目录树中来回滚动。
+- **二级菜单。** 参考 [Adobe 对子菜单指针路径的说明](https://react-spectrum.adobe.com/blog/creating-a-pointer-friendly-submenu-experience.html)，指针斜向靠近右侧命令时，经过其他分组会保留原来的子菜单。停在新分组上才会切换。键盘可直接用左右键进出子菜单。
 - **动效。** [Emil Kowalski 的动效建议](https://emilkowal.ski/ui/great-animations) 强调高频按键应立即响应。[Animation Handbook 的布局切换示例](https://matinmonshizadeh.github.io/animation-handbook/animations/03-page-transitions/flip-technique/) 展示了如何让人跟住移动的内容。打开单图时，照片从缩略图所在的位置展开，图库逐渐淡出。按 `Esc` 返回时，照片会收回原位。连续切换布局时，缩略图从当前位置继续移动。按 `F10` 打开菜单或切到列表时直接显示结果。可在「偏好设置」→「外观」→「动效」中选择「开启动画」或「关闭动画」。
 - **并排对比。** [Lightroom Classic 的比较视图](https://helpx.adobe.com/lightroom-classic/desktop/viewing-photos/browse-compare-photos.html) 可联动两张照片，也可单独缩放。栖图让两图同步缩放，允许单独平移一张来对齐构图。交换左右后，各图保留原来的查看位置。需要检查单张图的像素时，请进入单图预览。
 
 ## 旧库迁移
 
-已有版本 1 文件夹库可直接打开。换电脑前先退出栖图，再复制整个 `.library` 文件夹。新设备上点「打开已有库」选含 `qitu.json` 和 `index` 的目录。若库名为 `Qitu.library`，也可选择它的上一级目录。拖放时请单独拖入库目录本身或其中的 `qitu.json`。复制单个文件无法还原素材库。
+已有版本 1 文件夹库可直接打开。换电脑前，先在「素材库」→「显示素材库位置」找到当前库。退出栖图后，复制整个 `.library` 文件夹。新设备上点「打开已有库」选含 `qitu.json` 和 `index` 的目录。若库名为 `Qitu.library`，也可选择它的上一级目录。拖放时请单独拖入库目录本身或其中的 `qitu.json`。复制单个文件无法还原素材库。
 
 旧版仅存于浏览器 IndexedDB 或 OPFS 的数据需要先导出，当前程序无法直接读取这些内部存储。
 

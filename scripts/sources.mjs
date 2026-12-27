@@ -58,7 +58,10 @@ export async function sources() {
         continue;
       const path = dir + '/' + entry.name;
       if (entry.isDirectory()) await include(path, extensions);
-      else if (entry.isFile() && (extensions.test(entry.name) || path === 'docs/workspace.png'))
+      else if (
+        entry.isFile() &&
+        (extensions.test(entry.name) || path === 'docs/workspace.png' || path === 'docs/menu.png')
+      )
         files.push(path);
     }
   }

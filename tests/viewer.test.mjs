@@ -200,7 +200,7 @@ test('corresponding source includes the viewer but excludes runtime data and too
   const files = await sources();
   assert.deepEqual(
     files.filter((file) => file.startsWith('docs/') && !file.endsWith('.md')),
-    ['docs/workspace.png'],
+    ['docs/menu.png', 'docs/workspace.png'],
   );
   for (const file of [
     '.github/workflows/desktop.yml',
@@ -218,6 +218,10 @@ test('corresponding source includes the viewer but excludes runtime data and too
     'viewer/desktop.md',
     'viewer/src/manager.rs',
     'viewer/src/manager/art.rs',
+    'viewer/src/manager/menus/main.rs',
+    'viewer/src/manager/menus/main/catalog.rs',
+    'viewer/src/manager/menus/main/model.rs',
+    'viewer/src/manager/menus/main/view.rs',
     demoPath,
     'viewer/README.md',
     'viewer/Cargo.toml',
